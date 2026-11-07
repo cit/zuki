@@ -2105,16 +2105,24 @@ impl Controller {
         let default_app = gio::AppInfo::default_for_type(&content_type, false);
         let apps = gio::AppInfo::all_for_type(&content_type);
 
-        let dialog = adw::Window::builder()
+        // adw::Dialog statt adw::Window: SwayFX erkennt adw::Window nicht
+        // als transient zum Parent und dimmt den Dialog, obwohl er Fokus
+        // hat. `adw::Dialog` + `present(parent)` wird vom Compositor als
+        // Modaldialog erkannt und vom Inaktiv-Dimming ausgenommen.
+        let dialog = adw::Dialog::builder()
             .title("Open with …")
-            .modal(true)
-            .transient_for(&self.window)
-            .default_width(420)
-            .default_height(360)
+            .content_width(440)
+            .content_height(420)
             .build();
         let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        dialog.set_content(Some(&toolbar));
+        // Header ohne die Fenster-Buttons; die kommen bei adw::Dialog oben
+        // rechts vom Fenster, die wollen wir hier nicht doppelt.
+        let header = adw::HeaderBar::builder()
+            .show_end_title_buttons(false)
+            .show_start_title_buttons(false)
+            .build();
+        toolbar.add_top_bar(&header);
+        dialog.set_child(Some(&toolbar));
 
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
@@ -2252,22 +2260,22 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Dialog-Guard: modale Fenster blockieren globale Keys.
-        // `adw::Window` hat kein `closed`-Signal wie `adw::Dialog`; wir
-        // nutzen `close-request` und lassen das Schließen zu (false = nicht
-        // blockieren).
+        // Dialog-Guard: modaler Dialog blockiert globale Keys. `adw::Dialog`
+        // hat `closed` (nicht `close-request` wie `adw::Window`); das Signal
+        // feuert nach dem Schliessen — wir dekrementieren open_dialogs da.
         self.open_dialogs += 1;
         let myself = self.myself_weak();
-        dialog.connect_close_request(move |_| {
+        dialog.connect_closed(move |_| {
             if let Some(lock) = myself.upgrade()
                 && let Ok(mut this) = lock.try_borrow_mut()
             {
                 this.open_dialogs = this.open_dialogs.saturating_sub(1);
             }
-            // Signal-Chain fortfahren, Fenster wirklich schließen.
-            glib::Propagation::Proceed
         });
-        dialog.present();
+        // Mit Parent present() — sonst faellt SwayFX-Dimming wieder auf
+        // den Dialog, weil ihn der Compositor nicht als transient zum
+        // Hauptfenster erkennt.
+        dialog.present(Some(&self.window));
         // Erste Zeile direkt markieren, damit `l`/Enter ohne voriges `j`
         // funktioniert (Yazi-Default: Default-App ist oben).
         if let Some(first) = list.row_at_index(0) {
