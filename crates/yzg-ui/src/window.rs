@@ -29,6 +29,7 @@ use yzg_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
 use crate::UiOptions;
 use crate::bottom_menu::BottomMenu;
 use crate::inline_prompt::{InlinePrompt, PromptKind};
+use crate::tasks_overlay::{TaskRow, TasksOverlay};
 
 const SEQUENCE_TIMEOUT: Duration = Duration::from_millis(3_000);
 const MAX_DISPLAY_CHARS: usize = 512 * 1024;
@@ -74,6 +75,28 @@ enum WorkerMsg {
     ReloadDirectory {
         path: PathBuf,
     },
+    /// Fortschritt einer Datei-Op: `done` Einheiten von `total` fertig.
+    /// Gesendet pro verarbeitetem Item (Copy/Move/Delete sind chunkweise).
+    TaskProgress {
+        task_id: u64,
+        done: usize,
+        total: usize,
+    },
+    /// Task ist regulär zu Ende (beendet oder abgebrochen) — der
+    /// TaskManager-Dialog markiert die Zeile als fertig.
+    TaskFinished { task_id: u64 },
+}
+
+/// Laufende oder kürzlich gelaufene Datei-Op im Task-Manager.
+struct TaskRecord {
+    /// Anzeige (bereits markup-escaped), z. B. „Copy 2 items → /tmp".
+    label: String,
+    handle: JobHandle,
+    done: Option<usize>,
+    total: Option<usize>,
+    running: bool,
+    /// Monoton steigende Sichtbarkeits-Reihenfolge (ältere zuerst).
+    seq: u64,
 }
 
 struct Controller {
@@ -145,6 +168,13 @@ struct Controller {
     /// Tab-Leisten-Container in der Header-Bar: wird bei jedem `sync_ui`
     /// neu befüllt mit Buttons pro Tab (Titel = cwd-Basename + Index).
     tab_bar: gtk::Box,
+    /// Task-Manager (yazi `w`): Overlay + Registry laufender/kürzlich
+    /// gelaufener Datei-Ops. Schlüssel ist eine lokale, monoton
+    /// steigende Task-ID (nicht die Scheduler-JobId), damit wir die
+    /// Holdings-Struktur frei von `yzg-scheduler`-Typen halten.
+    tasks_overlay: TasksOverlay,
+    tasks: Vec<TaskRecord>,
+    next_task_seq: u64,
 }
 
 /// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
@@ -547,6 +577,16 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
              background-color: alpha(currentColor, 0.07);\n\
              color: currentColor;\n\
              border-color: alpha(currentColor, 0.5);\n\
+         }\n\
+         .yzg-tasks-summary {\n\
+             color: alpha(currentColor, 0.6);\n\
+             font-size: 0.9em;\n\
+         }\n\
+         row.yzg-tasks-selected {\n\
+             background-color: alpha(@accent_bg_color, 0.18);\n\
+         }\n\
+         .yzg-tasks-list row {\n\
+             padding: 4px 6px;\n\
          }",
     );
     if let Some(display) = gdk::Display::default() {
@@ -572,6 +612,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     overlay.set_child(Some(&paned));
     overlay.add_overlay(which_key.widget());
     overlay.add_overlay(inline_prompt.widget());
+    let tasks_overlay = TasksOverlay::new();
+    overlay.add_overlay(tasks_overlay.widget());
 
     // Toasts für Datei-Ops-Ergebnisse: klein, unten, automatisch weg.
     let toast_overlay = adw::ToastOverlay::new();
@@ -640,6 +682,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         zoxide_dialog: None,
         zoxide_results: Rc::new(RefCell::new(Vec::new())),
         tab_bar,
+        tasks_overlay,
+        tasks: Vec::new(),
+        next_task_seq: 1,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -1082,7 +1127,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1107,12 +1152,69 @@ impl Controller {
             self.state.tabs.len(),
             self.state.active_tab,
             self.state.name.as_deref().unwrap_or(""),
+            self.tasks_overlay.is_open(),
+            self.tasks.len(),
+            self.tasks.iter().filter(|t| t.running).count(),
         );
     }
 
     fn start_initial_load(&mut self) {
         let effect = self.state.reload_effect();
         self.handle_effect(effect);
+    }
+
+    /// Tastatur im Task-Manager-Overlay. Liefert `true`, wenn die Taste
+    /// konsumiert wurde. Overlay ist exklusiv: keine Sequenzen, kein
+    /// Which-Key, kein Sequenz-Puffer; nur die Keys aus yazi `[tasks]`
+    /// plus Esc/C-c/w zum Schließen.
+    fn handle_tasks_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        let rows = self.tasks.len();
+        let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+        match keyval {
+            gdk::Key::Escape | gdk::Key::w => {
+                self.tasks_overlay.close();
+                true
+            }
+            gdk::Key::c if ctrl => {
+                self.tasks_overlay.close();
+                true
+            }
+            gdk::Key::j | gdk::Key::Down => {
+                self.tasks_overlay.move_selection(false, rows);
+                self.render_tasks();
+                true
+            }
+            gdk::Key::k | gdk::Key::Up => {
+                self.tasks_overlay.move_selection(true, rows);
+                self.render_tasks();
+                true
+            }
+            gdk::Key::x => {
+                let sel = self.tasks_overlay.selection();
+                // Erst canceln + Label holen in einem engeren Borrow,
+                // danach UI-Calls mit freiem self.
+                let cancelled_label = if let Some(task) = self.tasks.get_mut(sel) {
+                    if task.running {
+                        task.handle.cancel();
+                        task.running = false;
+                        Some(task.label.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(label) = cancelled_label {
+                    self.render_tasks();
+                    self.set_status(format!("Cancelled: {label}"));
+                }
+                true
+            }
+            // Enter == Inspect ist yazi — haben wir nicht; konsumieren
+            // wir still, sonst fiele die Taste an's Listing durch.
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => true,
+            _ => false,
+        }
     }
 
     fn handle_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
@@ -1122,13 +1224,23 @@ impl Controller {
         if self.open_dialogs > 0 || self.inline_prompt.is_open() {
             return false;
         }
-        let keyval: u32 = keyval.into_glib();
-        let Some(event) = from_keyval(keyval, mods_from_gdk(modifiers)) else {
+
+        // Task-Manager-Overlay hat eigene Tasten (yazi `[tasks]`):
+        // j/k/↑/↓ navigieren, x bricht ab, Esc/w schließen; C-c erreicht
+        // uns hier als Keyval 'c' mit Ctrl-Modifier — wird auch zum
+        // Schließen akzeptiert. Solange das Overlay offen ist, geht nichts
+        // ans globale Keymap (Yazi-Parität, own modal context `[tasks]`).
+        if self.tasks_overlay.is_open() {
+            return self.handle_tasks_key(keyval, modifiers);
+        }
+
+        let keyval_u32: u32 = keyval.into_glib();
+        let Some(event) = from_keyval(keyval_u32, mods_from_gdk(modifiers)) else {
             return false;
         };
 
-        // Esc bricht eine laufende Sequenz ab, bevor die normale Escape-Bindung
-        // greift. Ohne laufende Sequenz bleibt Esc die Yazi-Aktion `escape`.
+        // Esc bricht eine laufende Sequenz ab, bevor die normale Escape-
+        // Bindung greift. Ohne laufende Sequenz bleibt Esc yazi-`escape`.
         if event.key == Key::Esc && !self.pending_keys.is_empty() {
             self.cancel_sequence();
             self.set_status("Sequence cancelled");
@@ -1566,20 +1678,35 @@ impl Controller {
             self.confirm_remove(permanently);
             return;
         }
-        // Actions, die den Selection-Marker in der Liste ändern, müssen
-        // einen Refresh auslösen — sonst bleiben Einträge bis zum nächsten
-        // Reload stumm.
-        let needs_refresh = matches!(
-            &action,
-            Action::ToggleSelection
-                | Action::SelectAll
-                | Action::InvertSelection
-                | Action::CommitVisual
-                | Action::ClearSelection
-        );
+        // Welche Actions muessen den sichtbaren Store aktualisieren?
+        // - ToggleSelection betrifft aktuell nur EINE Zeile: wir patchen
+        //   gezielt statt die ganze Liste neu zu laden (sonst wuerde der
+        //   Viewport seine Scroll-Position verlieren — Symptom: Datei
+        //   springt beim Selektieren nach oben).
+        // - Alle anderen Mutierenden (SelectAll, Invert, Visual-Commit,
+        //   Clear) betreffen viele Zeilen → Full-Refresh, weil der Store
+        //   neu aufgebaut werden muss.
+        let (is_toggle, needs_refresh) = match &action {
+            Action::ToggleSelection => (true, false),
+            Action::SelectAll
+            | Action::InvertSelection
+            | Action::CommitVisual
+            | Action::ClearSelection => (false, true),
+            _ => (false, false),
+        };
+        // Bei Toggle: die zu aendernde Zeile VOR dem Reducer merken, weil
+        // `arrow 1` danach den Cursor verschiebt — wir wollen den
+        // GETHOGGELTEN Eintrag ueberarbeiten, nicht den neuen Cursor.
+        let toggle_target = if is_toggle {
+            Some(self.state.cursor)
+        } else {
+            None
+        };
         let previous = self.state.current().map(|entry| entry.path.clone());
         let effects = reduce(&mut self.state, action);
-        if needs_refresh {
+        if let Some(idx) = toggle_target {
+            self.patch_row_selection(idx);
+        } else if needs_refresh {
             self.refresh_list();
         }
         self.sync_selection();
@@ -1647,6 +1774,10 @@ impl Controller {
                 self.inline_prompt
                     .open_with_initial(PromptKind::TabRename, &current);
             }
+            Effect::TasksOverlay => {
+                self.tasks_overlay.open();
+                self.render_tasks();
+            }
             // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
             Effect::ZoxideTrack { path } => {
                 // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
@@ -1663,6 +1794,7 @@ impl Controller {
     }
 
     /// Paste im FileOps-Lane: Kopieren oder Verschieben mehrerer Quellen.
+    /// Registriert einen Task im Task-Manager mit Fortschritt pro Item.
     fn run_paste(&mut self, sources: Vec<PathBuf>, dst: PathBuf, cut: bool, force: bool) {
         if sources.is_empty() {
             self.set_status("Nothing to paste");
@@ -1670,11 +1802,24 @@ impl Controller {
         }
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
-        self.scheduler
+        let total = sources.len();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let verb_inf = if cut { "Move" } else { "Copy" };
+        // Label mit escaped Pfaden — kommt via set_markup ins Overlay.
+        let label = format!(
+            "{} {} item{} → {}",
+            verb_inf,
+            total,
+            if total == 1 { "" } else { "s" },
+            glib::markup_escape_text(&dst.display().to_string()),
+        );
+        let handle = self
+            .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let mut errors = Vec::new();
                 let mut copied = 0usize;
-                for src in &sources {
+                for (index, src) in sources.iter().enumerate() {
                     if token.is_cancelled() {
                         break;
                     }
@@ -1689,6 +1834,11 @@ impl Controller {
                             errors.push(format!("{}: {}", src.display(), error));
                         }
                     }
+                    let _ = tx.send(WorkerMsg::TaskProgress {
+                        task_id,
+                        done: index + 1,
+                        total,
+                    });
                 }
                 let verb = if cut { "Moved" } else { "Copied" };
                 let (message, error) = if errors.is_empty() {
@@ -1720,15 +1870,38 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: Some(0),
+            total: Some(total),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
     }
 
     /// Umbenennen: `from` → `to` im FileOps-Thread, dann reload.
+    /// Einstufiger Task: Fortschritt ist „…" bis Fertig.
     fn run_rename(&mut self, from: PathBuf, to: PathBuf) {
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
-        self.scheduler
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let label = format!(
+            "Rename {} → {}",
+            glib::markup_escape_text(
+                &from.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+            ),
+            glib::markup_escape_text(
+                &to.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+            ),
+        );
+        let handle = self
+            .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match rename_entry(&from, &to, false) {
                     Ok(()) => (format!("Renamed to {}", to.display()), false),
@@ -1741,15 +1914,35 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: None,
+            total: Some(1),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
     }
 
     /// Datei oder Verzeichnis anlegen mit anschließendem Reload.
+    /// Einstufiger Task.
     fn run_create(&mut self, path: PathBuf, is_dir: bool) {
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
-        self.scheduler
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let label = format!(
+            "Create {}",
+            glib::markup_escape_text(
+                &path.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+            ),
+        );
+        let handle = self
+            .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match create_entry(&path, is_dir) {
                     Ok(()) => (
@@ -1769,8 +1962,18 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: None,
+            total: Some(1),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
     }
 
     /// Löschen im FileOps-Lane: `permanently = false` → Papierkorb via Gio
@@ -1782,11 +1985,22 @@ impl Controller {
         }
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
-        self.scheduler
+        let total = paths.len();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let verb_inf = if permanently { "Delete" } else { "Trash" };
+        let label = format!(
+            "{} {} item{}",
+            verb_inf,
+            total,
+            if total == 1 { "" } else { "s" },
+        );
+        let handle = self
+            .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let mut errors = Vec::new();
                 let mut removed = 0usize;
-                for path in &paths {
+                for (index, path) in paths.iter().enumerate() {
                     if token.is_cancelled() {
                         break;
                     }
@@ -1801,6 +2015,11 @@ impl Controller {
                             errors.push(format!("{}: {message}", path.display()));
                         }
                     }
+                    let _ = tx.send(WorkerMsg::TaskProgress {
+                        task_id,
+                        done: index + 1,
+                        total,
+                    });
                 }
                 let verb = if permanently { "Deleted" } else { "Trashed" };
                 let (message, error) = if errors.is_empty() {
@@ -1830,8 +2049,18 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: Some(0),
+            total: Some(total),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
     }
 
     fn open_path(&mut self, path: PathBuf) {
@@ -3140,7 +3369,41 @@ impl Controller {
             }
             WorkerMsg::Toast { text, error } => self.show_toast(&text, error),
             WorkerMsg::ReloadDirectory { path } => self.load_directory(path),
+            WorkerMsg::TaskProgress {
+                task_id,
+                done,
+                total,
+            } => {
+                if let Some(task) = self.tasks.iter_mut().find(|t| t.seq == task_id) {
+                    task.done = Some(done);
+                    task.total = Some(total);
+                }
+                self.render_tasks();
+            }
+            WorkerMsg::TaskFinished { task_id } => {
+                if let Some(task) = self.tasks.iter_mut().find(|t| t.seq == task_id) {
+                    task.running = false;
+                    task.done = task.total.or(task.done);
+                }
+                self.render_tasks();
+            }
         }
+    }
+
+    /// Baut das Task-Overlay neu aus der Registry. Läuft bei jeder
+    /// Task-Status-Änderung (Start, Progress, Finish, Cancel).
+    fn render_tasks(&mut self) {
+        let rows: Vec<TaskRow> = self
+            .tasks
+            .iter()
+            .map(|t| TaskRow {
+                done: t.done,
+                total: t.total,
+                label: t.label.clone(),
+                running: t.running,
+            })
+            .collect();
+        self.tasks_overlay.render(&rows);
     }
 
     fn show_preview(&mut self, preview: Preview) {
@@ -3232,6 +3495,39 @@ impl Controller {
             self.list_pages[next].view.grab_focus();
         }
         self.sync_selection();
+    }
+
+    /// Aktualisiert genau EINE Zeile im Store, wenn sich ihr
+    /// `selected`-Flag geaendert hat (ToggleSelection per Space). Ersetzt
+    /// das full-refresh, das den Viewport-Scroll-State zerstoeren wuerde.
+    ///
+    /// `idx` ist der Index in `state.entries` — bei aktivem Filter mappen
+    /// wir ueber `visible_indices` auf die Position im Store. Ist der
+    /// Index nicht sichtbar (weil ausgefiltert), ist nichts zu tun.
+    fn patch_row_selection(&mut self, idx: usize) {
+        let visible_pos = self.state.visible_indices.iter().position(|&i| i == idx);
+        let Some(visible_pos) = visible_pos else {
+            return;
+        };
+        let page = &self.list_pages[self.active_page];
+        let Some(obj) = page.store.item(visible_pos as u32) else {
+            return;
+        };
+        let Ok(bo) = obj.downcast::<glib::BoxedAnyObject>() else {
+            return;
+        };
+        let mut entry: yzg_core::FileEntry = bo.borrow::<yzg_core::FileEntry>().clone();
+        let should_selected = self.state.selected.contains(&idx);
+        if entry.selected == should_selected {
+            return; // nichts zu tun
+        }
+        entry.selected = should_selected;
+        // Replace: splice an derselben Position loescht+fuegt ein; GTK
+        // rendert nur diese Row neu, Viewport/Scroll bleiben stabil.
+        let items: Vec<glib::Object> = vec![glib::BoxedAnyObject::new(entry).upcast()];
+        self.updating.set(true);
+        page.store.splice(visible_pos as u32, 1, &items);
+        self.updating.set(false);
     }
 
     fn sync_selection(&mut self) {

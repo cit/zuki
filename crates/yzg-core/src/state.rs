@@ -921,6 +921,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // UI oeffnet Inline-Prompt, mit aktuellem Titel vorbefüllt.
             vec![Effect::TabRenamePrompt]
         }
+        Action::TasksShow => vec![Effect::TasksOverlay],
+        Action::TaskCancel(_) => {
+            // Cancel an sich ist UI-Sache (JobHandle lebt dort); der
+            // Reducer markiert nichts im State. Vollstaendig transparent.
+            Vec::new()
+        }
         Action::TabRenameCommit(name) => {
             let trimmed = name.trim();
             // Leer = Custom-Name löschen → automatischer cwd-Titel
@@ -1181,6 +1187,46 @@ mod tests {
         assert_eq!(
             map_action("tab_rename", &arg("work"), cwd, None),
             Some(A::TabRenameCommit("work".into()))
+        );
+    }
+
+    #[test]
+    fn actions_from_binding_w_key_end_to_end() {
+        // End-to-End: Binding wie in data/keymap-default.toml für `w`.
+        // Wenn das hier [] liefert, ist `actions_from_binding` kaputt.
+        let binding = yzg_config::Binding {
+            chord: vec![],
+            actions: vec![yzg_config::Action {
+                name: "tasks:show".to_string(),
+                args: vec![],
+            }],
+            desc: None,
+            source: yzg_config::BindingSource::Preset,
+        };
+        let cwd = Path::new("/x");
+        let actions = crate::action::actions_from_binding(&binding, cwd, None);
+        assert_eq!(actions, vec![Action::TasksShow]);
+    }
+
+    #[test]
+    fn map_action_tasks_show_variants() {
+        use crate::action::map_action;
+        let cwd = Path::new("/x");
+        // Aktuelle yazi-Syntax.
+        assert_eq!(
+            map_action("tasks:show", &[], cwd, None),
+            Some(Action::TasksShow)
+        );
+        // Ältere Syntax mit show --tasks.
+        let arg = |s: &str| vec![s.to_string()];
+        assert_eq!(
+            map_action("show", &arg("--tasks"), cwd, None),
+            Some(Action::TasksShow)
+        );
+        // Preset-Alternativen.
+        assert_eq!(
+            map_action("tab_tasks", &[], cwd, None),
+            Some(Action::TasksShow)
         );
     }
 

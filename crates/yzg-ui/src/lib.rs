@@ -4,6 +4,7 @@ pub mod window;
 
 mod bottom_menu;
 mod inline_prompt;
+mod tasks_overlay;
 
 use std::path::PathBuf;
 
