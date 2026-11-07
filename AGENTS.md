@@ -54,6 +54,11 @@ setzt Auto-Titel zurück.
   `connect_closed` statt `connect_close_request`.
 - **`<C-n>`/`<C-p>`-Emacs-Keys** in ALLEN modalen Dialogen/Overlays (zoxide, Jump, Open-with,
   Tasks, Search) und global im `[mgr]`-Kontext als `arrow next/prev`.
+- **Drag&Drop (Minimum):** `gtk::DragSource` + `gtk::DropTarget(gdk::FileList)` pro ListPage,
+  installiert direkt nach Controller-Init in `build()`. Drag raus gibt `text/uri-list` mit
+  dem Cursor-Path. Drop rein akzeptiert `FileList` und kopiert (std::fs::copy) ins cwd.
+  Bei Erfolg `load_directory(cwd)`, sonst Toast. Multi-Selection ist bewusst NICHT drin —
+  nur Cursor-Eintrag.
 - **Smoke-Report**: `yzg-smoke: cwd=…` am Ende des Runs auf stderr. Sämtliche Keys, die
   UI-Verhalten ändern, sollten sich im Report bemerkbar machen — sonst kann man sie nicht
   smoketesten.
