@@ -142,6 +142,9 @@ struct Controller {
     zoxide_entry: Option<gtk::Entry>,
     zoxide_dialog: Option<adw::Dialog>,
     zoxide_results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
+    /// Tab-Leisten-Container in der Header-Bar: wird bei jedem `sync_ui`
+    /// neu befüllt mit Buttons pro Tab (Titel = cwd-Basename + Index).
+    tab_bar: gtk::Box,
 }
 
 /// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
@@ -181,7 +184,16 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let path_label = gtk::Label::builder()
         .ellipsize(gtk::pango::EllipsizeMode::Middle)
         .build();
-    header.set_title_widget(Some(&path_label));
+    // Tab-Leiste in der Mitte, Pfad-Label als Titel direkt darunter. Wir
+    // packen beide in eine vertikale Box, damit Tab-Leiste UND cwd-Pfad
+    // gleichzeitig sichtbar sind.
+    let header_center = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    tab_bar.set_halign(gtk::Align::Center);
+    tab_bar.add_css_class("linked");
+    header_center.append(&tab_bar);
+    header_center.append(&path_label);
+    header.set_title_widget(Some(&header_center));
     header.pack_start(&back_button);
     header.pack_start(&forward_button);
     header.pack_end(&hidden_button);
@@ -577,6 +589,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         zoxide_entry: None,
         zoxide_dialog: None,
         zoxide_results: Rc::new(RefCell::new(Vec::new())),
+        tab_bar,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -971,7 +984,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -993,6 +1006,8 @@ impl Controller {
             preview_subtitle.as_str(),
             self.preview_stack.visible_child_name().as_deref(),
             preview_bytes,
+            self.state.tabs.len(),
+            self.state.active_tab,
         );
     }
 
@@ -1496,10 +1511,27 @@ impl Controller {
                 permanently,
             } => self.run_remove(paths, permanently),
             Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
-            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht) —
-            // Liste neu befüllen, Preview folgt dem Cursor.
+            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht oder
+            // Tab gewechselt) — Liste neu befüllen, Preview folgt dem Cursor.
+            // Bei Tab-Wechsel sind zusätzlich laufende Listing-/Preview-Jobs
+            // des ALTEN Tabs abzubrechen, damit deren Batches nicht im
+            // neuen Tab landen. Wir erhöhen die Generationen — späte
+            // Completions erkennen diese und droppen ihre Ergebnisse.
             Effect::RefreshList => {
+                if let Some(job) = self.listing_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = self.preview_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = self.parent_job.take() {
+                    job.cancel();
+                }
+                self.pending_batches.clear();
+                self.batch_dirty = false;
+                self.batch_path = None;
                 self.refresh_list();
+                self.request_parent_list();
                 self.request_preview();
             }
             // Zoxide-Prompt-Bedarf: UI zeigt Dialog mit Live-Query.
@@ -3155,6 +3187,42 @@ impl Controller {
             .set_sensitive(self.state.can_go_forward());
         self.window
             .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
+
+        // Tab-Leiste neu aufbauen: einen Button pro Tab. Aktiver Tab
+        // ist fett markiert via CSS-Klasse. Klick dispatched
+        // Action::TabSwitch(i). Veränderungen an den Tabs passieren
+        // ausschließlich über Reducer-Actions — nie direkt hier.
+        while let Some(first) = self.tab_bar.first_child() {
+            self.tab_bar.remove(&first);
+        }
+        // Wenn nur 1 Tab, zeigen wir die Leiste nicht — spart visuellen
+        // Lärm und entspricht vielen Editoren (z. B. VSCode single-tab).
+        if self.state.tabs.len() > 1 {
+            let active = self.state.active_tab;
+            for (i, tab) in self.state.tabs.iter().enumerate() {
+                let name = tab
+                    .cwd
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("/")
+                    .to_string();
+                // Kompakte Anzeige: Index 1-basiert + Verzeichnisname.
+                let label_text = format!("{}: {}", i + 1, name);
+                let button = gtk::Button::builder().label(&label_text).build();
+                if i == active {
+                    button.add_css_class("suggested-action");
+                }
+                let myself = self.myself_weak();
+                button.connect_clicked(move |_| {
+                    if let Some(lock) = myself.upgrade()
+                        && let Ok(mut this) = lock.try_borrow_mut()
+                    {
+                        this.dispatch_noteless(Action::TabSwitch(i));
+                    }
+                });
+                self.tab_bar.append(&button);
+            }
+        }
     }
 
     fn set_status(&mut self, status: impl Into<String>) {

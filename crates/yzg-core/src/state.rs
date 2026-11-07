@@ -839,6 +839,61 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // per Subprocess.
             vec![Effect::ZoxidePrompt]
         }
+        Action::TabNew => {
+            // Neuen Tab mit der cwd des bisherigen aktiven anlegen und
+            // sofort aktivieren (Yazi-Verhalten).
+            let cwd = state.cwd.clone();
+            let idx = state.tab_new(cwd);
+            state.tab_switch(idx);
+            // Der neue Tab hat noch kein Listing — load-Effect anfordern.
+            vec![
+                Effect::RefreshList,
+                Effect::LoadDirectory {
+                    path: state.cwd.clone(),
+                },
+            ]
+        }
+        Action::TabClose => {
+            // Wenn nur noch ein Tab uebrig: Quit. Sonst: entfernen.
+            if state.tabs.len() <= 1 {
+                vec![Effect::Quit]
+            } else {
+                state.tab_close(state.active_tab);
+                // Aktiver Tab hat jetzt ggf. eine andere cwd/cursor —
+                // UI muss Liste + Preview neu aufbauen.
+                vec![
+                    Effect::RefreshList,
+                    Effect::LoadDirectory {
+                        path: state.cwd.clone(),
+                    },
+                ]
+            }
+        }
+        Action::TabSwitch(idx) => {
+            let new = state.tab_switch(idx);
+            state.status = Status::Info(format!("Tab {}", new + 1));
+            vec![Effect::RefreshList]
+        }
+        Action::TabSwitchRelative(delta) => {
+            let new = if delta >= 0 {
+                state.tab_next()
+            } else {
+                state.tab_prev()
+            };
+            state.status = Status::Info(format!("Tab {}", new + 1));
+            vec![Effect::RefreshList]
+        }
+        Action::TabSwap(delta) => {
+            let n = state.tabs.len();
+            if n < 2 {
+                return Vec::new();
+            }
+            let active = state.active_tab as i32;
+            let wrapped = (active + delta).rem_euclid(n as i32) as usize;
+            state.tabs.swap(active as usize, wrapped);
+            state.active_tab = wrapped;
+            vec![Effect::RefreshList]
+        }
         Action::ZoxideJump(path) => {
             // cd zu einem zoxide-Treffer. Existiert der Pfad nicht mehr,
             // liefert der Reload einen sauberen Fehler — wir müssen hier
