@@ -787,8 +787,15 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     {
         let controller = Rc::downgrade(&controller);
         window.connect_close_request(move |_| {
-            if let Some(controller) = controller.upgrade() {
-                let mut controller = controller.borrow_mut();
+            // `close_request` kann synchron ausgelöst werden, wenn wir selbst
+            // `window.close()` aus einem Action-Handler rufen — der Controller
+            // ist dann bereits geliehen (RefCell-Borrow). Wir räumen Jobs
+            // deshalb nur dann hier ab, wenn wir den Borrow bekommen; sonst
+            // passiert das beim Drop des Controllers ohnehin. `try_borrow`
+            // verhindert den RefCell-Crash.
+            if let Some(ctrl) = controller.upgrade()
+                && let Ok(mut controller) = ctrl.try_borrow_mut()
+            {
                 if let Some(job) = controller.preview_job.take() {
                     job.cancel();
                 }

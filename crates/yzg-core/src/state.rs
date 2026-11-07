@@ -15,9 +15,10 @@ pub enum NavigationKind {
 }
 
 /// Warum ein Verzeichnis geladen wird; bestimmt, wohin der Cursor nach dem
-/// Laden gesetzt wird.
+/// Laden gesetzt wird. Öffentlich, weil `TabState::pending` diesen Typ
+/// öffentlich trägt.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum NavigationReason {
+pub enum NavigationReason {
     /// Kein spezielles Ziel (Reload, erster Load, …).
     Plain,
     /// Über h (parent) bzw. Back/Forward: der Ordner, aus dem wir kommen,
@@ -25,11 +26,14 @@ enum NavigationReason {
     Select(OsString),
 }
 
+/// Laufende Navigation: wohin geht's, wie wurde sie ausgelöst und
+/// was soll danach selektiert werden? Öffentlich, weil `TabState.pending`
+/// es hält — die UI muss den Pfad lesen (für Generation-Vergleich).
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingNavigation {
-    path: PathBuf,
-    kind: NavigationKind,
-    reason: NavigationReason,
+pub struct PendingNavigation {
+    pub path: PathBuf,
+    pub kind: NavigationKind,
+    pub reason: NavigationReason,
 }
 
 /// Sortierschlüssel für das Verzeichnis-Listing.
