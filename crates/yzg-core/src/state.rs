@@ -922,6 +922,14 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::TabRenamePrompt]
         }
         Action::TasksShow => vec![Effect::TasksOverlay],
+        Action::SearchPrompt { by_content } => {
+            vec![Effect::SearchOverlay { by_content }]
+        }
+        Action::SearchSelect { path, is_dir } => {
+            // Gleiche Semantik wie JumpTo: Dir → cd; File → parent-cd +
+            // Selektion nach dem Load. Wir delegieren.
+            reduce(state, Action::JumpTo { path, is_dir })
+        }
         Action::TaskCancel(_) => {
             // Cancel an sich ist UI-Sache (JobHandle lebt dort); der
             // Reducer markiert nichts im State. Vollstaendig transparent.
@@ -1206,6 +1214,28 @@ mod tests {
         let cwd = Path::new("/x");
         let actions = crate::action::actions_from_binding(&binding, cwd, None);
         assert_eq!(actions, vec![Action::TasksShow]);
+    }
+
+    #[test]
+    fn map_action_search_fd_and_rg() {
+        use crate::action::map_action;
+        let cwd = Path::new("/x");
+        let arg = |s: &str| vec![s.to_string()];
+        assert_eq!(
+            map_action("search", &arg("--via=fd"), cwd, None),
+            Some(Action::SearchPrompt { by_content: false })
+        );
+        assert_eq!(
+            map_action("search", &arg("--via=rg"), cwd, None),
+            Some(Action::SearchPrompt { by_content: true })
+        );
+        // Default ohne --via ist fd (Yazi-Verhalten).
+        assert_eq!(
+            map_action("search", &[], cwd, None),
+            Some(Action::SearchPrompt { by_content: false })
+        );
+        // Unbekannte Engine → None (nicht Panic).
+        assert_eq!(map_action("search", &arg("--via=locate"), cwd, None), None);
     }
 
     #[test]

@@ -100,6 +100,18 @@ pub enum Action {
     /// Rename bestätigt. Leerer String = Custom-Name löschen, zurück zum
     /// automatischen cwd-Titel (Yazi-Verhalten bei leerem Input).
     TabRenameCommit(String),
+    /// Shell-Suche: UI oeffnet einen modalen Dialog mit Live-Ergebnissen.
+    /// `by_content = false` → fd (Dateinamen), `true` → rg (Inhalt).
+    SearchPrompt { by_content: bool },
+    /// User hat einen Such-Treffer gewaehlt: Verhalten haengt vom Typ ab.
+    /// - Dir: cd hinein.
+    /// - File (via fd): parent-cd + select (yazi-Paritaet, kein Auto-Open).
+    /// - File (via rg): parent-cd + select; die Treffer-Zeile geht via
+    ///   Status sichtbar in den Kernstatus („texti.txt:24").
+    SearchSelect {
+        path: PathBuf,
+        is_dir: bool,
+    },
     /// Task-Manager anzeigen (yazi `w` im mgr, `show --tasks`).
     TasksShow,
     /// Markierten Task abbrechen (yazi `x` im tasks-Kontext). Der Index ist
@@ -191,6 +203,9 @@ pub enum Effect {
     /// Aufforderung an die UI, das Task-Manager-Overlay zu öffnen
     /// (Liste laufender Datei-Ops, j/k + x wie yazi `w`).
     TasksOverlay,
+    /// Aufforderung an die UI, den Shell-Such-Dialog zu öffnen
+    /// (Query-Entry + Live-Liste, via fd oder rg).
+    SearchOverlay { by_content: bool },
     Quit,
 }
 
@@ -309,6 +324,18 @@ pub(crate) fn map_action(
         "tab_tasks" => Some(Action::TasksShow),
         "tasks:show" => Some(Action::TasksShow),
         "tasks_show" => Some(Action::TasksShow),
+        // Yazi s/S: search --via=fd (Dateiname) bzw. --via=rg (Inhalt).
+        "search" => {
+            let via = args
+                .iter()
+                .find_map(|a| a.strip_prefix("--via="))
+                .unwrap_or("fd");
+            match via {
+                "fd" => Some(Action::SearchPrompt { by_content: false }),
+                "rg" => Some(Action::SearchPrompt { by_content: true }),
+                _ => None,
+            }
+        }
         // `z` in yazi-default: führt `plugin zoxide` aus. Wir haben zoxide
         // hart eingebaut — das Mapping geht direkt auf unsere Action.
         "zoxide" => Some(Action::ZoxideQuery),

@@ -18,4 +18,5 @@ yzg-fs.workspace = true
 yzg-jump.workspace = true
 yzg-preview.workspace = true
 yzg-scheduler.workspace = true
+yzg-search.workspace = true
 yzg-zoxide.workspace = true

@@ -955,6 +955,13 @@ name = "yzg-scheduler"
 version = "0.1.0"
 
 [[package]]
+name = "yzg-search"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "yzg-ui"
 version = "0.1.0"
 dependencies = [
@@ -969,6 +976,7 @@ dependencies = [
  "yzg-jump",
  "yzg-preview",
  "yzg-scheduler",
+ "yzg-search",
  "yzg-zoxide",
 ]
 
