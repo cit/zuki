@@ -80,6 +80,26 @@ pub enum Action {
         path: PathBuf,
         is_dir: bool,
     },
+    /// Neuen Tab anlegen (yazi-`t t`). cwd kommt vom aktuellen aktiven Tab
+    /// (Yazi-Default: „create a new tab in CWD").
+    TabNew,
+    /// Tab schliessen. Wenn nur ein Tab uebrig waere, entspricht das
+    /// „Quit" (yazi-Paritaet: close aktiven Tab, sonst nichts).
+    TabClose,
+    /// Direkt-Switch auf Index (0-basiert; yazi `1`..`9`).
+    TabSwitch(usize),
+    /// Wrap-around relativ: `+1` = next, `-1` = prev. Boundaries clammen
+    /// nicht — wir drehen durch (yazi `[`/`]`).
+    TabSwitchRelative(i32),
+    /// Tabs vertauschen (yazi `{`/`}`).
+    TabSwap(i32),
+    /// Interaktiver Rename: UI öffnet einen Prompt mit dem aktuellen Titel,
+    /// Enter schickt `TabRenameCommit`. Entspricht yazi `tab_rename
+    /// --interactive` (`t r`).
+    TabRenamePrompt,
+    /// Rename bestätigt. Leerer String = Custom-Name löschen, zurück zum
+    /// automatischen cwd-Titel (Yazi-Verhalten bei leerem Input).
+    TabRenameCommit(String),
     /// Live-Find: springt zum ersten Eintrag ab Cursor, der den Query
     /// enthält (smart-case). `previous` = Rückwärtssuche (`?`), sonst `/`.
     Find {
@@ -159,6 +179,10 @@ pub enum Effect {
     /// Der Walk läuft via `yzg_jump::JumpWalker` im Hintergrund; das UI
     /// filtert clientseitig über den bisher gesammelten Buffer.
     JumpPrompt,
+    /// Aufforderung an die UI, den Tab-Rename-Inline-Prompt mit dem
+    /// aktuellen Titel des aktiven Tabs vorbefüllt zu öffnen. Enter
+    /// dispatched `Action::TabRenameCommit`.
+    TabRenamePrompt,
     Quit,
 }
 
@@ -180,7 +204,12 @@ pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) 
     out
 }
 
-fn map_action(name: &str, args: &[String], cwd: &Path, home: Option<&Path>) -> Option<Action> {
+pub(crate) fn map_action(
+    name: &str,
+    args: &[String],
+    cwd: &Path,
+    home: Option<&Path>,
+) -> Option<Action> {
     let first = args.first().map(String::as_str);
     match name {
         "arrow" => match first {
@@ -236,6 +265,33 @@ fn map_action(name: &str, args: &[String], cwd: &Path, home: Option<&Path>) -> O
         // `toggle_all --state=on` wird wie `toggle_all` ohne Args gehandhabt
         // (wir selektieren ohnehin über dem Sichtbaren).
         "toggle" => Some(Action::ToggleSelection),
+        // Tab-Verwaltung (yazi `t t` / `1..9` / `[`/`]` / `{`/`}` /
+        // `<C-c>` im mgr-Kontext).
+        "tab_create" => Some(Action::TabNew),
+        "tab_switch" => {
+            let raw = args.first()?;
+            let idx: i32 = raw.parse().ok()?;
+            if args.iter().any(|a| a == "--relative") {
+                Some(Action::TabSwitchRelative(idx))
+            } else {
+                Some(Action::TabSwitch(idx.max(0) as usize))
+            }
+        }
+        "tab_swap" => {
+            let raw = args.first()?;
+            raw.parse().ok().map(Action::TabSwap)
+        }
+        "tab_rename" => {
+            // Yazi: `tab_rename <name>` setzt direkt, `--interactive`
+            // oeffnet den Prompt. Wir unterstuetzen beides.
+            if args.iter().any(|a| a == "--interactive") {
+                Some(Action::TabRenamePrompt)
+            } else {
+                args.first().map(|name| Action::TabRenameCommit((*name).to_string()))
+            }
+        }
+        // Yazi `<C-c>` im mgr: „Close the current tab, or quit if it's last".
+        "close" => Some(Action::TabClose),
         // `z` in yazi-default: führt `plugin zoxide` aus. Wir haben zoxide
         // hart eingebaut — das Mapping geht direkt auf unsere Action.
         "zoxide" => Some(Action::ZoxideQuery),

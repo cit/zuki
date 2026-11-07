@@ -15,9 +15,10 @@ pub enum NavigationKind {
 }
 
 /// Warum ein Verzeichnis geladen wird; bestimmt, wohin der Cursor nach dem
-/// Laden gesetzt wird.
+/// Laden gesetzt wird. Öffentlich, weil `TabState::pending` diesen Typ
+/// öffentlich trägt.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum NavigationReason {
+pub enum NavigationReason {
     /// Kein spezielles Ziel (Reload, erster Load, …).
     Plain,
     /// Über h (parent) bzw. Back/Forward: der Ordner, aus dem wir kommen,
@@ -25,11 +26,14 @@ enum NavigationReason {
     Select(OsString),
 }
 
+/// Laufende Navigation: wohin geht's, wie wurde sie ausgelöst und
+/// was soll danach selektiert werden? Öffentlich, weil `TabState.pending`
+/// es hält — die UI muss den Pfad lesen (für Generation-Vergleich).
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingNavigation {
-    path: PathBuf,
-    kind: NavigationKind,
-    reason: NavigationReason,
+pub struct PendingNavigation {
+    pub path: PathBuf,
+    pub kind: NavigationKind,
+    pub reason: NavigationReason,
 }
 
 /// Sortierschlüssel für das Verzeichnis-Listing.
@@ -85,62 +89,177 @@ impl Status {
     }
 }
 
+/// Per-Tab-State. Alles, was pro Tab isoliert lebt, ist hier:
+/// cwd, Listing, Cursor, Selection, Visual, Filter, History, Loading, Status.
+/// Globale Sachen (Yank-Buffer, Sortier-Defaults, Keymap) bleiben in
+/// [`AppState`] darüber.
 #[derive(Clone, Debug)]
-pub struct AppState {
+pub struct TabState {
     pub cwd: PathBuf,
     pub entries: Vec<FileEntry>,
     pub cursor: usize,
-    pub show_hidden: bool,
-    pub sort_by: SortBy,
-    pub sort_order: SortOrder,
     pub history: Vec<PathBuf>,
     pub history_pos: usize,
     pub loading: bool,
     pub status: Status,
-    pending: Option<PendingNavigation>,
-    /// Yank-Buffer: Pfade + Cut-Flag (`true` = Verschieben, `false` = Kopieren).
-    pub yank: Vec<PathBuf>,
-    pub yank_cut: bool,
+    pub pending: Option<PendingNavigation>,
     /// Visual-Mode-Anker (`None` = kein Visual Mode aktiv).
     pub visual_anchor: Option<usize>,
     /// Letzte Find-Query (`/`-/`?`-Suche), von `FindArrow` (n/N) genutzt.
-    /// `previous` merkt, ob die letzte Find-Richtung rückwärts war.
     pub find_last: Option<(String, bool)>,
-    /// Aktiver Filter (`f`): Option weil „kein Filter“ vs. „Filter ergab 0
-    /// Treffer“ unterschieden werden müssen. `visible_indices` ist die
-    /// abgeleitete Sicht auf `entries` — bei `filter_query = None`
-    /// identisch mit `0..entries.len()`.
+    /// Aktiver Filter (`f`).
     pub filter_query: Option<String>,
     /// Indizes in `entries`, die sichtbar sind. Immer aufsteigend sortiert.
     pub visible_indices: Vec<usize>,
-    /// Persistent selektierte `entries`-Indizes (space-toggled, `<C-a>`,
-    /// `<C-r>`, oder aus Visual-Mode übernommen). Stabil über Filter hinweg.
-    /// `BTreeSet` für deterministische Iteration (Status-Ausgabe, UI).
+    /// Persistent selektierte `entries`-Indizes.
     pub selected: std::collections::BTreeSet<usize>,
+    /// Optionaler benutzerdefinierter Tab-Name (yazi `t r` / `tab_rename`).
+    /// `None` heißt: Titel wird automatisch aus `cwd` abgeleitet.
+    pub name: Option<String>,
 }
 
-impl AppState {
+impl TabState {
     pub fn new(cwd: PathBuf) -> Self {
         Self {
             history: vec![cwd.clone()],
             cwd,
             entries: Vec::new(),
             cursor: 0,
-            show_hidden: false,
-            sort_by: SortBy::Alphabetical,
-            sort_order: SortOrder::Ascending,
             history_pos: 0,
             loading: false,
             status: Status::Info("Ready".into()),
             pending: None,
-            yank: Vec::new(),
-            yank_cut: false,
             visual_anchor: None,
             find_last: None,
             filter_query: None,
             visible_indices: Vec::new(),
             selected: std::collections::BTreeSet::new(),
+            name: None,
         }
+    }
+
+    /// Anzeige-Titel: benutzerdefinierter Name, sonst cwd-Basename
+    /// (Fallback `/`). Kein Markup-Escaping — das ist Sache der UI.
+    pub fn title(&self) -> String {
+        if let Some(name) = &self.name
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        self.cwd
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("/")
+            .to_string()
+    }
+}
+
+/// Globaler App-State: eine Liste von Tabs plus aktiver Index. Alle per-Tab-
+/// Felder leben in [`TabState`]; globale Felder sind hier direkt.
+///
+/// Für Rückwärtskompatibilität mit dem alten Single-Tab-Code implementiert
+/// `AppState` `Deref`/`DerefMut` auf den aktiven Tab. Bestehender Code
+/// (`state.entries`, `state.cursor`) funktioniert unverändert.
+#[derive(Clone, Debug)]
+pub struct AppState {
+    /// Alle Tabs. Invariant: nie leer (`len() >= 1`).
+    pub tabs: Vec<TabState>,
+    /// Index des aktiven Tabs in `tabs`. Invariant: `< tabs.len()`.
+    pub active_tab: usize,
+    /// Yank-Buffer: Pfade + Cut-Flag. Global, weil Copy zwischen Tabs denkbar
+    /// ist (Yazi-Parität).
+    pub yank: Vec<PathBuf>,
+    pub yank_cut: bool,
+    /// Globale UI-Defaults (Sortierung, Hidden-Flag etc.). Werden beim
+    /// `TabNew` auf den neuen Tab vererbt, danach pro Tab änderbar.
+    pub show_hidden: bool,
+    pub sort_by: SortBy,
+    pub sort_order: SortOrder,
+}
+
+impl std::ops::Deref for AppState {
+    type Target = TabState;
+    fn deref(&self) -> &TabState {
+        // Invariante: active_tab < tabs.len() — panikfrei.
+        &self.tabs[self.active_tab]
+    }
+}
+
+impl std::ops::DerefMut for AppState {
+    fn deref_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active_tab]
+    }
+}
+
+impl AppState {
+    pub fn new(cwd: PathBuf) -> Self {
+        Self {
+            tabs: vec![TabState::new(cwd)],
+            active_tab: 0,
+            yank: Vec::new(),
+            yank_cut: false,
+            show_hidden: false,
+            sort_by: SortBy::Alphabetical,
+            sort_order: SortOrder::Ascending,
+        }
+    }
+
+    /// Liefert den gerade aktiven Tab (lesend).
+    pub fn active(&self) -> &TabState {
+        &self.tabs[self.active_tab]
+    }
+
+    /// Liefert den gerade aktiven Tab (schreibend).
+    pub fn active_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active_tab]
+    }
+
+    /// Neuen Tab am Ende anhängen. Startet mit dem cwd des Arguments —
+    /// meist der cwd des bisherigen aktiven Tabs (Yazi-Verhalten).
+    /// Gibt den neuen Tab-Index zurück.
+    pub fn tab_new(&mut self, cwd: PathBuf) -> usize {
+        self.tabs.push(TabState::new(cwd));
+        self.tabs.len() - 1
+    }
+
+    /// Schließt den Tab an Index `idx`. Wenn das der aktive Tab war,
+    /// wird der Nachbar aktiv. Letzter Tab (Liste würde leer) ist nicht
+    /// schließbar — false.
+    pub fn tab_close(&mut self, idx: usize) -> bool {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return false;
+        }
+        self.tabs.remove(idx);
+        if self.active_tab > idx {
+            self.active_tab -= 1;
+        } else if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+        true
+    }
+
+    /// Wechselt zum Tab mit Index `idx`. Ungültige Indizes werden
+    /// geclamped statt zu paniken (UI-Robustheit).
+    pub fn tab_switch(&mut self, idx: usize) -> usize {
+        self.active_tab = idx.min(self.tabs.len().saturating_sub(1));
+        self.active_tab
+    }
+
+    /// Nächsten Tab aktivieren (wrap-around).
+    pub fn tab_next(&mut self) -> usize {
+        self.active_tab = (self.active_tab + 1) % self.tabs.len().max(1);
+        self.active_tab
+    }
+
+    /// Vorherigen Tab aktivieren (wrap-around).
+    pub fn tab_prev(&mut self) -> usize {
+        let n = self.tabs.len();
+        if n == 0 {
+            self.active_tab = 0;
+        } else {
+            self.active_tab = (self.active_tab + n - 1) % n;
+        }
+        self.active_tab
     }
 
     /// Sichtbarmachen — öffentliche API. Anzahl sichtbarer Einträge.
@@ -328,7 +447,8 @@ impl AppState {
     fn commit_history(&mut self, path: &Path, kind: NavigationKind) {
         match kind {
             NavigationKind::Push => {
-                self.history.truncate(self.history_pos + 1);
+                let next_pos = self.history_pos + 1;
+                self.history.truncate(next_pos);
                 if self.history.last().map(PathBuf::as_path) != Some(path) {
                     self.history.push(path.to_path_buf());
                 }
@@ -690,14 +810,16 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::SelectAll => {
             // C-a: alle *sichtbaren* Einträge selektieren (bei aktivem
             // Filter nur die gefilterten Treffer, nicht das volle Set).
-            for &idx in &state.visible_indices {
+            let indices: Vec<usize> = state.visible_indices.clone();
+            for idx in indices {
                 state.selected.insert(idx);
             }
             state.status = status_selected(state);
             Vec::new()
         }
         Action::InvertSelection => {
-            for &idx in &state.visible_indices {
+            let indices: Vec<usize> = state.visible_indices.clone();
+            for idx in indices {
                 if !state.selected.remove(&idx) {
                     state.selected.insert(idx);
                 }
@@ -739,6 +861,78 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // Trigger-Effect — der Dialog lebt in der UI, die Query geht
             // per Subprocess.
             vec![Effect::ZoxidePrompt]
+        }
+        Action::TabNew => {
+            // Neuen Tab mit der cwd des bisherigen aktiven anlegen und
+            // sofort aktivieren (Yazi-Verhalten).
+            let cwd = state.cwd.clone();
+            let idx = state.tab_new(cwd);
+            state.tab_switch(idx);
+            // Der neue Tab hat noch kein Listing — load-Effect anfordern.
+            vec![
+                Effect::RefreshList,
+                Effect::LoadDirectory {
+                    path: state.cwd.clone(),
+                },
+            ]
+        }
+        Action::TabClose => {
+            // Wenn nur noch ein Tab uebrig: Quit. Sonst: entfernen.
+            if state.tabs.len() <= 1 {
+                vec![Effect::Quit]
+            } else {
+                state.tab_close(state.active_tab);
+                // Aktiver Tab hat jetzt ggf. eine andere cwd/cursor —
+                // UI muss Liste + Preview neu aufbauen.
+                vec![
+                    Effect::RefreshList,
+                    Effect::LoadDirectory {
+                        path: state.cwd.clone(),
+                    },
+                ]
+            }
+        }
+        Action::TabSwitch(idx) => {
+            let new = state.tab_switch(idx);
+            state.status = Status::Info(format!("Tab {}", new + 1));
+            vec![Effect::RefreshList]
+        }
+        Action::TabSwitchRelative(delta) => {
+            let new = if delta >= 0 {
+                state.tab_next()
+            } else {
+                state.tab_prev()
+            };
+            state.status = Status::Info(format!("Tab {}", new + 1));
+            vec![Effect::RefreshList]
+        }
+        Action::TabSwap(delta) => {
+            let n = state.tabs.len();
+            if n < 2 {
+                return Vec::new();
+            }
+            let active = state.active_tab as i32;
+            let wrapped = (active + delta).rem_euclid(n as i32) as usize;
+            state.tabs.swap(active as usize, wrapped);
+            state.active_tab = wrapped;
+            vec![Effect::RefreshList]
+        }
+        Action::TabRenamePrompt => {
+            // UI oeffnet Inline-Prompt, mit aktuellem Titel vorbefüllt.
+            vec![Effect::TabRenamePrompt]
+        }
+        Action::TabRenameCommit(name) => {
+            let trimmed = name.trim();
+            // Leer = Custom-Name löschen → automatischer cwd-Titel
+            // (Yazi-Verhalten bei leerem Input im Rename-Dialog).
+            state.active_mut().name = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            // Tab-Leiste muss neu — RefreshList reicht, weil das
+            // sync_ui ohnehin die Tabs neu aufbaut.
+            vec![Effect::RefreshList]
         }
         Action::ZoxideJump(path) => {
             // cd zu einem zoxide-Treffer. Existiert der Pfad nicht mehr,
@@ -919,6 +1113,74 @@ mod tests {
                 path: PathBuf::from(path),
                 entries,
             },
+        );
+    }
+
+    #[test]
+    fn tab_rename_sets_custom_title() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        // Automatischer Titel aus cwd.
+        assert_eq!(state.tabs[0].title(), "work");
+        let effects = reduce(
+            &mut state,
+            Action::TabRenameCommit("  build  ".into()),
+        );
+        assert_eq!(state.tabs[0].name.as_deref(), Some("build"));
+        assert_eq!(state.tabs[0].title(), "build");
+        assert_eq!(effects, vec![Effect::RefreshList]);
+    }
+
+    #[test]
+    fn tab_rename_empty_resets_to_cwd_title() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        reduce(&mut state, Action::TabRenameCommit("build".into()));
+        assert_eq!(state.tabs[0].title(), "build");
+        // Leerer/ge-Whitespace Input = Custom-Name loeschen.
+        reduce(&mut state, Action::TabRenameCommit("   ".into()));
+        assert_eq!(state.tabs[0].name, None);
+        assert_eq!(state.tabs[0].title(), "work");
+    }
+
+    #[test]
+    fn tab_rename_is_per_tab_not_global() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        reduce(&mut state, Action::TabNew); // jetzt 2 Tabs, aktiv = 1
+        reduce(&mut state, Action::TabRenameCommit("zweiter".into()));
+        assert_eq!(state.tabs[1].title(), "zweiter");
+        assert_eq!(state.tabs[0].name, None);
+        assert_eq!(state.tabs[0].title(), "a");
+    }
+
+    #[test]
+    fn tab_rename_survives_tab_switch() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        reduce(&mut state, Action::TabRenameCommit("keep".into()));
+        reduce(&mut state, Action::TabNew);
+        reduce(&mut state, Action::TabSwitch(0));
+        assert_eq!(state.active().title(), "keep");
+    }
+
+    #[test]
+    fn tab_rename_prompt_effect() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        let effects = reduce(&mut state, Action::TabRenamePrompt);
+        assert_eq!(effects, vec![Effect::TabRenamePrompt]);
+    }
+
+    #[test]
+    fn map_action_tab_rename_interactive_and_direct() {
+        use crate::action::{map_action, Action as A};
+        let cwd = Path::new("/x");
+        let arg = |s: &str| vec![s.to_string()];
+        // --interactive öffnet den Prompt.
+        assert_eq!(
+            map_action("tab_rename", &arg("--interactive"), cwd, None),
+            Some(A::TabRenamePrompt)
+        );
+        // Direktes Setzen ohne --interactive.
+        assert_eq!(
+            map_action("tab_rename", &arg("work"), cwd, None),
+            Some(A::TabRenameCommit("work".into()))
         );
     }
 

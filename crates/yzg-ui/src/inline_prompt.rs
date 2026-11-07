@@ -19,6 +19,8 @@ pub(crate) enum PromptKind {
     FindPrevious,
     /// `f`-Filter.
     Filter,
+    /// `t r`-Tab-Rename. Kein Live-Update — erst Enter committet.
+    TabRename,
 }
 
 impl PromptKind {
@@ -27,6 +29,7 @@ impl PromptKind {
             PromptKind::FindForward => "/",
             PromptKind::FindPrevious => "?",
             PromptKind::Filter => "F",
+            PromptKind::TabRename => "T",
         }
     }
 
@@ -34,6 +37,7 @@ impl PromptKind {
         match self {
             PromptKind::FindForward | PromptKind::FindPrevious => "Find pattern …",
             PromptKind::Filter => "Filter pattern …",
+            PromptKind::TabRename => "Tab name (empty = auto) …",
         }
     }
 }
@@ -95,10 +99,26 @@ impl InlinePrompt {
 
     /// Öffnet den Prompt in einem leeren Zustand für `kind`.
     pub(crate) fn open(&self, kind: PromptKind) {
+        self.open_with_initial(kind, "");
+    }
+
+    /// Öffnet den Prompt mit vorbefülltem Entry-Text und selektiert
+    /// den ganzen Inhalt, damit der Nutzer direkt überschreiben kann
+    /// (Rename-Fall: bisheriger Name ist vorselektiert).
+    pub(crate) fn open_with_initial(&self, kind: PromptKind, text: &str) {
         self.prefix.set_text(kind.prefix());
         self.entry
             .set_placeholder_text(Some(kind.placeholder()));
-        self.entry.set_text("");
+        // `set_text` feuert `changed`; für Rename ist der Handler ohnehin
+        // eine No-Op, bei Find/Filter waere das ein Reducer-Poke auf den
+        // alten Query-Text — deshalb setzen wir den Text immer in
+        // `open_with_initial`, wo `open()` mit "" aufruft.
+        self.entry.set_text(text);
+        if !text.is_empty() {
+            self.entry.select_region(0, -1);
+        }
+        // Cursor ans Ende, falls nichts selektiert ist.
+        self.entry.set_position(-1);
         self.revealer.set_reveal_child(true);
         // Fokus ins Entry, sobald das Revealer-Klappt aufgeklappt ist.
         let target = self.entry.clone();

@@ -142,6 +142,9 @@ struct Controller {
     zoxide_entry: Option<gtk::Entry>,
     zoxide_dialog: Option<adw::Dialog>,
     zoxide_results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
+    /// Tab-Leisten-Container in der Header-Bar: wird bei jedem `sync_ui`
+    /// neu befüllt mit Buttons pro Tab (Titel = cwd-Basename + Index).
+    tab_bar: gtk::Box,
 }
 
 /// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
@@ -178,10 +181,24 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .icon_name("view-reveal-symbolic")
         .tooltip_text("Toggle hidden files (.)")
         .build();
+    // Header-Bar-Inhalt: links Back/Forward, mitte Tab-Leiste + Pfad,
+    // rechts Reload/Hidden. Wir bauen die Tab-Leiste als horizontale
+    // „Pillen"-Leiste linker-hand; der Pfad kommt darunter.
     let path_label = gtk::Label::builder()
         .ellipsize(gtk::pango::EllipsizeMode::Middle)
         .build();
-    header.set_title_widget(Some(&path_label));
+    let header_center = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    tab_row.set_halign(gtk::Align::Center);
+    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    tab_bar.set_halign(gtk::Align::Center);
+    // Eigenes Styling via CSS; siehe `install_css` — Pille mit abgerundeten
+    // Ecken, aktiver Tab prominent.
+    tab_bar.add_css_class("yzg-tab-bar");
+    tab_row.append(&tab_bar);
+    header_center.append(&tab_row);
+    header_center.append(&path_label);
+    header.set_title_widget(Some(&header_center));
     header.pack_start(&back_button);
     header.pack_start(&forward_button);
     header.pack_end(&hidden_button);
@@ -485,6 +502,51 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
          }\n\
          box.yzg-selected label {\n\
              font-weight: 700;\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab {\n\
+             border-radius: 999px;\n\
+             padding: 2px 10px 2px 12px;\n\
+             margin: 2px 0;\n\
+             background-color: transparent;\n\
+             border: 1px solid transparent;\n\
+             font-weight: 500;\n\
+             min-height: 22px;\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab:hover {\n\
+             background-color: alpha(currentColor, 0.08);\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab.yzg-tab-active {\n\
+             background-color: alpha(@accent_bg_color, 0.18);\n\
+             color: @accent_bg_color;\n\
+             font-weight: 700;\n\
+         }\n\
+         .yzg-tab-close {\n\
+             min-width: 16px;\n\
+             min-height: 16px;\n\
+             padding: 0;\n\
+             margin-left: 4px;\n\
+             border-radius: 999px;\n\
+             background-color: transparent;\n\
+             color: alpha(currentColor, 0.6);\n\
+             font-weight: 700;\n\
+         }\n\
+         .yzg-tab-close:hover {\n\
+             background-color: alpha(currentColor, 0.15);\n\
+             color: currentColor;\n\
+         }\n\
+         .yzg-tab-new {\n\
+             min-width: 26px;\n\
+             min-height: 22px;\n\
+             padding: 0 6px;\n\
+             border-radius: 999px;\n\
+             background-color: transparent;\n\
+             border: 1px dashed alpha(currentColor, 0.25);\n\
+             color: alpha(currentColor, 0.6);\n\
+         }\n\
+         .yzg-tab-new:hover {\n\
+             background-color: alpha(currentColor, 0.07);\n\
+             color: currentColor;\n\
+             border-color: alpha(currentColor, 0.5);\n\
          }",
     );
     if let Some(display) = gdk::Display::default() {
@@ -577,6 +639,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         zoxide_entry: None,
         zoxide_dialog: None,
         zoxide_results: Rc::new(RefCell::new(Vec::new())),
+        tab_bar,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -627,17 +690,27 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.refresh_list();
                     this.request_preview();
                 }
+                // Rename hat kein Live-Update — der Name geht erst mit
+                // Enter in den Reducer (siehe connect_activate).
+                PromptKind::TabRename => {}
             }
         });
 
         let weak = Rc::downgrade(&controller);
-        entry.connect_activate(move |_| {
+        entry.connect_activate(move |entry| {
             let Some(lock) = weak.upgrade() else {
                 return;
             };
-            let Ok(this) = lock.try_borrow_mut() else {
+            let Ok(mut this) = lock.try_borrow_mut() else {
                 return;
             };
+            // Enter im Rename-Prompt: Text committen, bevor wir schließen.
+            // Leerer Text löst im Reducer das Zurücksetzen auf den
+            // automatischen cwd-Titel aus (Yazi-Verhalten).
+            if this.inline_prompt_kind == PromptKind::TabRename {
+                let name = entry.text().to_string();
+                this.dispatch_noteless(Action::TabRenameCommit(name));
+            }
             this.inline_prompt.close();
             this.list_pages[this.active_page].view.grab_focus();
         });
@@ -671,6 +744,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.request_preview();
                     this.set_status("Filter cleared");
                 }
+                // Rename-Cancel: nichts committen, nur schließen.
+                PromptKind::TabRename => {}
             }
             this.list_pages[this.active_page].view.grab_focus();
             glib::Propagation::Stop
@@ -774,8 +849,15 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     {
         let controller = Rc::downgrade(&controller);
         window.connect_close_request(move |_| {
-            if let Some(controller) = controller.upgrade() {
-                let mut controller = controller.borrow_mut();
+            // `close_request` kann synchron ausgelöst werden, wenn wir selbst
+            // `window.close()` aus einem Action-Handler rufen — der Controller
+            // ist dann bereits geliehen (RefCell-Borrow). Wir räumen Jobs
+            // deshalb nur dann hier ab, wenn wir den Borrow bekommen; sonst
+            // passiert das beim Drop des Controllers ohnehin. `try_borrow`
+            // verhindert den RefCell-Crash.
+            if let Some(ctrl) = controller.upgrade()
+                && let Ok(mut controller) = ctrl.try_borrow_mut()
+            {
                 if let Some(job) = controller.preview_job.take() {
                     job.cancel();
                 }
@@ -895,20 +977,49 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             ctl.request_preview();
                             ctl.set_status("Filter cleared");
                         }
+                        // Rename-Cancel im Smoke: nichts committen.
+                        PromptKind::TabRename => {}
                     }
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
                 if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter || keyval == gdk::Key::ISO_Enter {
                     // entry.activate() funktioniert im Smoke-Test zuverlässig
-                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen.
-                    let ctl = controller_lock.borrow_mut();
+                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen —
+                    // aber vorher den gleichen Effekt wie der echte
+                    // activate-Handler auslösen: Rename committet den Text.
+                    let mut ctl = controller_lock.borrow_mut();
+                    if ctl.inline_prompt_kind == PromptKind::TabRename {
+                        let name = entry.text().to_string();
+                        ctl.dispatch_noteless(Action::TabRenameCommit(name));
+                    }
                     ctl.inline_prompt.close();
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
+                // Backspace simulieren: Selektion löschen, sonst Zeichen
+                // vor dem Cursor. Damit sind Szenarien wie „Rename-Feld
+                // leeren + Enter = Auto-Titel" im Smoke abdeckbar.
+                if keyval == gdk::Key::BackSpace {
+                    if entry.selection_bounds().is_some() {
+                        entry.delete_selection();
+                    } else {
+                        let pos = entry.position();
+                        if pos > 0 {
+                            entry.delete_text(pos - 1, pos);
+                            entry.set_position(pos - 1);
+                        }
+                    }
+                    return;
+                }
                 if let Some(c) = keyval.to_unicode() {
                     if !c.is_control() {
+                        // Wie echtes Tippen: eine bestehende Selektion
+                        // wird vom ersten Zeichen ersetzt (Rename-Prompt
+                        // öffnet vorselektiert).
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        }
                         let pos = entry.position();
                         entry.insert_text(&c.to_string(), &mut pos.clone());
                         entry.set_position(-1);
@@ -971,7 +1082,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -993,6 +1104,9 @@ impl Controller {
             preview_subtitle.as_str(),
             self.preview_stack.visible_child_name().as_deref(),
             preview_bytes,
+            self.state.tabs.len(),
+            self.state.active_tab,
+            self.state.name.as_deref().unwrap_or(""),
         );
     }
 
@@ -1496,10 +1610,27 @@ impl Controller {
                 permanently,
             } => self.run_remove(paths, permanently),
             Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
-            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht) —
-            // Liste neu befüllen, Preview folgt dem Cursor.
+            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht oder
+            // Tab gewechselt) — Liste neu befüllen, Preview folgt dem Cursor.
+            // Bei Tab-Wechsel sind zusätzlich laufende Listing-/Preview-Jobs
+            // des ALTEN Tabs abzubrechen, damit deren Batches nicht im
+            // neuen Tab landen. Wir erhöhen die Generationen — späte
+            // Completions erkennen diese und droppen ihre Ergebnisse.
             Effect::RefreshList => {
+                if let Some(job) = self.listing_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = self.preview_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = self.parent_job.take() {
+                    job.cancel();
+                }
+                self.pending_batches.clear();
+                self.batch_dirty = false;
+                self.batch_path = None;
                 self.refresh_list();
+                self.request_parent_list();
                 self.request_preview();
             }
             // Zoxide-Prompt-Bedarf: UI zeigt Dialog mit Live-Query.
@@ -1507,6 +1638,15 @@ impl Controller {
             // Jump-Prompt („z", fzf-artig): UI öffnet Dialog und startet
             // den Hintergrund-Walker für den cwd-Subtree.
             Effect::JumpPrompt => self.open_jump_prompt(),
+            // Tab-Rename: Inline-Prompt mit aktuellem Titel vorbefüllt
+            // öffnen. Enter committet via `Action::TabRenameCommit`,
+            // Esc schließt ohne Änderung.
+            Effect::TabRenamePrompt => {
+                let current = self.state.active().title();
+                self.inline_prompt_kind = PromptKind::TabRename;
+                self.inline_prompt
+                    .open_with_initial(PromptKind::TabRename, &current);
+            }
             // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
             Effect::ZoxideTrack { path } => {
                 // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
@@ -3155,6 +3295,80 @@ impl Controller {
             .set_sensitive(self.state.can_go_forward());
         self.window
             .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
+
+        // Tab-Leiste neu aufbauen: pro Tab eine Pille mit Titel und
+        // Close-X, am Ende ein „+"-Button für Neu. Veränderungen an den
+        // Tabs passieren ausschließlich über Reducer-Actions.
+        while let Some(first) = self.tab_bar.first_child() {
+            self.tab_bar.remove(&first);
+        }
+        if self.state.tabs.len() > 1 {
+            let active = self.state.active_tab;
+            let n_tabs = self.state.tabs.len();
+            for (i, tab) in self.state.tabs.iter().enumerate() {
+                // Titel: benutzerdefinierter Name falls gesetzt (t r),
+                // sonst cwd-Basename — Logik in `TabState::title()`.
+                let name = tab.title();
+                // Pille: ein Box-Container mit Titel-Label und Close-X
+                // rechts. Der Titel-Button switchted, das X schliesst.
+                let pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+                let title_button = gtk::Button::builder()
+                    .label(&format!("{} {}", i + 1, name))
+                    .build();
+                title_button.add_css_class("yzg-tab");
+                if i == active {
+                    title_button.add_css_class("yzg-tab-active");
+                }
+                let myself_for_switch = self.myself_weak();
+                title_button.connect_clicked(move |_| {
+                    if let Some(lock) = myself_for_switch.upgrade()
+                        && let Ok(mut this) = lock.try_borrow_mut()
+                    {
+                        this.dispatch_noteless(Action::TabSwitch(i));
+                    }
+                });
+                pill.append(&title_button);
+
+                // Close-X nur zeigen, wenn mehr als 1 Tab: verhindert
+                // Quit-Überraschung (yazi-Regel: letzter Tab = Quit).
+                if n_tabs > 1 {
+                    let close_button = gtk::Button::builder()
+                        .label("×")
+                        .build();
+                    close_button.add_css_class("yzg-tab-close");
+                    close_button.set_tooltip_text(Some("Close tab (C-c)"));
+                    let myself_for_close = self.myself_weak();
+                    close_button.connect_clicked(move |_| {
+                        if let Some(lock) = myself_for_close.upgrade()
+                            && let Ok(mut this) = lock.try_borrow_mut()
+                        {
+                            // Tab_Idx ist bekannt; wir dispatchen direkt
+                            // TabSwitch + TabClose, damit der Kern den
+                            // richtigen Index erwischt, auch wenn der
+                            // angeklickte Tab nicht der aktive ist.
+                            this.dispatch_noteless(Action::TabSwitch(i));
+                            this.dispatch_noteless(Action::TabClose);
+                        }
+                    });
+                    pill.append(&close_button);
+                }
+                self.tab_bar.append(&pill);
+            }
+
+            // „+-Button am Ende für Neu-Tab (yazi `t t`).
+            let new_button = gtk::Button::builder().label("+").build();
+            new_button.add_css_class("yzg-tab-new");
+            new_button.set_tooltip_text(Some("New tab (t t)"));
+            let myself_for_new = self.myself_weak();
+            new_button.connect_clicked(move |_| {
+                if let Some(lock) = myself_for_new.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.dispatch_noteless(Action::TabNew);
+                }
+            });
+            self.tab_bar.append(&new_button);
+        }
     }
 
     fn set_status(&mut self, status: impl Into<String>) {
