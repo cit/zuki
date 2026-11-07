@@ -1179,6 +1179,17 @@ impl Controller {
                 self.tasks_overlay.close();
                 true
             }
+            // Emacs-Konvention (`C-n`/`C-p`) wie in den anderen Dialogen.
+            gdk::Key::n if ctrl => {
+                self.tasks_overlay.move_selection(false, rows);
+                self.render_tasks();
+                true
+            }
+            gdk::Key::p if ctrl => {
+                self.tasks_overlay.move_selection(true, rows);
+                self.render_tasks();
+                true
+            }
             gdk::Key::j | gdk::Key::Down => {
                 self.tasks_overlay.move_selection(false, rows);
                 self.render_tasks();
@@ -2201,10 +2212,11 @@ impl Controller {
             key.set_propagation_phase(gtk::PropagationPhase::Capture);
             let list_handle = list.clone();
             let dialog_weak_for_key = dialog.downgrade();
-            key.connect_key_pressed(move |_, keyval, _, _| {
+            key.connect_key_pressed(move |_, keyval, _, modifiers| {
                 let Some(dialog) = dialog_weak_for_key.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
+                let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
                 let current = list_handle.selected_row();
                 let count = list_handle
                     .first_child()
@@ -2221,25 +2233,34 @@ impl Controller {
                 if count == 0 {
                     return glib::Propagation::Proceed;
                 }
+                // Navigation (auswählen/scrollen) und Aktivierung/Schließen
+                // sind disjunkt: Ersteres geht mit j/k, C-n/C-p (Emacs) und
+                // Pfeiltasten; Letzteres mit l/Enter resp. h/Esc.
+                let move_selection = |delta: i32| {
+                    let next_idx = current
+                        .map(|row| (row.index() + delta).clamp(0, count - 1))
+                        .unwrap_or(0);
+                    if let Some(row) = list_handle.row_at_index(next_idx) {
+                        list_handle.select_row(Some(&row));
+                        row.grab_focus();
+                    }
+                };
                 match keyval {
+                    // Emacs-Konvention wie im zoxide-/Jump-Prompt.
+                    gdk::Key::n if ctrl => {
+                        move_selection(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::p if ctrl => {
+                        move_selection(-1);
+                        glib::Propagation::Stop
+                    }
                     gdk::Key::j | gdk::Key::Down => {
-                        let next_idx = current
-                            .map(|row| (row.index() + 1).min(count - 1))
-                            .unwrap_or(0);
-                        if let Some(row) = list_handle.row_at_index(next_idx) {
-                            list_handle.select_row(Some(&row));
-                            row.grab_focus();
-                        }
+                        move_selection(1);
                         glib::Propagation::Stop
                     }
                     gdk::Key::k | gdk::Key::Up => {
-                        let prev_idx = current
-                            .map(|row| (row.index() - 1).max(0))
-                            .unwrap_or(0);
-                        if let Some(row) = list_handle.row_at_index(prev_idx) {
-                            list_handle.select_row(Some(&row));
-                            row.grab_focus();
-                        }
+                        move_selection(-1);
                         glib::Propagation::Stop
                     }
                     gdk::Key::l | gdk::Key::Return | gdk::Key::KP_Enter => {
