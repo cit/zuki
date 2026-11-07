@@ -1678,20 +1678,35 @@ impl Controller {
             self.confirm_remove(permanently);
             return;
         }
-        // Actions, die den Selection-Marker in der Liste ändern, müssen
-        // einen Refresh auslösen — sonst bleiben Einträge bis zum nächsten
-        // Reload stumm.
-        let needs_refresh = matches!(
-            &action,
-            Action::ToggleSelection
-                | Action::SelectAll
-                | Action::InvertSelection
-                | Action::CommitVisual
-                | Action::ClearSelection
-        );
+        // Welche Actions muessen den sichtbaren Store aktualisieren?
+        // - ToggleSelection betrifft aktuell nur EINE Zeile: wir patchen
+        //   gezielt statt die ganze Liste neu zu laden (sonst wuerde der
+        //   Viewport seine Scroll-Position verlieren — Symptom: Datei
+        //   springt beim Selektieren nach oben).
+        // - Alle anderen Mutierenden (SelectAll, Invert, Visual-Commit,
+        //   Clear) betreffen viele Zeilen → Full-Refresh, weil der Store
+        //   neu aufgebaut werden muss.
+        let (is_toggle, needs_refresh) = match &action {
+            Action::ToggleSelection => (true, false),
+            Action::SelectAll
+            | Action::InvertSelection
+            | Action::CommitVisual
+            | Action::ClearSelection => (false, true),
+            _ => (false, false),
+        };
+        // Bei Toggle: die zu aendernde Zeile VOR dem Reducer merken, weil
+        // `arrow 1` danach den Cursor verschiebt — wir wollen den
+        // GETHOGGELTEN Eintrag ueberarbeiten, nicht den neuen Cursor.
+        let toggle_target = if is_toggle {
+            Some(self.state.cursor)
+        } else {
+            None
+        };
         let previous = self.state.current().map(|entry| entry.path.clone());
         let effects = reduce(&mut self.state, action);
-        if needs_refresh {
+        if let Some(idx) = toggle_target {
+            self.patch_row_selection(idx);
+        } else if needs_refresh {
             self.refresh_list();
         }
         self.sync_selection();
@@ -3480,6 +3495,39 @@ impl Controller {
             self.list_pages[next].view.grab_focus();
         }
         self.sync_selection();
+    }
+
+    /// Aktualisiert genau EINE Zeile im Store, wenn sich ihr
+    /// `selected`-Flag geaendert hat (ToggleSelection per Space). Ersetzt
+    /// das full-refresh, das den Viewport-Scroll-State zerstoeren wuerde.
+    ///
+    /// `idx` ist der Index in `state.entries` — bei aktivem Filter mappen
+    /// wir ueber `visible_indices` auf die Position im Store. Ist der
+    /// Index nicht sichtbar (weil ausgefiltert), ist nichts zu tun.
+    fn patch_row_selection(&mut self, idx: usize) {
+        let visible_pos = self.state.visible_indices.iter().position(|&i| i == idx);
+        let Some(visible_pos) = visible_pos else {
+            return;
+        };
+        let page = &self.list_pages[self.active_page];
+        let Some(obj) = page.store.item(visible_pos as u32) else {
+            return;
+        };
+        let Ok(bo) = obj.downcast::<glib::BoxedAnyObject>() else {
+            return;
+        };
+        let mut entry: yzg_core::FileEntry = bo.borrow::<yzg_core::FileEntry>().clone();
+        let should_selected = self.state.selected.contains(&idx);
+        if entry.selected == should_selected {
+            return; // nichts zu tun
+        }
+        entry.selected = should_selected;
+        // Replace: splice an derselben Position loescht+fuegt ein; GTK
+        // rendert nur diese Row neu, Viewport/Scroll bleiben stabil.
+        let items: Vec<glib::Object> = vec![glib::BoxedAnyObject::new(entry).upcast()];
+        self.updating.set(true);
+        page.store.splice(visible_pos as u32, 1, &items);
+        self.updating.set(false);
     }
 
     fn sync_selection(&mut self) {
