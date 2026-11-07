@@ -113,6 +113,9 @@ pub struct TabState {
     pub visible_indices: Vec<usize>,
     /// Persistent selektierte `entries`-Indizes.
     pub selected: std::collections::BTreeSet<usize>,
+    /// Optionaler benutzerdefinierter Tab-Name (yazi `t r` / `tab_rename`).
+    /// `None` heißt: Titel wird automatisch aus `cwd` abgeleitet.
+    pub name: Option<String>,
 }
 
 impl TabState {
@@ -131,7 +134,23 @@ impl TabState {
             filter_query: None,
             visible_indices: Vec::new(),
             selected: std::collections::BTreeSet::new(),
+            name: None,
         }
+    }
+
+    /// Anzeige-Titel: benutzerdefinierter Name, sonst cwd-Basename
+    /// (Fallback `/`). Kein Markup-Escaping — das ist Sache der UI.
+    pub fn title(&self) -> String {
+        if let Some(name) = &self.name
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        self.cwd
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("/")
+            .to_string()
     }
 }
 
@@ -898,6 +917,23 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.active_tab = wrapped;
             vec![Effect::RefreshList]
         }
+        Action::TabRenamePrompt => {
+            // UI oeffnet Inline-Prompt, mit aktuellem Titel vorbefüllt.
+            vec![Effect::TabRenamePrompt]
+        }
+        Action::TabRenameCommit(name) => {
+            let trimmed = name.trim();
+            // Leer = Custom-Name löschen → automatischer cwd-Titel
+            // (Yazi-Verhalten bei leerem Input im Rename-Dialog).
+            state.active_mut().name = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            // Tab-Leiste muss neu — RefreshList reicht, weil das
+            // sync_ui ohnehin die Tabs neu aufbaut.
+            vec![Effect::RefreshList]
+        }
         Action::ZoxideJump(path) => {
             // cd zu einem zoxide-Treffer. Existiert der Pfad nicht mehr,
             // liefert der Reload einen sauberen Fehler — wir müssen hier
@@ -1077,6 +1113,74 @@ mod tests {
                 path: PathBuf::from(path),
                 entries,
             },
+        );
+    }
+
+    #[test]
+    fn tab_rename_sets_custom_title() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        // Automatischer Titel aus cwd.
+        assert_eq!(state.tabs[0].title(), "work");
+        let effects = reduce(
+            &mut state,
+            Action::TabRenameCommit("  build  ".into()),
+        );
+        assert_eq!(state.tabs[0].name.as_deref(), Some("build"));
+        assert_eq!(state.tabs[0].title(), "build");
+        assert_eq!(effects, vec![Effect::RefreshList]);
+    }
+
+    #[test]
+    fn tab_rename_empty_resets_to_cwd_title() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        reduce(&mut state, Action::TabRenameCommit("build".into()));
+        assert_eq!(state.tabs[0].title(), "build");
+        // Leerer/ge-Whitespace Input = Custom-Name loeschen.
+        reduce(&mut state, Action::TabRenameCommit("   ".into()));
+        assert_eq!(state.tabs[0].name, None);
+        assert_eq!(state.tabs[0].title(), "work");
+    }
+
+    #[test]
+    fn tab_rename_is_per_tab_not_global() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        reduce(&mut state, Action::TabNew); // jetzt 2 Tabs, aktiv = 1
+        reduce(&mut state, Action::TabRenameCommit("zweiter".into()));
+        assert_eq!(state.tabs[1].title(), "zweiter");
+        assert_eq!(state.tabs[0].name, None);
+        assert_eq!(state.tabs[0].title(), "a");
+    }
+
+    #[test]
+    fn tab_rename_survives_tab_switch() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        reduce(&mut state, Action::TabRenameCommit("keep".into()));
+        reduce(&mut state, Action::TabNew);
+        reduce(&mut state, Action::TabSwitch(0));
+        assert_eq!(state.active().title(), "keep");
+    }
+
+    #[test]
+    fn tab_rename_prompt_effect() {
+        let mut state = AppState::new(PathBuf::from("/a"));
+        let effects = reduce(&mut state, Action::TabRenamePrompt);
+        assert_eq!(effects, vec![Effect::TabRenamePrompt]);
+    }
+
+    #[test]
+    fn map_action_tab_rename_interactive_and_direct() {
+        use crate::action::{map_action, Action as A};
+        let cwd = Path::new("/x");
+        let arg = |s: &str| vec![s.to_string()];
+        // --interactive öffnet den Prompt.
+        assert_eq!(
+            map_action("tab_rename", &arg("--interactive"), cwd, None),
+            Some(A::TabRenamePrompt)
+        );
+        // Direktes Setzen ohne --interactive.
+        assert_eq!(
+            map_action("tab_rename", &arg("work"), cwd, None),
+            Some(A::TabRenameCommit("work".into()))
         );
     }
 

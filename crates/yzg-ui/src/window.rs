@@ -690,17 +690,27 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.refresh_list();
                     this.request_preview();
                 }
+                // Rename hat kein Live-Update — der Name geht erst mit
+                // Enter in den Reducer (siehe connect_activate).
+                PromptKind::TabRename => {}
             }
         });
 
         let weak = Rc::downgrade(&controller);
-        entry.connect_activate(move |_| {
+        entry.connect_activate(move |entry| {
             let Some(lock) = weak.upgrade() else {
                 return;
             };
-            let Ok(this) = lock.try_borrow_mut() else {
+            let Ok(mut this) = lock.try_borrow_mut() else {
                 return;
             };
+            // Enter im Rename-Prompt: Text committen, bevor wir schließen.
+            // Leerer Text löst im Reducer das Zurücksetzen auf den
+            // automatischen cwd-Titel aus (Yazi-Verhalten).
+            if this.inline_prompt_kind == PromptKind::TabRename {
+                let name = entry.text().to_string();
+                this.dispatch_noteless(Action::TabRenameCommit(name));
+            }
             this.inline_prompt.close();
             this.list_pages[this.active_page].view.grab_focus();
         });
@@ -734,6 +744,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.request_preview();
                     this.set_status("Filter cleared");
                 }
+                // Rename-Cancel: nichts committen, nur schließen.
+                PromptKind::TabRename => {}
             }
             this.list_pages[this.active_page].view.grab_focus();
             glib::Propagation::Stop
@@ -965,20 +977,49 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             ctl.request_preview();
                             ctl.set_status("Filter cleared");
                         }
+                        // Rename-Cancel im Smoke: nichts committen.
+                        PromptKind::TabRename => {}
                     }
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
                 if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter || keyval == gdk::Key::ISO_Enter {
                     // entry.activate() funktioniert im Smoke-Test zuverlässig
-                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen.
-                    let ctl = controller_lock.borrow_mut();
+                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen —
+                    // aber vorher den gleichen Effekt wie der echte
+                    // activate-Handler auslösen: Rename committet den Text.
+                    let mut ctl = controller_lock.borrow_mut();
+                    if ctl.inline_prompt_kind == PromptKind::TabRename {
+                        let name = entry.text().to_string();
+                        ctl.dispatch_noteless(Action::TabRenameCommit(name));
+                    }
                     ctl.inline_prompt.close();
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
+                // Backspace simulieren: Selektion löschen, sonst Zeichen
+                // vor dem Cursor. Damit sind Szenarien wie „Rename-Feld
+                // leeren + Enter = Auto-Titel" im Smoke abdeckbar.
+                if keyval == gdk::Key::BackSpace {
+                    if entry.selection_bounds().is_some() {
+                        entry.delete_selection();
+                    } else {
+                        let pos = entry.position();
+                        if pos > 0 {
+                            entry.delete_text(pos - 1, pos);
+                            entry.set_position(pos - 1);
+                        }
+                    }
+                    return;
+                }
                 if let Some(c) = keyval.to_unicode() {
                     if !c.is_control() {
+                        // Wie echtes Tippen: eine bestehende Selektion
+                        // wird vom ersten Zeichen ersetzt (Rename-Prompt
+                        // öffnet vorselektiert).
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        }
                         let pos = entry.position();
                         entry.insert_text(&c.to_string(), &mut pos.clone());
                         entry.set_position(-1);
@@ -1041,7 +1082,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1065,6 +1106,7 @@ impl Controller {
             preview_bytes,
             self.state.tabs.len(),
             self.state.active_tab,
+            self.state.name.as_deref().unwrap_or(""),
         );
     }
 
@@ -1596,6 +1638,15 @@ impl Controller {
             // Jump-Prompt („z", fzf-artig): UI öffnet Dialog und startet
             // den Hintergrund-Walker für den cwd-Subtree.
             Effect::JumpPrompt => self.open_jump_prompt(),
+            // Tab-Rename: Inline-Prompt mit aktuellem Titel vorbefüllt
+            // öffnen. Enter committet via `Action::TabRenameCommit`,
+            // Esc schließt ohne Änderung.
+            Effect::TabRenamePrompt => {
+                let current = self.state.active().title();
+                self.inline_prompt_kind = PromptKind::TabRename;
+                self.inline_prompt
+                    .open_with_initial(PromptKind::TabRename, &current);
+            }
             // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
             Effect::ZoxideTrack { path } => {
                 // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
@@ -3255,12 +3306,9 @@ impl Controller {
             let active = self.state.active_tab;
             let n_tabs = self.state.tabs.len();
             for (i, tab) in self.state.tabs.iter().enumerate() {
-                let name = tab
-                    .cwd
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("/")
-                    .to_string();
+                // Titel: benutzerdefinierter Name falls gesetzt (t r),
+                // sonst cwd-Basename — Logik in `TabState::title()`.
+                let name = tab.title();
                 // Pille: ein Box-Container mit Titel-Label und Close-X
                 // rechts. Der Titel-Button switchted, das X schliesst.
                 let pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
