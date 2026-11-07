@@ -1,0 +1,15 @@
+//! Reine Kernlogik: Dateieinträge, Zustand, Actions und Reducer.
+//!
+//! Dieses Crate kennt kein GTK und keine Threads. Die UI sendet [`Action`]s,
+//! der Reducer verändert den [`AppState`] und liefert [`Effect`]s, die von der
+//! UI in Worker-Jobs übersetzt werden.
+
+pub mod action;
+pub mod entry;
+pub mod state;
+
+pub use action::{Action, Effect, actions_from_binding};
+pub use entry::{EntryKind, FileEntry};
+pub use state::{
+    AppState, CoreEvent, NavigationKind, SortBy, SortOrder, Status, apply_event, reduce,
+};

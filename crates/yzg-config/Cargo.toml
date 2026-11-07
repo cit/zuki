@@ -1,0 +1,13 @@
+[package]
+name = "yzg-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Konfiguration, Keymap-Parser und Pfade für Yazi GTK"
+
+[dependencies]
+bitflags.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true

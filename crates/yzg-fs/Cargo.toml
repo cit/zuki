@@ -1,0 +1,11 @@
+[package]
+name = "yzg-fs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Verzeichnis-Listing und Dateisystem-Helfer"
+
+[dependencies]
+thiserror.workspace = true
+yzg-core.workspace = true

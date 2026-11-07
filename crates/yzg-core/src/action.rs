@@ -1,0 +1,413 @@
+//! Benutzerabsichten und Effekte, die der Reducer erzeugt.
+
+use std::path::{Path, PathBuf};
+
+use crate::state::{SortBy, SortOrder};
+use yzg_config::Binding;
+
+/// Eine Benutzerabsicht. Wird von der Keymap oder der UI erzeugt und vom
+/// Reducer in [`crate::state::AppState`]-Änderungen und [`Effect`]s übersetzt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    MovePrev,
+    MoveNext,
+    MoveTop,
+    MoveBottom,
+    PageUp,
+    PageDown,
+    Enter,
+    Leave,
+    Back,
+    Forward,
+    ToggleHidden,
+    Reload,
+    Jump(PathBuf),
+    Open,
+    /// „Öffnen mit …“-Menü (`O`/`Shift+Enter` in yazi): Die UI fragt
+    /// registrierte Apps für den MIME-Typ des Cursor-Eintrags ab und
+    /// zeigt eine Auswahl. Der Reducer setzt nur einen Status.
+    OpenInteractive,
+    Yank,
+    Cut,
+    /// Paste; `force = true` bedeutet Überschreiben (Yazis `P`).
+    Paste {
+        force: bool,
+    },
+    Rename(String),
+    Create {
+        path: PathBuf,
+        is_dir: bool,
+    },
+    /// Löschen anfordern: die UI zeigt einen Bestätigungsdialog und
+    /// dispatchet anschließend `Action::Remove`.
+    RemoveRequest {
+        permanently: bool,
+    },
+    /// Löschen (bestätigt): `permanently = false` → Papierkorb (Trash),
+    /// `true` → unwiderrufliches Entfernen.
+    Remove {
+        paths: Vec<PathBuf>,
+        permanently: bool,
+    },
+    SetSort(SortBy, SortOrder),
+    VisualToggle,
+    ExitVisual,
+    /// Space: Cursor-Eintrag togglen (persistent). Yazis
+    /// `[ "toggle", "arrow 1" ]` ist eine zweitaktige Kette — das `arrow 1`
+    ///-Binding mappen wir separat; `<Space>` emittiert ToggleSelection und
+    /// MoveNext in dieser Reihenfolge.
+    ToggleSelection,
+    /// C-a: alle visible (nicht alle entries!) selektieren.
+    SelectAll,
+    /// C-r: Selektion über dem aktuell sichtbaren Bereich invertieren.
+    InvertSelection,
+    /// Von der UI getriggert, wenn der Visual-Mode verlassen wird:
+    /// Visual-Bereich als persistente Selektion sichern.
+    CommitVisual,
+    /// Selektion komplett löschen (z. B. yazi-Befehl oder Esc-Fall).
+    ClearSelection,
+    /// `z`: fzf-artige Datei/Ordner-Suche im cwd-Subtree öffnen.
+    /// Imitiert Yazis `plugin fzf`-Aufruf; die UI baut den Dialog selbst.
+    JumpQuery,
+    /// `Z`: zoxide-Jump-Prompt öffnen (UI-Fall — der Reducer setzt nur
+    /// einen Status; Live-Query liefert die UI über Subprozess).
+    ZoxideQuery,
+    /// Sprungziel gewählt: cd zu diesem Pfad.
+    ZoxideJump(PathBuf),
+    /// fzf-Dialog: User hat einen Treffer gewählt. Bei Verzeichnis: cd;
+    /// bei Datei: öffnen (Default-App) und im Listing den Pfad markieren.
+    JumpTo {
+        path: PathBuf,
+        is_dir: bool,
+    },
+    /// Live-Find: springt zum ersten Eintrag ab Cursor, der den Query
+    /// enthält (smart-case). `previous` = Rückwärtssuche (`?`), sonst `/`.
+    Find {
+        query: String,
+        previous: bool,
+    },
+    /// Nächster/voriger Treffer der letzten Find-Query (`n`/`N` in yazi).
+    FindArrow {
+        previous: bool,
+    },
+    /// Filter-Anfrage: die UI öffnet den Inline-Filterprompt, Tippen
+    /// dispatchet `Action::Filter` mit dem aktuellen Text.
+    FilterRequest,
+    /// Live-Filterung: `Some(query)` filtert, `None` oder leeres Query
+    /// zeigt alle Einträge wieder an.
+    Filter {
+        query: Option<String>,
+    },
+    Quit,
+}
+
+/// Seiteneffekt, den die UI ausführen muss (Worker-Job, Fenster schließen).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    LoadDirectory {
+        path: PathBuf,
+    },
+    Open {
+        path: PathBuf,
+    },
+    Yank {
+        paths: Vec<PathBuf>,
+    },
+    /// Dateioperationen: Quellen → Zielverzeichnis. `cut=true` = Verschieben,
+    /// `force=true` = Ziel bei Konflikt überschreiben.
+    Paste {
+        sources: Vec<PathBuf>,
+        dst: PathBuf,
+        cut: bool,
+        force: bool,
+    },
+    /// `from` wird zu `to` umbenannt (Ziel ist absoluter Pfad).
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// Datei oder Verzeichnis anlegen (ist_dir entscheidet).
+    Create {
+        path: PathBuf,
+        is_dir: bool,
+    },
+    /// Dateien/Verzeichnisse löschen (bestätigt). `permanently = false`
+    /// bedeutet Papierkorb, `true` unwiderrufliches Entfernen.
+    Remove {
+        paths: Vec<PathBuf>,
+        permanently: bool,
+    },
+    /// Die sichtbare Liste hat sich geändert (z. B. Filter gelöscht per
+    /// Esc im Normalmodus). Die UI soll die Liste neu befüllen, ohne
+    /// etwas anderes anzufassen.
+    RefreshList,
+    /// „Öffnen mit …“-Dialog für diesen Pfad: UI listet Apps und öffnet
+    /// nach Auswahl. (Nicht aus dem Worker — braucht `gio::AppInfo`.)
+    OpenInteractive {
+        path: PathBuf,
+    },
+    /// `zoxide add <path>`: wird nach jeder Verzeichnis-Navigation in einer
+    /// Background-Task abgesetzt, damit zoxide die neue CWD lernt.
+    ZoxideTrack {
+        path: PathBuf,
+    },
+    /// Aufforderung an die UI, den zoxide-Prompt mit Live-Query zu präsentieren.
+    /// Kommt aus `Action::ZoxideQuery`; der eigentliche Query läuft in der UI,
+    /// die zoxide-process-Calls macht.
+    ZoxidePrompt,
+    /// Aufforderung an die UI, den fzf-artigen Jump-Dialog zu präsentieren.
+    /// Der Walk läuft via `yzg_jump::JumpWalker` im Hintergrund; das UI
+    /// filtert clientseitig über den bisher gesammelten Buffer.
+    JumpPrompt,
+    Quit,
+}
+
+/// Übersetzt die Aktionen einer Yazi-Bindung in Kern-Actions.
+///
+/// Unbekannte Aktionen (Plugins, Shell, Suche) werden für die erste
+/// vertikale Scheibe ignoriert. `cwd` und `home` dienen der Expansion von
+/// relativen `cd`-Argumenten und `~`.
+pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) -> Vec<Action> {
+    let mut out = Vec::new();
+    for action in &binding.actions {
+        if action.name == "noop" {
+            continue;
+        }
+        if let Some(mapped) = map_action(&action.name, &action.args, cwd, home) {
+            out.push(mapped);
+        }
+    }
+    out
+}
+
+fn map_action(name: &str, args: &[String], cwd: &Path, home: Option<&Path>) -> Option<Action> {
+    let first = args.first().map(String::as_str);
+    match name {
+        "arrow" => match first {
+            Some("prev") => Some(Action::MovePrev),
+            Some("next") => Some(Action::MoveNext),
+            // Yazi-Parität: `arrow N` = N Schritte (N>0 runter, N<0 rauf).
+            // Wird in `<Space>` (`["toggle", "arrow 1"]`) benutzt.
+            Some("top") => Some(Action::MoveTop),
+            Some("bot") => Some(Action::MoveBottom),
+            Some("-50%") | Some("-100%") => Some(Action::PageUp),
+            Some("50%") | Some("100%") => Some(Action::PageDown),
+            Some(arg) => match arg.parse::<isize>() {
+                Ok(n) if n > 0 => Some(Action::MoveNext),          // grob
+                Ok(n) if n < 0 => Some(Action::MovePrev),          // grob
+                _ => None,
+            },
+            None => None,
+        },
+        "leave" => Some(Action::Leave),
+        "enter" => Some(Action::Enter),
+        "open" => {
+            if args.iter().any(|a| a == "--interactive") {
+                Some(Action::OpenInteractive)
+            } else {
+                Some(Action::Open)
+            }
+        }
+        "yank" => {
+            // `yank --cut` = Yazis x-Binding.
+            if args.iter().any(|a| a == "--cut") {
+                Some(Action::Cut)
+            } else {
+                Some(Action::Yank)
+            }
+        }
+        "paste" => {
+            let force = args.iter().any(|a| a == "--force");
+            Some(Action::Paste { force })
+        }
+        "remove" => Some(Action::RemoveRequest {
+            permanently: args.iter().any(|a| a == "--permanently"),
+        }),
+        "back" => Some(Action::Back),
+        "forward" => Some(Action::Forward),
+        "find_arrow" => Some(Action::FindArrow {
+            previous: args.iter().any(|a| a == "--previous"),
+        }),
+        "quit" => Some(Action::Quit),
+        "hidden" if first == Some("toggle") => Some(Action::ToggleHidden),
+        "visual_mode" => Some(Action::VisualToggle),
+        "escape" => Some(Action::ExitVisual),
+        // Selektion: `<Space>` togglet, `<C-a>` alles, `<C-r>` invertiert.
+        // `toggle_all --state=on` wird wie `toggle_all` ohne Args gehandhabt
+        // (wir selektieren ohnehin über dem Sichtbaren).
+        "toggle" => Some(Action::ToggleSelection),
+        // `z` in yazi-default: führt `plugin zoxide` aus. Wir haben zoxide
+        // hart eingebaut — das Mapping geht direkt auf unsere Action.
+        "zoxide" => Some(Action::ZoxideQuery),
+        "toggle_all" => {
+            // Argumentformen: `--state=on` = alles wählen; kein weiteres
+            // Argument = invertieren. Yazis Variante mit `--state=off`
+            // (alles abwählen) ist ein Randfall — wir mappen das auf
+            // ClearSelection.
+            match first {
+                Some("on") | Some("--state=on") => Some(Action::SelectAll),
+                Some("off") | Some("--state=off") => Some(Action::ClearSelection),
+                _ => Some(Action::InvertSelection),
+            }
+        }
+        "sort" => map_sort(args),
+        "cd" => {
+            let raw = first?;
+            Some(Action::Jump(expand_path(raw, cwd, home)?))
+        }
+        // `plugin <name>`: wir haben zwei Plugins fest eingebaut, die in
+        // yazi externe Lua-Skripte sind.
+        "plugin" => match first {
+            Some("fzf") => Some(Action::JumpQuery),
+            Some("zoxide") => Some(Action::ZoxideQuery),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn map_sort(args: &[String]) -> Option<Action> {
+    let mode = args.first()?;
+    let by = match mode.as_str() {
+        "alphabetical" => SortBy::Alphabetical,
+        "extension" => SortBy::Extension,
+        "mtime" => SortBy::Modified,
+        "size" => SortBy::Size,
+        _ => return None,
+    };
+    // Häufige Änderung: Sortierungs-Toggle in `,sS` liefert `--reverse=yes`.
+    let reverse = args.iter().any(|arg| arg == "--reverse=yes");
+    Some(Action::SetSort(
+        by,
+        if reverse {
+            SortOrder::Descending
+        } else {
+            SortOrder::Ascending
+        },
+    ))
+}
+
+/// Expandiert `~`, absolute und relative Pfade; `None` bei leerem Argument.
+pub fn expand_path(raw: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    if raw.is_empty() {
+        return None;
+    }
+    if raw == "~" {
+        return home.map(Path::to_path_buf);
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return home.map(|home| home.join(rest));
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        Some(cwd.join(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yzg_config::{Action as YaziAction, Binding, BindingSource, parse_key};
+
+    fn binding(actions: &[(&str, &[&str])]) -> Binding {
+        Binding {
+            chord: vec![parse_key("x").unwrap()],
+            actions: actions
+                .iter()
+                .map(|(name, args)| YaziAction {
+                    name: (*name).to_string(),
+                    args: args.iter().map(|arg| (*arg).to_string()).collect(),
+                })
+                .collect(),
+            desc: None,
+            source: BindingSource::Preset,
+        }
+    }
+
+    #[test]
+    fn maps_navigation_actions() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        let map = |name: &str, arg: &str| {
+            actions_from_binding(&binding(&[(name, &[arg])]), cwd, Some(home))
+        };
+        assert_eq!(map("arrow", "prev"), [Action::MovePrev]);
+        assert_eq!(map("arrow", "bot"), [Action::MoveBottom]);
+        assert_eq!(map("arrow", "-100%"), [Action::PageUp]);
+        assert_eq!(map("leave", ""), [Action::Leave]);
+        assert_eq!(map("hidden", "toggle"), [Action::ToggleHidden]);
+        assert_eq!(map("open", ""), [Action::Open]);
+        assert_eq!(map("yank", ""), [Action::Yank]);
+        assert_eq!(map("quit", ""), [Action::Quit]);
+        assert_eq!(
+            actions_from_binding(&binding(&[("remove", &[])]), cwd, Some(home)),
+            [Action::RemoveRequest {
+                permanently: false
+            }]
+        );
+        assert_eq!(
+            actions_from_binding(
+                &binding(&[("remove", &["--permanently"])]),
+                cwd,
+                Some(home)
+            ),
+            [Action::RemoveRequest {
+                permanently: true
+            }]
+        );
+    }
+
+    #[test]
+    fn expands_cd_arguments() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        assert_eq!(
+            actions_from_binding(&binding(&[("cd", &["~"])]), cwd, Some(home)),
+            [Action::Jump(PathBuf::from("/home/u"))]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("cd", &["~/src"])]), cwd, Some(home)),
+            [Action::Jump(PathBuf::from("/home/u/src"))]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("cd", &["sub"])]), cwd, Some(home)),
+            [Action::Jump(PathBuf::from("/work/sub"))]
+        );
+    }
+
+    #[test]
+    fn unknown_actions_are_ignored() {
+        let cwd = Path::new("/work");
+        let mapped = actions_from_binding(
+            &binding(&[("plugin", &["nonexistent"]), ("arrow", &["next"])]),
+            cwd,
+            None,
+        );
+        assert_eq!(mapped, [Action::MoveNext]);
+    }
+
+    #[test]
+    fn plugin_fzf_maps_to_jump_query() {
+        // yazi-z default: `plugin fzf` — in yzg haben wir das fest eingebaut
+        // als nativer Jump-Dialog.
+        let cwd = Path::new("/work");
+        let mapped = actions_from_binding(&binding(&[("plugin", &["fzf"])]), cwd, None);
+        assert_eq!(mapped, [Action::JumpQuery]);
+    }
+
+    #[test]
+    fn multi_action_binding_keeps_order() {
+        // `<Space>` in Yazi: `[ "toggle", "arrow 1" ]` — also erst Selektion
+        // togglen, dann Cursor nach unten. Reihenfolge ist essenziell.
+        let cwd = Path::new("/work");
+        let mapped =
+            actions_from_binding(&binding(&[("toggle", &[]), ("arrow", &["1"])]), cwd, None);
+        assert_eq!(
+            mapped,
+            [Action::ToggleSelection, Action::MoveNext],
+            "<Space>-Kette: toggle dann arrow down"
+        );
+    }
+}

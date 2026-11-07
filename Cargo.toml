@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+authors = ["Yazi GTK contributors"]
+
+[workspace.dependencies]
+bitflags = "2"
+ignore = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.9"
+
+glib = "0.22"
+gio = "0.22"
+gdk4 = "0.11"
+gdk-pixbuf = "0.22"
+gtk4 = { version = "0.11", features = ["v4_12"] }
+libadwaita = { version = "0.9", features = ["v1_6"] }
+
+yzg-config = { path = "crates/yzg-config" }
+yzg-core = { path = "crates/yzg-core" }
+yzg-fs = { path = "crates/yzg-fs" }
+yzg-jump = { path = "crates/yzg-jump" }
+yzg-preview = { path = "crates/yzg-preview" }
+yzg-scheduler = { path = "crates/yzg-scheduler" }
+yzg-ui = { path = "crates/yzg-ui" }
+yzg-zoxide = { path = "crates/yzg-zoxide" }
+
+[package]
+name = "yzg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Yazi als native GTK4-Anwendung"
+publish = false
+
+[[bin]]
+name = "yzg"
+path = "src/main.rs"
+
+[dependencies]
+glib.workspace = true
+gio.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+yzg-config.workspace = true
+yzg-core.workspace = true
+yzg-ui.workspace = true
+yzg-zoxide.workspace = true
+
+[profile.release]
+debug = 1
+lto = "thin"

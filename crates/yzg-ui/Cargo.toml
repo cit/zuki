@@ -1,0 +1,21 @@
+[package]
+name = "yzg-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "GTK4-/libadwaita-Oberfläche für Yazi GTK"
+
+[dependencies]
+gdk4.workspace = true
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+yzg-config.workspace = true
+yzg-core.workspace = true
+yzg-fs.workspace = true
+yzg-jump.workspace = true
+yzg-preview.workspace = true
+yzg-scheduler.workspace = true
+yzg-zoxide.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "yzg-preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Preview-Provider für Text, JSON, Verzeichnisse und Binärdateien"
+
+[dependencies]
+gdk-pixbuf.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+yzg-fs.workspace = true

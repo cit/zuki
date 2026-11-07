@@ -1,0 +1,10 @@
+[package]
+name = "yzg-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zustand, Actions und Reducer ohne GTK"
+
+[dependencies]
+yzg-config.workspace = true

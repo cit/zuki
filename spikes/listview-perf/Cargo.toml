@@ -1,0 +1,16 @@
+[package]
+name = "spike-listview-perf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+# Wegwerf-Spike: bewusst kein Teil des späteren Produkt-Workspaces.
+[workspace]
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+glib = "0.22"
+
+[profile.release]
+debug = 1

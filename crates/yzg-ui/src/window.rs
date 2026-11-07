@@ -1,0 +1,3307 @@
+//! Hauptfenster: Miller Columns, Preview, Statusleiste und Keymap-Controller.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::sync::mpsc::{self, Sender};
+use std::time::{Duration, Instant};
+
+use gdk4 as gdk;
+use glib::translate::{FromGlib, IntoGlib};
+use gtk4 as gtk;
+use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
+
+use yzg_config::{
+    Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval, to_keyval,
+};
+use yzg_core::{
+    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, reduce,
+};
+use yzg_fs::{
+    FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
+    read_directory_incremental, remove_entry, rename_entry,
+};
+use yzg_preview::{Preview, PreviewLimits, preview_path};
+use yzg_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
+
+use crate::UiOptions;
+use crate::bottom_menu::BottomMenu;
+use crate::inline_prompt::{InlinePrompt, PromptKind};
+
+const SEQUENCE_TIMEOUT: Duration = Duration::from_millis(3_000);
+const MAX_DISPLAY_CHARS: usize = 512 * 1024;
+const LIST_PAGE_NAMES: [&str; 2] = ["list-0", "list-1"];
+const LIST_TRANSITION: Duration = Duration::from_millis(140);
+
+/// Eine der beiden Listenflächen für den Crossfade beim Verzeichniswechsel.
+#[derive(Clone)]
+struct ListPage {
+    store: gio::ListStore,
+    selection: gtk::SingleSelection,
+    view: gtk::ListView,
+    scroll: gtk::ScrolledWindow,
+}
+
+enum WorkerMsg {
+    DirectoryBatch {
+        path: PathBuf,
+        entries: Vec<FsEntry>,
+        done: bool,
+    },
+    DirectoryFailed {
+        path: PathBuf,
+        message: String,
+    },
+    ParentDirectory {
+        path: PathBuf,
+        generation: u64,
+        result: Result<Vec<FsEntry>, String>,
+    },
+    Preview {
+        path: PathBuf,
+        generation: u64,
+        preview: Preview,
+    },
+    /// Nicht-störende Meldung als Toast: `(Text, ist_Fehler)`. Fehler bleiben
+    /// länger stehen und zusätzlich in der (roten) Statuszeile sichtbar.
+    Toast {
+        text: String,
+        error: bool,
+    },
+    /// Nach einer Datei-Op: cwd sollte erneut geladen werden.
+    ReloadDirectory {
+        path: PathBuf,
+    },
+}
+
+struct Controller {
+    window: adw::ApplicationWindow,
+    state: AppState,
+    keymap: KeymapConfig,
+    home: Option<PathBuf>,
+    list_stack: gtk::Stack,
+    list_pages: [ListPage; 2],
+    active_page: usize,
+    parent_store: gio::ListStore,
+    parent_selection: gtk::SingleSelection,
+    parent_view: gtk::ListView,
+    which_key: BottomMenu,
+    back_button: gtk::Button,
+    forward_button: gtk::Button,
+    path_label: gtk::Label,
+    status_label: gtk::Label,
+    preview_title: gtk::Label,
+    preview_subtitle: gtk::Label,
+    preview_buffer: gtk::TextBuffer,
+    preview_stack: gtk::Stack,
+    preview_picture: gtk::Picture,
+    /// Toast-Overlay für nicht-störende Erfolg-/Fehlermeldungen von Datei-Ops.
+    toast_overlay: adw::ToastOverlay,
+    pending_keys: Vec<KeyEvent>,
+    pending_at: Option<Instant>,
+    preview_generation: u64,
+    preview_job: Option<JobHandle>,
+    listing_job: Option<JobHandle>,
+    parent_job: Option<JobHandle>,
+    parent_generation: u64,
+    scheduler: Scheduler,
+    tx: Sender<WorkerMsg>,
+    updating: Rc<Cell<bool>>,
+    /// Inkrementell eintreffende Listing-Batches, die noch nicht im UI
+    /// verarbeitet wurden. Sie werden im 8-ms-Poll zu einem UI-Update
+    /// zusammengeführt, statt pro Message den Store komplett neu zu bauen.
+    pending_batches: Vec<FsEntry>,
+    /// `true`, wenn bereits ein finaler Batch für den laufenden Load kam;
+    /// verhindert Doppel-Refresh beim Zusammenführen.
+    batch_dirty: bool,
+    /// Pfad der laufenden inkrementellen Load; beim Abschluss (`done`)
+    /// finalisieren wir State + UI.
+    batch_path: Option<PathBuf>,
+    /// Schwache Referenz auf den eigenen Controller, um aus Callbacks &
+    /// Dialogen heraus Aktionen dispatchen zu können, ohne Zyklen zu bauen.
+    myself: Option<Weak<RefCell<Controller>>>,
+    /// Zählt aktuell offene modale Dialoge (Prompts/Alerts). Während Dialoge
+    /// offen sind, darf der globale Key-Controller keine Tasten verarbeiten —
+    /// sonst landet Enter o. ä. doppelt (Dialog + Listing).
+    open_dialogs: usize,
+    /// Inline-Prompt unten (Find `/`/`?` oder Filter `f`). Wenn offen,
+    /// werden Tasten von handle_key zurückgewiesen — sie gehören dem Entry.
+    inline_prompt: InlinePrompt,
+    /// Was der Prompt gerade tut; steuert, welche Action beim Tippen geht.
+    inline_prompt_kind: PromptKind,
+    /// Solange ein Remove-Confirm-Dialog offen ist, halten wir Dialog UND
+    /// seine Argumente — Smoke-Tests lösen die Default-Response direkt aus,
+    /// ohne durch das echte Fenster-System zu gehen.
+    active_remove: Option<ActiveRemove>,
+    /// zoxide-Prompt-Zustand: Zähler für die laufende Query (Race-Schutz)
+    /// und Verweise auf die UI-Elemente des offenen Dialogs.
+    zoxide_query_id: Rc<Cell<u64>>,
+    zoxide_list: Option<gtk::ListBox>,
+    zoxide_entry: Option<gtk::Entry>,
+    zoxide_dialog: Option<adw::Dialog>,
+    zoxide_results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
+}
+
+/// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
+/// Smoke-Paths ohne GTK-Eingabe-mails bestätigen können.
+struct ActiveRemove {
+    dialog: adw::AlertDialog,
+    paths: Vec<PathBuf>,
+    permanently: bool,
+}
+
+/// Baut das Fenster; die zurückgegebene Referenz gehört der Anwendung.
+pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWindow {
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title("Yazi GTK")
+        .default_width(1180)
+        .default_height(760)
+        .build();
+
+    let header = adw::HeaderBar::new();
+    let back_button = gtk::Button::builder()
+        .icon_name("go-previous-symbolic")
+        .tooltip_text("Back (H)")
+        .build();
+    let forward_button = gtk::Button::builder()
+        .icon_name("go-next-symbolic")
+        .tooltip_text("Forward (L)")
+        .build();
+    let reload_button = gtk::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .tooltip_text("Reload")
+        .build();
+    let hidden_button = gtk::Button::builder()
+        .icon_name("view-reveal-symbolic")
+        .tooltip_text("Toggle hidden files (.)")
+        .build();
+    let path_label = gtk::Label::builder()
+        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+        .build();
+    header.set_title_widget(Some(&path_label));
+    header.pack_start(&back_button);
+    header.pack_start(&forward_button);
+    header.pack_end(&hidden_button);
+    header.pack_end(&reload_button);
+
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
+        row.set_margin_start(4);
+        row.set_margin_end(10);
+
+        // Erster Slot: Marker für persistente Selektion. Ein festes,
+        // breites Label („●" oder leer), damit der Text nicht springt.
+        let marker = gtk::Label::new(None);
+        marker.set_width_chars(2);
+        marker.set_xalign(0.5);
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(16);
+        let name = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let detail = gtk::Label::new(None);
+        detail.add_css_class("dim-label");
+
+        row.append(&marker);
+        row.append(&icon);
+        row.append(&name);
+        row.append(&detail);
+        item.set_child(Some(&row));
+    });
+    factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(boxed) = item
+            .item()
+            .and_then(|object| object.downcast::<glib::BoxedAnyObject>().ok())
+        else {
+            return;
+        };
+        let Ok(entry) = boxed.try_borrow::<FileEntry>() else {
+            return;
+        };
+        let Some(row) = item
+            .child()
+            .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+        else {
+            return;
+        };
+        // Kinder in Reihenfolge: marker, icon, name, detail.
+        let marker = row
+            .first_child()
+            .and_then(|widget| widget.downcast::<gtk::Label>().ok());
+        let icon = marker
+            .as_ref()
+            .and_then(|widget| widget.next_sibling())
+            .and_then(|widget| widget.downcast::<gtk::Image>().ok());
+        let name = icon
+            .as_ref()
+            .and_then(|widget| widget.next_sibling())
+            .and_then(|widget| widget.downcast::<gtk::Label>().ok());
+        let detail = name
+            .as_ref()
+            .and_then(|widget| widget.next_sibling())
+            .and_then(|widget| widget.downcast::<gtk::Label>().ok());
+
+        // Marker: dickes gefülltes Quadrat (wie Yazis „* " für selektiert).
+        // Das Marker-Label zeichnet unabhängig vom CSS-Support; Pango-
+        // Styling via Markup kommt ohne CssProvider aus.
+        if let Some(marker) = marker {
+            if entry.selected {
+                // Akzentfarbe über die CSS-Klasse, sonst default. Marker ist
+                // breiter als das Symbol, damit nachfolgende Inhalte nicht
+                // springen.
+                marker.set_markup("<span weight='900' size='large'>●</span>");
+            } else {
+                marker.set_text("");
+            }
+        }
+        // Zusätzlich CSS-Klasse auf der ganzen Row-Box für User-Theming.
+        if entry.selected {
+            row.add_css_class("yzg-selected");
+        } else {
+            row.remove_css_class("yzg-selected");
+        }
+        if let Some(icon) = icon {
+            icon.set_icon_name(Some(icon_for(&entry)));
+        }
+        if let Some(name) = name {
+            name.set_text(&entry.name);
+        }
+        if let Some(detail) = detail {
+            detail.set_text(&if entry.is_dir() {
+                "folder".to_string()
+            } else {
+                format_size(entry.size)
+            });
+        }
+    });
+
+    // Zwei identische Listenflächen; beim Verzeichniswechsel wird die
+    // inaktive Fläche neu befüllt und per Crossfade eingeblendet.
+    let list_pages = [build_list_page(&factory), build_list_page(&factory)];
+    let list_stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(LIST_TRANSITION.as_millis() as u32)
+        .vexpand(true)
+        .build();
+    list_stack.add_named(&list_pages[0].scroll, Some(LIST_PAGE_NAMES[0]));
+    list_stack.add_named(&list_pages[1].scroll, Some(LIST_PAGE_NAMES[1]));
+    list_stack.set_visible_child_name(LIST_PAGE_NAMES[0]);
+
+    // Linke Miller-Spalte: Inhalt des Elternverzeichnisses. Der aktuelle
+    // Ordner ist markiert; ein Klick springt in das gewählte Verzeichnis.
+    let parent_store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let parent_selection = gtk::SingleSelection::new(Some(parent_store.clone()));
+    parent_selection.set_autoselect(false);
+    parent_selection.set_can_unselect(false);
+    parent_selection.set_selected(gtk::INVALID_LIST_POSITION);
+
+    let parent_factory = gtk::SignalListItemFactory::new();
+    parent_factory.connect_setup(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
+        row.set_margin_start(8);
+        row.set_margin_end(8);
+
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(14);
+        let name = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+
+        row.append(&icon);
+        row.append(&name);
+        item.set_child(Some(&row));
+    });
+    parent_factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(boxed) = item
+            .item()
+            .and_then(|object| object.downcast::<glib::BoxedAnyObject>().ok())
+        else {
+            return;
+        };
+        let Ok(entry) = boxed.try_borrow::<FileEntry>() else {
+            return;
+        };
+        let Some(row) = item
+            .child()
+            .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+        else {
+            return;
+        };
+        let icon = row
+            .first_child()
+            .and_then(|widget| widget.downcast::<gtk::Image>().ok());
+        let name = icon
+            .as_ref()
+            .and_then(|widget| widget.next_sibling())
+            .and_then(|widget| widget.downcast::<gtk::Label>().ok());
+
+        if let Some(icon) = icon {
+            icon.set_icon_name(Some(icon_for(&entry)));
+        }
+        if let Some(name) = name {
+            name.set_text(&entry.name);
+        }
+    });
+
+    let parent_view = gtk::ListView::new(Some(parent_selection.clone()), Some(parent_factory));
+    parent_view.add_css_class("navigation-sidebar");
+    parent_view.add_css_class("miller-parent");
+    parent_view.set_tooltip_text(Some("Parent directory — click to jump"));
+    let parent_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .width_request(180)
+        .child(&parent_view)
+        .build();
+
+    let preview_title = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    preview_title.add_css_class("title-4");
+    let preview_subtitle = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    preview_subtitle.add_css_class("dim-label");
+    let preview_buffer = gtk::TextBuffer::new(None);
+    let preview_view = gtk::TextView::new();
+    preview_view.set_buffer(Some(&preview_buffer));
+    preview_view.set_editable(false);
+    preview_view.set_cursor_visible(false);
+    preview_view.set_monospace(true);
+    preview_view.set_wrap_mode(gtk::WrapMode::None);
+    preview_view.set_left_margin(12);
+    preview_view.set_right_margin(12);
+    let preview_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vexpand(true)
+        .child(&preview_view)
+        .build();
+
+    let preview_picture = gtk::Picture::new();
+    preview_picture.set_content_fit(gtk::ContentFit::Contain);
+    preview_picture.set_can_shrink(true);
+    preview_picture.set_hexpand(true);
+    preview_picture.set_vexpand(true);
+    preview_picture.set_margin_top(6);
+    preview_picture.set_margin_bottom(12);
+    preview_picture.set_margin_start(12);
+    preview_picture.set_margin_end(12);
+
+    let preview_stack = gtk::Stack::new();
+    preview_stack.set_vexpand(true);
+    preview_stack.add_named(&preview_scroll, Some("text"));
+    preview_stack.add_named(&preview_picture, Some("image"));
+    preview_stack.set_visible_child_name("text");
+
+    let preview_header = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    preview_header.set_margin_top(10);
+    preview_header.set_margin_bottom(6);
+    preview_header.set_margin_start(12);
+    preview_header.set_margin_end(12);
+    preview_header.append(&preview_title);
+    preview_header.append(&preview_subtitle);
+
+    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview_box.set_size_request(360, -1);
+    preview_box.append(&preview_header);
+    preview_box.append(&preview_stack);
+
+    let inner_paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    inner_paned.set_position(560);
+    inner_paned.set_wide_handle(true);
+    inner_paned.set_resize_start_child(true);
+    inner_paned.set_resize_end_child(true);
+    inner_paned.set_shrink_start_child(true);
+    inner_paned.set_start_child(Some(&list_stack));
+    inner_paned.set_end_child(Some(&preview_box));
+
+    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    paned.set_position(220);
+    paned.set_wide_handle(true);
+    paned.set_resize_start_child(false);
+    paned.set_resize_end_child(true);
+    paned.set_shrink_start_child(false);
+    paned.set_start_child(Some(&parent_scroll));
+    paned.set_end_child(Some(&inner_paned));
+
+    // Die Elternspalte bleibt optisch zurückhaltend, damit der Fokus auf der
+    // mittleren Spalte liegt (wie bei Yazi).
+    let which_key = BottomMenu::new();
+    let inline_prompt = InlinePrompt::new();
+    // Handle für Einmal-Verdrahtung der Signals in `build()` — `inline_prompt`
+    // selbst wandert in den Controller, wir brauchen den Entry getrennt.
+    let inline_prompt_handle = inline_prompt.clone();
+    let css = gtk::CssProvider::new();
+    css.load_from_string(
+        ".miller-parent { background-color: alpha(@view_bg_color, 0.35); }\n\
+         .which-key {\n\
+             background-color: @popover_bg_color;\n\
+             color: @popover_fg_color;\n\
+             border-radius: 12px;\n\
+             padding: 10px 12px;\n\
+             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);\n\
+         }\n\
+         .keycap {\n\
+             background-color: alpha(@accent_bg_color, 0.15);\n\
+             border: 1px solid alpha(@borders, 0.8);\n\
+             border-radius: 6px;\n\
+             padding: 2px 7px;\n\
+             font-weight: 700;\n\
+         }\n\
+         /* Persistente Multi-Selection (Space/C-a/C-r): deutlich abgesetzt\n\
+            mit kräftigem Hintergrund + dickem Akzent-Border. Unser Zeilen-\n\
+            Widget ist eine GtkBox (child des ListItem); der ListItem-\n\
+            Hintergrund gehört GTK. Wir zeichnen deshalb explizit die Box. */\n\
+         box.yzg-selected {\n\
+             background-color: alpha(@accent_bg_color, 0.30);\n\
+             border-radius: 6px;\n\
+             border: 2px solid @accent_bg_color;\n\
+         }\n\
+         box.yzg-selected label {\n\
+             font-weight: 700;\n\
+         }",
+    );
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let status_label = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    status_bar.set_margin_top(4);
+    status_bar.set_margin_bottom(4);
+    status_bar.set_margin_start(12);
+    status_bar.set_margin_end(12);
+    status_bar.append(&status_label);
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&paned));
+    overlay.add_overlay(which_key.widget());
+    overlay.add_overlay(inline_prompt.widget());
+
+    // Toasts für Datei-Ops-Ergebnisse: klein, unten, automatisch weg.
+    let toast_overlay = adw::ToastOverlay::new();
+    toast_overlay.set_child(Some(&overlay));
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.add_bottom_bar(&status_bar);
+    toolbar.set_content(Some(&toast_overlay));
+    window.set_content(Some(&toolbar));
+
+    let (scheduler, _events) = Scheduler::new(
+        &LaneConfig::for_cores(
+            std::thread::available_parallelism()
+                .map(|value| value.get())
+                .unwrap_or(4),
+        ),
+        true,
+    );
+    let (tx, rx) = mpsc::channel();
+    let updating = Rc::new(Cell::new(false));
+
+    let controller = Rc::new(RefCell::new(Controller {
+        window: window.clone(),
+        state: options.state,
+        keymap: options.keymap,
+        home: options.home,
+        list_stack,
+        list_pages: list_pages.clone(),
+        active_page: 0,
+        parent_store,
+        parent_selection: parent_selection.clone(),
+        parent_view: parent_view.clone(),
+        which_key,
+        back_button: back_button.clone(),
+        forward_button: forward_button.clone(),
+        path_label,
+        status_label,
+        preview_title,
+        preview_subtitle,
+        preview_buffer,
+        preview_stack,
+        preview_picture,
+        toast_overlay,
+        pending_keys: Vec::new(),
+        pending_at: None,
+        preview_generation: 0,
+        preview_job: None,
+        listing_job: None,
+        parent_job: None,
+        parent_generation: 0,
+        scheduler,
+        tx,
+        updating: updating.clone(),
+        pending_batches: Vec::new(),
+        batch_dirty: false,
+        batch_path: None,
+        myself: None,
+        open_dialogs: 0,
+        inline_prompt,
+        inline_prompt_kind: PromptKind::FindForward,
+        active_remove: None,
+        zoxide_query_id: Rc::new(Cell::new(0)),
+        zoxide_list: None,
+        zoxide_entry: None,
+        zoxide_dialog: None,
+        zoxide_results: Rc::new(RefCell::new(Vec::new())),
+    }));
+    controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
+
+    // Find-Prompt-Signale einmalig verdrahten. Hintergrund: `open()` setzt
+    // den Entry-Text zurück, was synchron `changed` feuert — würden wir den
+    // Handler in `open_find_prompt` installieren, liefe er noch im selben
+    // Stack wie der auslösende `handle_key` und böre eine bereits gelockte
+    // RefCell (Panik). Nach außen defensiv: überall `try_borrow_mut`.
+    // Inline-Prompt einmalig verdrahten. Hintergrund: `open()` setzt den
+    // Entry-Text, was synchron `changed` feuert — würden wir den Handler
+    // erst beim Öffnen installieren, liefe er noch im selben Stack wie der
+    // auslösende `handle_key` und böre eine bereits gelockte RefCell
+    // (Panik). Nach außen defensiv: überall `try_borrow_mut`.
+    {
+        let entry = inline_prompt_handle.entry().clone();
+        let weak = Rc::downgrade(&controller);
+        entry.connect_changed(move |entry| {
+            let query = entry.text().to_string();
+            let Some(lock) = weak.upgrade() else {
+                return;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            match this.inline_prompt_kind {
+                PromptKind::FindForward => {
+                    this.dispatch_noteless(Action::Find {
+                        query,
+                        previous: false,
+                    });
+                }
+                PromptKind::FindPrevious => {
+                    this.dispatch_noteless(Action::Find {
+                        query,
+                        previous: true,
+                    });
+                }
+                PromptKind::Filter => {
+                    let filter_query = if query.is_empty() {
+                        None
+                    } else {
+                        Some(query)
+                    };
+                    this.dispatch_noteless(Action::Filter {
+                        query: filter_query,
+                    });
+                    // Die sichtbare Liste hat sich geändert — refresh nötig.
+                    this.refresh_list();
+                    this.request_preview();
+                }
+            }
+        });
+
+        let weak = Rc::downgrade(&controller);
+        entry.connect_activate(move |_| {
+            let Some(lock) = weak.upgrade() else {
+                return;
+            };
+            let Ok(this) = lock.try_borrow_mut() else {
+                return;
+            };
+            this.inline_prompt.close();
+            this.list_pages[this.active_page].view.grab_focus();
+        });
+
+        // Esc innerhalb des Entries: Prompt schließen. Bei Find den State
+        // löschen, bei Filter die volle Liste wiederherstellen.
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&controller);
+        key_controller.connect_key_pressed(move |_, key, _, _| {
+            if key != gdk4::Key::Escape {
+                return glib::Propagation::Proceed;
+            }
+            let Some(lock) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return glib::Propagation::Proceed;
+            };
+            let kind = this.inline_prompt_kind;
+            this.inline_prompt.close();
+            match kind {
+                PromptKind::FindForward | PromptKind::FindPrevious => {
+                    this.state.find_last = None;
+                    this.set_status("Find cancelled");
+                }
+                PromptKind::Filter => {
+                    // Filter-Cancel: volle Liste wiederherstellen.
+                    this.dispatch_noteless(Action::Filter { query: None });
+                    this.refresh_list();
+                    this.request_preview();
+                    this.set_status("Filter cleared");
+                }
+            }
+            this.list_pages[this.active_page].view.grab_focus();
+            glib::Propagation::Stop
+        });
+        entry.add_controller(key_controller);
+    }
+
+    // Verzeichnis-Ergebnisse und Previews auf dem Main-Context einsammeln.
+    {
+        let controller = Rc::downgrade(&controller);
+        glib::timeout_add_local(Duration::from_millis(8), move || {
+            let Some(controller) = controller.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let mut controller = controller.borrow_mut();
+            while let Ok(message) = rx.try_recv() {
+                controller.on_worker_message(message);
+            }
+            // Coalescing: Wenn Batches hängen geblieben sind, einmal appenden.
+            controller.flush_listing_batches();
+            controller.check_sequence_timeout();
+            glib::ControlFlow::Continue
+        });
+    }
+
+    for (index, page) in list_pages.iter().enumerate() {
+        let selection_controller = controller.clone();
+        let updating = updating.clone();
+        page.selection.connect_selected_notify(move |selection| {
+            if updating.get() {
+                return;
+            }
+            let Ok(mut controller) = selection_controller.try_borrow_mut() else {
+                return;
+            };
+            if controller.active_page != index {
+                return;
+            }
+            controller.on_selection(selection.selected());
+        });
+
+        let activate_controller = controller.clone();
+        page.view.connect_activate(move |_, position| {
+            let Ok(mut controller) = activate_controller.try_borrow_mut() else {
+                return;
+            };
+            if controller.active_page != index {
+                return;
+            }
+            controller.activate(position);
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let updating = updating.clone();
+        parent_selection.connect_selected_notify(move |selection| {
+            if updating.get() {
+                return;
+            }
+            let Ok(mut controller) = controller.try_borrow_mut() else {
+                return;
+            };
+            controller.on_parent_selection(selection.selected());
+        });
+    }
+
+    for (button, action) in [
+        (&back_button, Action::Back),
+        (&forward_button, Action::Forward),
+        (&reload_button, Action::Reload),
+        (&hidden_button, Action::ToggleHidden),
+    ] {
+        let controller = controller.clone();
+        button.connect_clicked(move |_| {
+            let Ok(mut controller) = controller.try_borrow_mut() else {
+                return;
+            };
+            controller.run_action(action.clone());
+        });
+    }
+
+    let key_controller = gtk::EventControllerKey::new();
+    key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    {
+        let controller = controller.clone();
+        key_controller.connect_key_pressed(move |_, keyval, _, modifiers| {
+            let handled = controller
+                .try_borrow_mut()
+                .map(|mut controller| controller.handle_key(keyval, modifiers))
+                .unwrap_or(false);
+            if handled {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+    }
+    window.add_controller(key_controller);
+
+    {
+        let controller = Rc::downgrade(&controller);
+        window.connect_close_request(move |_| {
+            if let Some(controller) = controller.upgrade() {
+                let mut controller = controller.borrow_mut();
+                if let Some(job) = controller.preview_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = controller.listing_job.take() {
+                    job.cancel();
+                }
+                if let Some(job) = controller.parent_job.take() {
+                    job.cancel();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    {
+        let mut controller = controller.borrow_mut();
+        controller.refresh_list();
+        controller.sync_ui();
+        controller.start_initial_load();
+    }
+
+    if let Some(millis) = options.smoke_ms {
+        let app = app.clone();
+        let controller = Rc::downgrade(&controller);
+        glib::timeout_add_local_once(Duration::from_millis(millis), move || {
+            if let Some(controller) = controller.upgrade() {
+                controller.borrow().smoke_report();
+            }
+            app.quit();
+        });
+    }
+
+    for (index, event) in options.smoke_keys.into_iter().enumerate() {
+        let controller = Rc::downgrade(&controller);
+        // Shift+Zeichen (z. B. `<S-7>` auf DE-Layout für '/'): GDK würde in
+        // echt den verschobenen Keyval '/' liefern plus SHIFT. Simulieren
+        // wir: kann das Zeichen durch Shift „erreicht“ werden, sende direkt
+        // das verschobene Zeichen plus SHIFT-Modifier — wie die echte
+        // Tastatur das täte.
+        let (keyval_raw, modifiers) = match event {
+            KeyEvent {
+                key: Key::Char(c),
+                mods,
+            } if mods.contains(Modifiers::SHIFT) && c.is_ascii_digit() => {
+                // Layout-unabhängige Ziffer→Shift-Zeichen-Tabelle (DE/US üblich).
+                let shifted = match c {
+                    '1' => '!',
+                    '2' => '"',
+                    '3' => '$',
+                    '4' => '$',
+                    '5' => '%',
+                    '6' => '&',
+                    '7' => '/',
+                    '8' => '(',
+                    '9' => ')',
+                    '0' => '=',
+                    _ => c,
+                };
+                (shifted as u32, mods_to_gdk(mods))
+            }
+            _ => (to_keyval(event), mods_to_gdk(event.mods)),
+        };
+        // SAFETY: `to_keyval` liefert einen gültigen `GDK_KEY_*`-Keyval;
+        // `Key` ist nur ein Newtype um genau diesen Wert.
+        let keyval = unsafe { gdk::Key::from_glib(keyval_raw) };
+        // Grösseres Intervall, damit Reloads zwischen sequenziellen
+        // Bindings (z. B. y → l → p) greifen können.
+        let delay = Duration::from_millis(350 + index as u64 * 450);
+        glib::timeout_add_local_once(delay, move || {
+            let Some(controller_lock) = controller.upgrade() else {
+                return;
+            };
+            // Modal-Dialog (Remove/Confirm/etc.) offen + Enter? Dann ist die
+            // Default-Response gemeint — Smoke injiziert nicht ins echte
+            // Input-System, darum route' ich Enter direkt auf den Dialog.
+            let dialog_open = controller_lock
+                .try_borrow()
+                .map(|c| c.open_dialogs > 0)
+                .unwrap_or(false);
+            if dialog_open
+                && (keyval == gdk::Key::Return
+                    || keyval == gdk::Key::KP_Enter
+                    || keyval == gdk::Key::ISO_Enter)
+            {
+                // Suche den obersten sichtbaren modalen Alert-Dialog und
+                // aktiviere seine Default-Response („remove“ bei Remove-
+                // Confirm, sonst generell die Default). List Toplevels nach
+                // vorne filtern: adw::AlertDialog ist kein gtk::Window, aber
+                // ChoiceDialog/AlertDialog liegen als adw::Dialog/WL
+                // vor — wir geben hier gezielt den Alert-Dialog der
+                // Remove-Confirm ein eigenes Objekt im Controller, das
+                // einfacher zu greifen ist.
+                let mut ctl = controller_lock.borrow_mut();
+                ctl.confirm_active_take_and_choose_default();
+                return;
+            }
+            // Inline-Prompt offen? Dann gehen Smoke-Keys ans Entry (simuliert
+            // echtes Tippen), erst wenn er zu ist, greift wieder handle_key.
+            let prompt_open = controller_lock
+                .try_borrow()
+                .map(|c| c.inline_prompt.is_open())
+                .unwrap_or(false);
+            if prompt_open {
+                let entry = controller_lock.borrow().inline_prompt.entry().clone();
+                if keyval == gdk::Key::Escape {
+                    let mut ctl = controller_lock.borrow_mut();
+                    let kind = ctl.inline_prompt_kind;
+                    ctl.inline_prompt.close();
+                    match kind {
+                        PromptKind::FindForward | PromptKind::FindPrevious => {
+                            ctl.state.find_last = None;
+                            ctl.set_status("Find cancelled");
+                        }
+                        PromptKind::Filter => {
+                            ctl.dispatch_noteless(Action::Filter { query: None });
+                            ctl.refresh_list();
+                            ctl.request_preview();
+                            ctl.set_status("Filter cleared");
+                        }
+                    }
+                    ctl.list_pages[ctl.active_page].view.grab_focus();
+                    return;
+                }
+                if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter || keyval == gdk::Key::ISO_Enter {
+                    // entry.activate() funktioniert im Smoke-Test zuverlässig
+                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen.
+                    let ctl = controller_lock.borrow_mut();
+                    ctl.inline_prompt.close();
+                    ctl.list_pages[ctl.active_page].view.grab_focus();
+                    return;
+                }
+                if let Some(c) = keyval.to_unicode() {
+                    if !c.is_control() {
+                        let pos = entry.position();
+                        entry.insert_text(&c.to_string(), &mut pos.clone());
+                        entry.set_position(-1);
+                    }
+                }
+                return;
+            }
+            let mut ctl = controller_lock.borrow_mut();
+            ctl.handle_key(keyval, modifiers);
+        });
+    }
+
+    window
+}
+
+impl Controller {
+    /// Gibt eine kompakte Zustandszusammenfassung für UI-Smoke-Tests aus.
+    fn current_page(&self) -> &ListPage {
+        &self.list_pages[self.active_page]
+    }
+
+    fn smoke_report(&self) {
+        let selected = self
+            .state
+            .current()
+            .map(|entry| entry.name.as_str())
+            .unwrap_or("<none>");
+        // Zusätzliche Selection-Sichtbarkeit im Smoke: Anzahl und Liste der
+        // selektierten Basenamen (kurz halten).
+        let sel_count = self.state.selected.len();
+        let sel_names: Vec<String> = self
+            .state
+            .selected
+            .iter()
+            .take(3)
+            .filter_map(|&i| self.state.entries.get(i).map(|e| e.name.clone()))
+            .collect();
+        let sel_preview = if sel_names.len() < sel_count {
+            format!("{}…", sel_names.join("+"))
+        } else {
+            sel_names.join("+")
+        };
+        let preview_title = self.preview_title.text();
+        let preview_subtitle = self.preview_subtitle.text();
+        let preview_bytes = self.preview_buffer.char_count();
+        let parent_cursor = self
+            .parent_selected_name()
+            .unwrap_or_else(|| "<none>".into());
+        let columns = format!(
+            "{}/{}/{}",
+            self.parent_view
+                .parent()
+                .map(|widget| widget.width())
+                .unwrap_or(0),
+            self.current_page()
+                .view
+                .parent()
+                .map(|widget| widget.width())
+                .unwrap_or(0),
+            self.preview_stack.width()
+        );
+        eprintln!(
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={}",
+            self.state.cwd.display(),
+            self.parent_store.n_items(),
+            parent_cursor,
+            columns,
+            self.state.entries.len(),
+            self.state.visible_len(),
+            self.state.filter_query.as_deref().unwrap_or(""),
+            self.state.cursor,
+            selected,
+            sel_count,
+            sel_preview,
+            self.state.show_hidden,
+            self.state.sort_by,
+            self.state.sort_order,
+            self.state.status.text(),
+            self.which_key.is_shown(),
+            self.which_key.entry_count(),
+            preview_title.as_str(),
+            preview_subtitle.as_str(),
+            self.preview_stack.visible_child_name().as_deref(),
+            preview_bytes,
+        );
+    }
+
+    fn start_initial_load(&mut self) {
+        let effect = self.state.reload_effect();
+        self.handle_effect(effect);
+    }
+
+    fn handle_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        // Solange ein modaler Dialog (Prompt/Alert) oder der Inline-Prompt
+        // (Find/Filter) offen ist, gehören Tasten ihm — sonst landet Enter
+        // o. ä. doppelt (Dialog + Listing).
+        if self.open_dialogs > 0 || self.inline_prompt.is_open() {
+            return false;
+        }
+        let keyval: u32 = keyval.into_glib();
+        let Some(event) = from_keyval(keyval, mods_from_gdk(modifiers)) else {
+            return false;
+        };
+
+        // Esc bricht eine laufende Sequenz ab, bevor die normale Escape-Bindung
+        // greift. Ohne laufende Sequenz bleibt Esc die Yazi-Aktion `escape`.
+        if event.key == Key::Esc && !self.pending_keys.is_empty() {
+            self.cancel_sequence();
+            self.set_status("Sequence cancelled");
+            return true;
+        }
+
+        if self
+            .pending_at
+            .is_some_and(|at| at.elapsed() > SEQUENCE_TIMEOUT)
+        {
+            self.cancel_sequence();
+        }
+        self.pending_keys.push(event);
+        self.pending_at = Some(Instant::now());
+
+        let prefix = format_chord(&self.pending_keys);
+        let (exact, continuations) = {
+            let resolution = self.keymap.keymap.resolve(Context::Mgr, &self.pending_keys);
+            let continuations = resolution
+                .continuations
+                .iter()
+                .map(|continuation| {
+                    (
+                        continuation.next.to_string(),
+                        continuation
+                            .binding
+                            .desc
+                            .clone()
+                            .unwrap_or_else(|| continuation.binding.action_string()),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (resolution.exact.cloned(), continuations)
+        };
+
+        if let Some(binding) = exact {
+            self.pending_keys.clear();
+            self.pending_at = None;
+            self.which_key.hide();
+            let actions = actions_from_binding(&binding, &self.state.cwd, self.home.as_deref());
+            if actions.is_empty() {
+                // Fall-Back: Kern kennt die Yazi-Aktion nicht, aber wir können
+                // sie UI-seitig abfangen (a/r-Prompts etc.).
+                if !self.run_ui_fallback(&binding) {
+                    self.set_status(format!("Not implemented: {}", binding.action_string()));
+                }
+            }
+            for action in actions {
+                self.run_action(action);
+            }
+            return true;
+        }
+
+        if !continuations.is_empty() {
+            let hints = continuations
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.which_key.show(&prefix, &continuations);
+            self.set_status(format!("… {hints}"));
+            return true;
+        }
+
+        let chord = format_chord(&self.pending_keys);
+        self.cancel_sequence();
+        self.set_status(format!("No binding for {chord}"));
+        false
+    }
+
+    /// UI-seitiges Fallback für Yazi-Aktionen ohne Kern-Mapping: Rename-/
+    /// Create-Prompts werden als `AdwDialog` mit Eingabefeld gebaut und
+    /// dispatchen eine echte Kern-Action nach der Bestätigung.
+    ///
+    /// Gibt `true` zurück, wenn die Bindung behandelt wurde.
+    fn run_ui_fallback(&mut self, binding: &yzg_config::Binding) -> bool {
+        let primary_action = binding.actions.first().map(|a| a.name.as_str());
+        match primary_action {
+            Some("create") => {
+                self.prompt_for_path(
+                    "Create",
+                    "Name (ends with / for directory)",
+                    "",
+                    move |this, raw| {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            this.set_status("Create cancelled: empty name");
+                            return;
+                        }
+                        let is_dir = trimmed.ends_with('/');
+                        let name = trimmed.trim_end_matches('/');
+                        let path = this.state.cwd.join(name);
+                        this.dispatch_noteless(Action::Create { path, is_dir });
+                    },
+                );
+                true
+            }
+            Some("rename") => {
+                let Some(entry) = self.state.current() else {
+                    self.set_status("Nothing to rename");
+                    return true;
+                };
+                let existing = entry.name.clone();
+                self.prompt_for_path("Rename", "New name", &existing, move |this, raw| {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        this.set_status("Rename cancelled: empty name");
+                        return;
+                    }
+                    this.dispatch_noteless(Action::Rename(trimmed.to_string()));
+                });
+                true
+            }
+            Some("find") => {
+                // Bindings: `find --smart` (von /) oder `find --previous --smart` (von ?).
+                let previous = binding
+                    .actions
+                    .first()
+                    .map(|action| action.args.iter().any(|a| a == "--previous"))
+                    .unwrap_or(false);
+                self.open_inline_prompt(if previous {
+                    PromptKind::FindPrevious
+                } else {
+                    PromptKind::FindForward
+                });
+                true
+            }
+            Some("filter") => {
+                self.open_inline_prompt(PromptKind::Filter);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Öffnet den Inline-Prompt (Find/Filter). Die Signal-Verdrahtung
+    /// passierte einmalig in `build()` — `connect_changed`-Handler, die wir
+    /// pro Öffnen registrieren würden, bekämen das von `open()` ausgelöste
+    /// `set_text("")` direkt synchron auf den Sender zurück und würden den
+    /// gerade gelockten Controller doppelt borgen (RefCell-Panik).
+    fn open_inline_prompt(&mut self, kind: PromptKind) {
+        self.inline_prompt_kind = kind;
+        self.inline_prompt.open(kind);
+    }
+
+    /// Schwache Referenz auf den Controller; null, bevor `build()` fertig ist.
+    fn myself_weak(&self) -> Weak<RefCell<Controller>> {
+        self.myself
+            .clone()
+            .expect("controller myself not wired; build() must set it")
+    }
+
+    /// Kleiner Prompt mit Textfeld; bei Bestätigung wird `on_ok(controller, text)`
+    /// aufgerufen. `initial` vorbefüllt das Feld; der Cursor landet vor der
+    /// Dateiendung (Yazi: `--cursor=before_ext`).
+    ///
+    /// Bestätigt wird per Enter im Feld **oder** OK-Button; beide Wege teilen
+    /// sich denselben Dispatch. Der Fokus steht direkt im Textfeld.
+    fn prompt_for_path<F>(&mut self, title: &str, placeholder: &str, initial: &str, on_ok: F)
+    where
+        F: Fn(&mut Controller, String) + Clone + 'static,
+    {
+        let dialog = adw::Dialog::builder()
+            .title(title)
+            .content_width(360)
+            .build();
+
+        let toolbar = adw::ToolbarView::new();
+        let header = adw::HeaderBar::builder()
+            .show_end_title_buttons(false)
+            .build();
+        let cancel_button = gtk::Button::builder()
+            .label("Cancel")
+            .css_classes(["flat"])
+            .build();
+        let ok_button = gtk::Button::builder()
+            .label("OK")
+            .css_classes(["suggested-action"])
+            .build();
+        header.pack_start(&cancel_button);
+        header.pack_end(&ok_button);
+        toolbar.add_top_bar(&header);
+
+        let entry = gtk::Entry::builder()
+            .placeholder_text(placeholder)
+            .text(initial)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .width_chars(32)
+            .build();
+        toolbar.set_content(Some(&entry));
+        dialog.set_child(Some(&toolbar));
+
+        // Cursor vor die Endung setzen (Yazi-Parität); ohne Punkt ans Ende.
+        let cursor = match initial.rfind('.') {
+            Some(dot) if dot > 0 => dot,
+            _ => initial.chars().count(),
+        } as i32;
+        entry.set_position(cursor);
+
+        // Fokus ins Textfeld, sobald der Dialog gemappt ist. Der Idle-Callback
+        // läuft erst nach dem vollständigen Present, wenn der Dialog fähig ist,
+        // den Fokus zu übernehmen.
+        entry.connect_map(|entry| {
+            let target = entry.clone();
+            glib::idle_add_local_once(move || {
+                target.grab_focus();
+            });
+        });
+
+        // Geteilter Bestätigungspfad: Text holen, Dialog schließen, Controller
+        // borgen und dispatchen. Ein kleiner Helfer-Closure vermeidet Duplikat
+        // zwischen Enter- und OK-Button-Weg.
+        let myself = self.myself_weak();
+        let confirm = |entry: &gtk::Entry,
+                       dialog: &adw::Dialog,
+                       myself: Weak<RefCell<Controller>>,
+                       on_ok: &F| {
+            let text = entry.text().to_string();
+            dialog.close();
+            let Some(lock) = myself.upgrade() else {
+                return;
+            };
+            // Defensiv wie alle anderen Callbacks: Bei re-entranten
+            // Fenster-Schließungen darf das Programm nicht in eine
+            // RefCell-Panik laufen.
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            on_ok(&mut this, text);
+        };
+
+        // Enter im Feld bestätigt.
+        {
+            let entry = entry.clone();
+            let dialog = dialog.clone();
+            let on_ok = on_ok.clone();
+            let myself = myself.clone();
+            entry.connect_activate(move |entry| {
+                let myself = myself.clone();
+                confirm(entry, &dialog, myself, &on_ok);
+            });
+        }
+        // OK-Button bestätigt ebenfalls.
+        {
+            let entry = entry.clone();
+            let dialog = dialog.clone();
+            let on_ok = on_ok.clone();
+            let myself = myself.clone();
+            ok_button.connect_clicked(move |_| {
+                let myself = myself.clone();
+                confirm(&entry, &dialog, myself, &on_ok);
+            });
+        }
+        // Cancel bricht ab, ohne zu dispatchen.
+        {
+            let dialog = dialog.clone();
+            cancel_button.connect_clicked(move |_| {
+                dialog.close();
+            });
+        }
+
+        // Track open/close für den Tastatur-Guard (globale Keys dürfen
+        // nicht greifen, solange der Dialog offen ist).
+        self.open_dialogs += 1;
+        {
+            let myself = self.myself_weak();
+            dialog.connect_closed(move |_| {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                }
+            });
+        }
+        dialog.present(Some(&self.window));
+    }
+
+    /// Bestätigungsdialog für `d`/`D`: listet die betroffenen Pfade und
+    /// dispatchet bei OK die eigentliche `Action::Remove`.
+    fn confirm_remove(&mut self, permanently: bool) {
+        // Zielmenge kommt aus dem Kern (persistente Selektion > Visual-
+        // Bereich > Cursor). `focused_paths` liefert bereits die richtige
+        // Mengen — wir müssen hier nur noch die Namen für die Anzeige
+        // aus dem Pfad ableiten.
+        let paths = self.state.focused_paths();
+        if paths.is_empty() {
+            self.set_status("Nothing to remove");
+            return;
+        }
+        let names: Vec<String> = paths
+            .iter()
+            .map(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string())
+            })
+            .collect();
+        let count = paths.len();
+
+        let verb = if permanently {
+            "Permanently delete"
+        } else {
+            "Trash"
+        };
+        let title = if count == 1 {
+            format!("{verb} 1 item?")
+        } else {
+            format!("{verb} {count} items?")
+        };
+        let body = if count <= 6 {
+            names.join("\n")
+        } else {
+            format!(
+                "{}\n… and {} more",
+                names[..5].join("\n"),
+                count - 5
+            )
+        };
+
+        let dialog = adw::AlertDialog::builder()
+            .heading(&title)
+            .body(&body)
+            .content_width(400)
+            .close_response("cancel")
+            .default_response("remove")
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("remove", verb);
+        // Destruktive Antwort in Rot (unterstreicht die Gefahr).
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+
+        let myself = self.myself_weak();
+        let paths_for_response = paths.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            if response != "remove" {
+                return;
+            }
+            let Some(lock) = myself.upgrade() else {
+                return;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            this.dispatch_noteless(Action::Remove {
+                paths: paths_for_response.clone(),
+                permanently,
+            });
+        });
+        // Track open/close für den Tastatur-Guard (globale Keys dürfen
+        // nicht greifen, solange der Dialog offen ist); zusätzlich merken
+        // wir uns Dialog+Nutzdaten, damit Smoke-Tests direkt bestätigen
+        // können (ohne den echten X11/Wayland-Input-Stack).
+        self.open_dialogs += 1;
+        {
+            let myself = self.myself_weak();
+            dialog.connect_closed(move |_| {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    this.active_remove = None;
+                }
+            });
+        }
+        self.active_remove = Some(ActiveRemove {
+            dialog: dialog.clone(),
+            paths: paths.clone(),
+            permanently,
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// Smoke-Test-Hilfe: aktuell offenen Remove-Dialog bestätigen, als
+    /// hätte der Nutzer die Default-Response aktiviert. Schließt den Dialog
+    /// und dispatchet die eigentliche `Remove`-Action mit den gemerkten
+    /// Pfaden.
+    fn confirm_active_take_and_choose_default(&mut self) {
+        let Some(active) = self.active_remove.take() else {
+            return;
+        };
+        // Dialog schließen (löst `closed` aus → open_dialogs wird dort
+        // bereits dekrementiert und active_remove auf None gesetzt — keine
+        // doppelte Buchführung hier).
+        active.dialog.close();
+        self.dispatch_noteless(Action::Remove {
+            paths: active.paths,
+            permanently: active.permanently,
+        });
+    }
+
+    /// Vereinfachter Dispatcher ohne Status-Feedback (z. B. aus Dialogen).
+    fn dispatch_noteless(&mut self, action: Action) {
+        let previous = self.state.current().map(|entry| entry.path.clone());
+        let effects = reduce(&mut self.state, action);
+        self.sync_selection();
+        self.sync_ui();
+        if self.state.current().map(|entry| entry.path.clone()) != previous {
+            self.request_preview();
+        }
+        for effect in effects {
+            self.handle_effect(effect);
+        }
+    }
+
+    /// Verwirft eine laufende Tastenfolge samt Which-Key-Menü.
+    fn cancel_sequence(&mut self) {
+        self.pending_keys.clear();
+        self.pending_at = None;
+        self.which_key.hide();
+    }
+
+    /// Blendet das Which-Key-Menü aus, wenn die Sequenz zu lange offen blieb.
+    fn check_sequence_timeout(&mut self) {
+        if self
+            .pending_at
+            .is_some_and(|at| at.elapsed() > SEQUENCE_TIMEOUT)
+        {
+            let was_shown = self.which_key.is_shown();
+            self.cancel_sequence();
+            if was_shown {
+                self.set_status("");
+            }
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {
+        // Löschen läuft bewusst über einen Dialog: die Request-Action wird
+        // hier abgefangen und bei Bestätigung als `Action::Remove` erneut
+        // dispatchet.
+        if let Action::RemoveRequest { permanently } = action {
+            self.confirm_remove(permanently);
+            return;
+        }
+        // Actions, die den Selection-Marker in der Liste ändern, müssen
+        // einen Refresh auslösen — sonst bleiben Einträge bis zum nächsten
+        // Reload stumm.
+        let needs_refresh = matches!(
+            &action,
+            Action::ToggleSelection
+                | Action::SelectAll
+                | Action::InvertSelection
+                | Action::CommitVisual
+                | Action::ClearSelection
+        );
+        let previous = self.state.current().map(|entry| entry.path.clone());
+        let effects = reduce(&mut self.state, action);
+        if needs_refresh {
+            self.refresh_list();
+        }
+        self.sync_selection();
+        self.sync_ui();
+        if self.state.current().map(|entry| entry.path.clone()) != previous {
+            self.request_preview();
+        }
+        for effect in effects {
+            self.handle_effect(effect);
+        }
+    }
+
+    fn handle_effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::LoadDirectory { path } => self.load_directory(path),
+            Effect::Open { path } => self.open_path(path),
+            Effect::Yank { paths } => self.yank(paths),
+            Effect::Paste {
+                sources,
+                dst,
+                cut,
+                force,
+            } => self.run_paste(sources, dst, cut, force),
+            Effect::Rename { from, to } => self.run_rename(from, to),
+            Effect::Create { path, is_dir } => self.run_create(path, is_dir),
+            Effect::Remove {
+                paths,
+                permanently,
+            } => self.run_remove(paths, permanently),
+            Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
+            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht) —
+            // Liste neu befüllen, Preview folgt dem Cursor.
+            Effect::RefreshList => {
+                self.refresh_list();
+                self.request_preview();
+            }
+            // Zoxide-Prompt-Bedarf: UI zeigt Dialog mit Live-Query.
+            Effect::ZoxidePrompt => self.open_zoxide_prompt(),
+            // Jump-Prompt („z", fzf-artig): UI öffnet Dialog und startet
+            // den Hintergrund-Walker für den cwd-Subtree.
+            Effect::JumpPrompt => self.open_jump_prompt(),
+            // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
+            Effect::ZoxideTrack { path } => {
+                // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
+                // oder exclusion-Lists greifen, darf das keinen Toast
+                // produzieren; der Intention ist „still learning“.
+                self.scheduler
+                    .submit(Lane::Process, Priority::Preload, move |token| {
+                        let _ = yzg_zoxide::add(&path);
+                        !token.is_cancelled()
+                    });
+            }
+            Effect::Quit => self.window.close(),
+        }
+    }
+
+    /// Paste im FileOps-Lane: Kopieren oder Verschieben mehrerer Quellen.
+    fn run_paste(&mut self, sources: Vec<PathBuf>, dst: PathBuf, cut: bool, force: bool) {
+        if sources.is_empty() {
+            self.set_status("Nothing to paste");
+            return;
+        }
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        self.scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let mut errors = Vec::new();
+                let mut copied = 0usize;
+                for src in &sources {
+                    if token.is_cancelled() {
+                        break;
+                    }
+                    let result = if cut {
+                        move_entry(src, &dst, force)
+                    } else {
+                        copy_tree(src, &dst, force)
+                    };
+                    match result {
+                        Ok(_) => copied += 1,
+                        Err(error) => {
+                            errors.push(format!("{}: {}", src.display(), error));
+                        }
+                    }
+                }
+                let verb = if cut { "Moved" } else { "Copied" };
+                let (message, error) = if errors.is_empty() {
+                    (
+                        format!(
+                            "{verb} {copied} item{}",
+                            if copied == 1 { "" } else { "s" }
+                        ),
+                        false,
+                    )
+                } else {
+                    // Erste Fehlerursache in den Toast; Details zählen.
+                    let first = errors.first().cloned().unwrap_or_default();
+                    (
+                        format!(
+                            "{verb} {copied}/{} — {first}{}",
+                            sources.len(),
+                            if errors.len() > 1 {
+                                format!(" (+{} more)", errors.len() - 1)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        true,
+                    )
+                };
+                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                // Reload des aktuellen Ordners, damit Paste sichtbar wird.
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                !token.is_cancelled()
+            });
+    }
+
+    /// Umbenennen: `from` → `to` im FileOps-Thread, dann reload.
+    fn run_rename(&mut self, from: PathBuf, to: PathBuf) {
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        self.scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let (message, error) = match rename_entry(&from, &to, false) {
+                    Ok(()) => (format!("Renamed to {}", to.display()), false),
+                    Err(error) => (
+                        format!("Cannot rename {}: {}", from.display(), error),
+                        true,
+                    ),
+                };
+                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                !token.is_cancelled()
+            });
+    }
+
+    /// Datei oder Verzeichnis anlegen mit anschließendem Reload.
+    fn run_create(&mut self, path: PathBuf, is_dir: bool) {
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        self.scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let (message, error) = match create_entry(&path, is_dir) {
+                    Ok(()) => (
+                        format!(
+                            "Created {} {}",
+                            if is_dir { "directory" } else { "file" },
+                            path.display()
+                        ),
+                        false,
+                    ),
+                    Err(error) => (
+                        format!("Cannot create {}: {}", path.display(), error),
+                        true,
+                    ),
+                };
+                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                !token.is_cancelled()
+            });
+    }
+
+    /// Löschen im FileOps-Lane: `permanently = false` → Papierkorb via Gio
+    /// (mit Permanent-Fallback, falls der Trash nicht verfügbar ist),
+    /// `true` → unwiderrufliches Entfernen. Danach Reload der cwd.
+    fn run_remove(&mut self, paths: Vec<PathBuf>, permanently: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        self.scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let mut errors = Vec::new();
+                let mut removed = 0usize;
+                for path in &paths {
+                    if token.is_cancelled() {
+                        break;
+                    }
+                    let result = if permanently {
+                        remove_entry(path).map_err(|error| error.to_string())
+                    } else {
+                        trash_entry(path)
+                    };
+                    match result {
+                        Ok(()) => removed += 1,
+                        Err(message) => {
+                            errors.push(format!("{}: {message}", path.display()));
+                        }
+                    }
+                }
+                let verb = if permanently { "Deleted" } else { "Trashed" };
+                let (message, error) = if errors.is_empty() {
+                    (
+                        format!(
+                            "{verb} {removed} item{}",
+                            if removed == 1 { "" } else { "s" }
+                        ),
+                        false,
+                    )
+                } else {
+                    let first = errors.first().cloned().unwrap_or_default();
+                    (
+                        format!(
+                            "{verb} {removed}/{} — {first}{}",
+                            paths.len(),
+                            if errors.len() > 1 {
+                                format!(" (+{} more)", errors.len() - 1)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        true,
+                    )
+                };
+                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                !token.is_cancelled()
+            });
+    }
+
+    fn open_path(&mut self, path: PathBuf) {
+        let tx = self.tx.clone();
+        self.scheduler
+            .submit(Lane::Process, Priority::User, move |token| {
+                if token.is_cancelled() {
+                    return false;
+                }
+                if let Err(message) = open_with_default(&path) {
+                    let _ = tx.send(WorkerMsg::Toast {
+                        text: format!("Cannot open {}: {message}", path.display()),
+                        error: true,
+                    });
+                }
+                true
+            });
+    }
+
+    /// „Öffnen mit …“-Dialog (`O` in yazi): listet alle Apps, die den MIME-
+    /// Typ kennen, plus eine „Generic“-Choice. Auswahl startet die App
+    /// asynchron mit der Datei.
+    fn open_interactive_dialog(&mut self, path: PathBuf) {
+        // GIO-Abfrage muss auf dem Main-Thread laufen; das Dateisystem
+        // liefert den MIME-Typ synchron (bei normalen Dateien kein Regex,
+        // sondern ein Header-Sniff in gio).
+        let file = gio::File::for_path(&path);
+        let info = match file.query_info(
+            gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+            gio::FileQueryInfoFlags::NONE,
+            None::<&gio::Cancellable>,
+        ) {
+            Ok(info) => info,
+            Err(error) => {
+                self.set_status(format!("Cannot open {}: {error}", path.display()));
+                return;
+            }
+        };
+        let content_type = info
+            .attribute_string(gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE)
+            .unwrap_or_default();
+        let default_app = gio::AppInfo::default_for_type(&content_type, false);
+        let apps = gio::AppInfo::all_for_type(&content_type);
+
+        let dialog = adw::Window::builder()
+            .title("Open with …")
+            .modal(true)
+            .transient_for(&self.window)
+            .default_width(420)
+            .default_height(360)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        dialog.set_content(Some(&toolbar));
+
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.add_css_class("boxed-list");
+        let scroller = gtk::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        toolbar.set_content(Some(&scroller));
+
+        if apps.is_empty() {
+            let row = adw::ActionRow::builder()
+                .title("No apps registered for this file type")
+                .subtitle(&content_type.to_string())
+                .build();
+            list.append(&row);
+        } else {
+            for app in apps {
+                let icon = app
+                    .icon()
+                    .map(|icon| gtk::Image::from_gicon(&icon))
+                    .unwrap_or_default();
+                let is_default = default_app
+                    .as_ref()
+                    .is_some_and(|d| d.id() == app.id());
+                let title = if is_default {
+                    format!("{} (default)", app.name())
+                } else {
+                    app.name().to_string()
+                };
+                let row = adw::ActionRow::builder().title(&title).activatable(true).build();
+                row.add_prefix(&icon);
+                if let Some(desc) = app.description() {
+                    row.set_subtitle(&desc);
+                }
+                // Closure: Klick aktiviert diese App mit der Datei.
+                let app = app.clone();
+                let file_uri = file.uri().to_string();
+                let dialog_weak = dialog.downgrade();
+                let tx = self.tx.clone();
+                row.connect_activated(move |_| {
+                    // launch_uris_async gibt `()` zurück; Fehler kommen im
+                    // Callback an. Signatur: &[&str].
+                    app.launch_uris_async(
+                        &[file_uri.as_str()],
+                        None::<&gio::AppLaunchContext>,
+                        None::<&gio::Cancellable>,
+                        {
+                            let tx = tx.clone();
+                            move |result| {
+                                if let Err(error) = result {
+                                    let _ = tx.send(WorkerMsg::Toast {
+                                        text: format!("Launch failed: {error}"),
+                                        error: true,
+                                    });
+                                }
+                            }
+                        },
+                    );
+                    if let Some(dialog) = dialog_weak.upgrade() {
+                        dialog.close();
+                    }
+                });
+                list.append(&row);
+            }
+        }
+
+        // Tastatursteuerung im Dialog (Yazi-Parität): `j`/`k` bewegen die
+        // Auswahl, `l`/Enter aktiviert sie, `h`/Esc schließt. Wir fangen
+        // die Keys in der Capture-Phase am Dialog ab, damit die ListBox
+        // sie nicht selbst verarbeitet (Pfeiltasten würden sonst doppelt
+        // bewegen).
+        {
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let list_handle = list.clone();
+            let dialog_weak_for_key = dialog.downgrade();
+            key.connect_key_pressed(move |_, keyval, _, _| {
+                let Some(dialog) = dialog_weak_for_key.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let current = list_handle.selected_row();
+                let count = list_handle
+                    .first_child()
+                    .map(|first| {
+                        let mut n = 0;
+                        let mut w = Some(first);
+                        while let Some(widget) = w {
+                            n += 1;
+                            w = widget.next_sibling();
+                        }
+                        n
+                    })
+                    .unwrap_or(0);
+                if count == 0 {
+                    return glib::Propagation::Proceed;
+                }
+                match keyval {
+                    gdk::Key::j | gdk::Key::Down => {
+                        let next_idx = current
+                            .map(|row| (row.index() + 1).min(count - 1))
+                            .unwrap_or(0);
+                        if let Some(row) = list_handle.row_at_index(next_idx) {
+                            list_handle.select_row(Some(&row));
+                            row.grab_focus();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::k | gdk::Key::Up => {
+                        let prev_idx = current
+                            .map(|row| (row.index() - 1).max(0))
+                            .unwrap_or(0);
+                        if let Some(row) = list_handle.row_at_index(prev_idx) {
+                            list_handle.select_row(Some(&row));
+                            row.grab_focus();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::l | gdk::Key::Return | gdk::Key::KP_Enter => {
+                        if let Some(row) = list_handle.selected_row() {
+                            row.activate();
+                            // activate() schließt den Dialog über die
+                            // connect_activated-Closure der Row.
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::h | gdk::Key::Escape => {
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            dialog.add_controller(key);
+        }
+
+        // Dialog-Guard: modale Fenster blockieren globale Keys.
+        // `adw::Window` hat kein `closed`-Signal wie `adw::Dialog`; wir
+        // nutzen `close-request` und lassen das Schließen zu (false = nicht
+        // blockieren).
+        self.open_dialogs += 1;
+        let myself = self.myself_weak();
+        dialog.connect_close_request(move |_| {
+            if let Some(lock) = myself.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.open_dialogs = this.open_dialogs.saturating_sub(1);
+            }
+            // Signal-Chain fortfahren, Fenster wirklich schließen.
+            glib::Propagation::Proceed
+        });
+        dialog.present();
+        // Erste Zeile direkt markieren, damit `l`/Enter ohne voriges `j`
+        // funktioniert (Yazi-Default: Default-App ist oben).
+        if let Some(first) = list.row_at_index(0) {
+            list.select_row(Some(&first));
+        }
+    }
+
+    /// Öffnet den fzf-artigen Jump-Dialog (yazi-`z`). Unterscheidet sich
+    /// vom zoxide-Prompt in der Datenquelle: statt Subprocess läuft unten
+    /// ein `yzg_jump::JumpWalker`-Thread, der den cwd-Subtree streamt.
+    /// Die UI filtert clientseitig — keine Latenz beim Tippen.
+    fn open_jump_prompt(&mut self) {
+        let dialog = adw::Dialog::builder()
+            .title("Jump to — file/directory in cwd")
+            .content_width(560)
+            .content_height(420)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        dialog.set_child(Some(&toolbar));
+
+        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        main_box.set_margin_top(6);
+        main_box.set_margin_bottom(6);
+        main_box.set_margin_start(6);
+        main_box.set_margin_end(6);
+
+        let entry = gtk::Entry::builder()
+            .placeholder_text("filter files/dirs in cwd …")
+            .build();
+        main_box.append(&entry);
+
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.add_css_class("boxed-list");
+        let empty_label = gtk::Label::builder()
+            .label("walking cwd …")
+            .xalign(0.0)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(10)
+            .build();
+        let empty_row = gtk::ListBoxRow::builder()
+            .child(&empty_label)
+            .activatable(false)
+            .selectable(false)
+            .build();
+        list.append(&empty_row);
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        main_box.append(&scroller);
+        toolbar.set_content(Some(&main_box));
+
+        // Walker-State: alle bisher gesammelten Treffer im Original-
+        // Reihenfolge. Der Filter ist einfach Substring auf den relativen
+        // Pfad — cheap genug für >10k Einträge.
+        let all_entries: Rc<RefCell<Vec<yzg_jump::JumpEntry>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        // Visible projection: indices in all_entries. Treffer-Index-Liste
+        // ist light, clonen billig.
+        let visible: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let root = self.state.cwd.clone();
+        let walker = Rc::new(yzg_jump::JumpWalker::start(root.clone()));
+
+        // Poll-Loop: Walker drainen, Liste aktualisieren. Solange der Walker
+        // noch nicht fertig ist, schedulen wir uns selbst neu. Sobald der
+        // Dialog geschlossen ist, bricht der Loop (weak-upgrade liefert None).
+        let tick = {
+            let list = list.clone();
+            let all = all_entries.clone();
+            let vis = visible.clone();
+            let walker = walker.clone();
+            let dialog_weak = dialog.downgrade();
+            let entry_weak = entry.downgrade();
+            let root_for_tick = root.clone();
+            move || {
+                let Some(dialog) = dialog_weak.upgrade() else {
+                    return false; // Loop beenden
+                };
+                let done = {
+                    let mut guard = all.borrow_mut();
+                    walker.drain_into(&mut guard)
+                };
+                // Re-filter bei neuen Treffern (nur wenn Entry nicht leer).
+                let query = entry_weak
+                    .upgrade()
+                    .map(|e| e.text().to_string())
+                    .unwrap_or_default();
+                Self::apply_jump_filter(&list, &all, &vis, &root_for_tick, &query);
+                let _keep = dialog;
+                !done
+            }
+        };
+        let tick_clone = tick.clone();
+        glib::timeout_add_local(Duration::from_millis(80), move || {
+            if tick_clone() {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+
+        // Entry-Filter: instant, kein debounce nötig (keine I/O im Weg).
+        {
+            let list_ref = list.clone();
+            let all_ref = all_entries.clone();
+            let vis_ref = visible.clone();
+            let root_ref = root.clone();
+            entry.connect_changed(move |e| {
+                let query = e.text().to_string();
+                Self::apply_jump_filter(&list_ref, &all_ref, &vis_ref, &root_ref, &query);
+            });
+        }
+
+        // Enter im Entry: aktiviere markierte Row (oder erste).
+        let list_for_activate = list.clone();
+        entry.connect_activate(move |_| {
+            let row = list_for_activate
+                .selected_row()
+                .or_else(|| list_for_activate.row_at_index(0));
+            if let Some(row) = row {
+                row.activate();
+            }
+        });
+
+        // Row-Aktivierung per Klick/Enter: Treffer-Path aus all_entries
+        // über visible-Index.
+        let dialog_weak_for_row = dialog.downgrade();
+        let myself_for_row = self.myself_weak();
+        let all_for_row = all_entries.clone();
+        let vis_for_row = visible.clone();
+        list.connect_row_activated(move |_, row| {
+            let Some(lock) = myself_for_row.upgrade() else {
+                return;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            let Some(dialog) = dialog_weak_for_row.upgrade() else {
+                return;
+            };
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            let idx = idx as usize;
+            let item = vis_for_row
+                .borrow()
+                .get(idx)
+                .copied()
+                .and_then(|i| all_for_row.borrow().get(i).cloned());
+            if let Some(jump_entry) = item {
+                this.dispatch_noteless(Action::JumpTo {
+                    path: jump_entry.path,
+                    is_dir: jump_entry.is_dir,
+                });
+                dialog.close();
+            }
+        });
+
+        // Tastatur: wie zoxide — Pfeile + C-n/C-p navigieren, Enter aktiviert,
+        // Esc schließt. Fokus bleibt im Entry; Scroll-Magic manuell.
+        let scroller_handle = scroller.clone();
+        let list_handle = list.clone();
+        {
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let dialog_weak_for_key = dialog.downgrade();
+            key.connect_key_pressed(move |_, keyval, _keycode, state| {
+                let Some(dialog) = dialog_weak_for_key.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+                let scroll_to_row = |row: &gtk::ListBoxRow| {
+                    let adjustment = scroller_handle.vadjustment();
+                    let Some(viewport_child) = scroller_handle.child() else {
+                        return;
+                    };
+                    let Some(point) =
+                        row.compute_point(&viewport_child, &gtk::graphene::Point::new(0.0, 0.0))
+                    else {
+                        return;
+                    };
+                    let rel_y = point.y() as f64;
+                    let row_height = row.height() as f64;
+                    let page = adjustment.page_size();
+                    let current = adjustment.value();
+                    if rel_y < 0.0 {
+                        adjustment.set_value(current + rel_y);
+                    } else if rel_y + row_height > page {
+                        adjustment.set_value(current + rel_y + row_height - page);
+                    }
+                };
+                let step = |delta: i32| {
+                    let current_idx = list_handle
+                        .selected_row()
+                        .map(|row| row.index())
+                        .unwrap_or(-1);
+                    let next_idx = current_idx + delta;
+                    if next_idx < 0 {
+                        return;
+                    }
+                    if let Some(row) = list_handle.row_at_index(next_idx) {
+                        list_handle.select_row(Some(&row));
+                        scroll_to_row(&row);
+                    }
+                };
+                match keyval {
+                    gdk::Key::Down if !ctrl => {
+                        step(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Up if !ctrl => {
+                        step(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::n if ctrl => {
+                        step(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::p if ctrl => {
+                        step(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter => {
+                        let row = list_handle
+                            .selected_row()
+                            .or_else(|| list_handle.row_at_index(0));
+                        if let Some(row) = row {
+                            row.activate();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Escape => {
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            dialog.add_controller(key);
+        }
+
+        // Dialog-Guard.
+        self.open_dialogs += 1;
+        let myself_guard = self.myself_weak();
+        dialog.connect_closed(move |_| {
+            let myself = myself_guard.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                }
+            });
+        });
+
+        dialog.present(Some(&self.window));
+        entry.grab_focus();
+    }
+
+    /// Substring-Filter über die gepufferte Treffer-Liste. Kein I/O, nur
+    /// Allocation für die neuen Zeilen-Widgets — das geht schnell genug
+    /// auch für 10k Treffer (bei ~100 sichtbaren).
+    fn apply_jump_filter(
+        list: &gtk::ListBox,
+        all: &Rc<RefCell<Vec<yzg_jump::JumpEntry>>>,
+        vis: &Rc<RefCell<Vec<usize>>>,
+        root: &std::path::Path,
+        query: &str,
+    ) {
+        let query_lower = query.to_lowercase();
+        let keywords: Vec<&str> = query_lower.split_whitespace().collect();
+
+        // Liste leeren.
+        while let Some(first) = list.first_child() {
+            list.remove(&first);
+        }
+        vis.borrow_mut().clear();
+
+        let all_borrowed = all.borrow();
+        const MAX_ROWS: usize = 100;
+        let mut shown = 0;
+        for (idx, entry) in all_borrowed.iter().enumerate() {
+            if shown >= MAX_ROWS {
+                break;
+            }
+            let label = entry.display_label(root);
+            let label_lower = label.to_lowercase();
+            // Substring-Match: jedes Keyword muss im Pfad auftauchen
+            // (fzf-artig, ohne Fuzzy-Score).
+            let matches = keywords
+                .iter()
+                .all(|kw| label_lower.contains(kw));
+            if !matches {
+                continue;
+            }
+            vis.borrow_mut().push(idx);
+            let label_widget = gtk::Label::builder()
+                .label(&label)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .margin_top(4)
+                .margin_bottom(4)
+                .margin_start(10)
+                .margin_end(10)
+                .build();
+            let row = gtk::ListBoxRow::builder()
+                .child(&label_widget)
+                .activatable(true)
+                .build();
+            list.append(&row);
+            shown += 1;
+        }
+        if shown == 0 {
+            let hint = if keywords.is_empty() && all_borrowed.is_empty() {
+                "walking cwd …"
+            } else if all_borrowed.is_empty() {
+                "no files yet — walker still scanning"
+            } else {
+                "no match"
+            };
+            let label = gtk::Label::builder()
+                .label(hint)
+                .xalign(0.0)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(10)
+                .build();
+            let row = gtk::ListBoxRow::builder()
+                .child(&label)
+                .activatable(false)
+                .selectable(false)
+                .build();
+            list.append(&row);
+        }
+        // Ersten Treffer markieren — Enter ohne Pfeil springt direkt.
+        if let Some(first) = list.row_at_index(0) {
+            list.select_row(Some(&first));
+        }
+    }
+
+    /// Öffnet den `zoxide`-Prompt: oben ein `Entry` für Keywords, darunter
+    /// eine mitgeloggte Ergebnis-Liste. Jeder Tastendruck (mit 100 ms
+    /// Debounce) feuert eine Hintergrund-Query; Enter springt zum markierten
+    /// Treffer. `j`/`k`/Pfeile bewegen die Auswahl, Esc schließt.
+    ///
+    /// Wir merken uns `zoxide_query_id`, damit spät eintreffende Ergebnisse
+    /// ein früheres, bereits ersetztes Prompt nicht wiederbeschreiben.
+    fn open_zoxide_prompt(&mut self) {
+        // `adw::Dialog` ist semantisch das richtige Widget für modale Hilfs-
+        // fenster: es sendet das xdg_toplevel-parent-Mapping sauber an den
+        // Compositor (manche Compositoren, z. B. SwayFX mit Inaktiv-Dim,
+        // respektieren `adw::Window`+transient_for nicht zuverlässig und
+        // zeigen das Fenster dann trotz Fokus ausgegraut).
+        let dialog = adw::Dialog::builder()
+            .title("zoxide — Jump to directory")
+            .content_width(560)
+            .content_height(420)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        dialog.set_child(Some(&toolbar));
+
+        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        main_box.set_margin_top(6);
+        main_box.set_margin_bottom(6);
+        main_box.set_margin_start(6);
+        main_box.set_margin_end(6);
+
+        let entry = gtk::Entry::builder()
+            .placeholder_text("zoxide query …")
+            .build();
+        main_box.append(&entry);
+
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.add_css_class("boxed-list");
+        // Leere-State-Zeile, bis die ersten Ergebnisse da sind — als
+        // Label+ListBoxRow, damit update_zoxide_list überall denselben
+        // Widget-Typ erwartet.
+        let empty_label = gtk::Label::builder()
+            .label("Type to search zoxide database")
+            .xalign(0.0)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(10)
+            .build();
+        let empty_row = gtk::ListBoxRow::builder()
+            .child(&empty_label)
+            .activatable(false)
+            .selectable(false)
+            .build();
+        list.append(&empty_row);
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        main_box.append(&scroller);
+        toolbar.set_content(Some(&main_box));
+
+        // Mutable UI-State für den Prompt. `list` und `entry` leben in den
+        // Closures, `results` halten wir im `Rc<RefCell<_>>`, weil mehrere
+        // Handler (changed, activate, row-activated) sie lesen müssen.
+        let results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let query_counter: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+
+        // Query aktualisieren bei jedem Edit. Wir debouncen 120 ms — sonst
+        // läuft bei jedem Tastendruck ein Subprozess, und das kostete spürbar
+        // Zeit (Subprozess-Start ~10–15 ms + 100 ActionRows bauen). Mit
+        // Debounce + Max-100-Cap bleibt das Dialog-Reopen flüssig.
+        let counter_for_changed = query_counter.clone();
+        let list_for_changed = list.clone();
+        let results_for_changed = results.clone();
+        entry.connect_changed(move |e| {
+            let query = e.text().to_string();
+            counter_for_changed.set(counter_for_changed.get() + 1);
+            let my_query_id = counter_for_changed.get();
+
+            let list = list_for_changed.clone();
+            let results = results_for_changed.clone();
+            let counter = counter_for_changed.clone();
+            glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                // Falls seitdem nochmal getippt wurde: dieser Schuss ist alt.
+                if counter.get() != my_query_id {
+                    return;
+                }
+                let keywords: Vec<&str> = query.split_whitespace().collect();
+                let res = yzg_zoxide::query_list(&keywords);
+                Self::update_zoxide_list(&list, &results, my_query_id, &counter, &query, res);
+            });
+        });
+
+        // Worker-Completion: wir empfangen in `handle_worker_msg` (unten).
+        // Das ist die einzige Stelle, die die `results` im State aktualisieren
+        // darf — deshalb braucht die UI keinen weiteren `RefCell<Vec<_>>`
+        // zwischenzuspeichern. Wir legen `results` hier trotzdem als
+        // Auth-Source für die Row-Callbacks an und füllen sie in
+        // `handle_zoxide_results()`.
+
+        // UI-Activation: Enter im Entry aktiviert die aktuell markierte Row
+        // (oder die erste, wenn nichts markiert ist).
+        let list_for_activate = list.clone();
+        entry.connect_activate(move |_| {
+            // Wir lösen `row-activated` auf der Liste aus, damit dieselbe
+            // Dispatch-Logik läuft wie bei echtem Klick.
+            let row = list_for_activate
+                .selected_row()
+                .or_else(|| list_for_activate.row_at_index(0));
+            if let Some(row) = row {
+                row.activate();
+            }
+        });
+
+        // Row-Aktivierung per Klick: wir lesen den Treffer-Index aus der
+        // Row-Position und springen dann per Reducer.
+        let dialog_weak_for_row = dialog.downgrade();
+        let myself_for_row = self.myself_weak();
+        let results_for_row = results.clone();
+        list.connect_row_activated(move |_, row| {
+            let Some(lock) = myself_for_row.upgrade() else {
+                return;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            let Some(dialog) = dialog_weak_for_row.upgrade() else {
+                return;
+            };
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            let idx = idx as usize;
+            let entry = results_for_row
+                .borrow()
+                .get(idx)
+                .map(|e| e.path.clone());
+            if let Some(path) = entry {
+                this.dispatch_noteless(Action::ZoxideJump(PathBuf::from(path)));
+                dialog.close();
+            }
+        });
+
+        // Tastatur: Pfeiltasten und `C-n`/`C-p` (Emacs-Konvention, GTK-üblich)
+        // navigieren durch die Trefferliste, Enter aktiviert, Esc schließt.
+        // `j`/`k`/etc. bleiben frei — sie gehören dem Entry, man will sie
+        // tippen können.
+        //
+        // Fokus-Verhalten: Standard-Pattern von fzf/Spotlight/GNOME-Shell-
+        // Search — Fokus bleibt IM Entry, die Auswahl wandert nur visuell.
+        // Damit kann man mitten in der Navigation weiter tippen/refinen, ohne
+        // dass der Cursor wegspringt. Das Auto-Scrolling der selektierten Row
+        // machen wir manuell über den ScrolledWindow-Viewport.
+        let scroller_handle = scroller.clone();
+        let list_handle = list.clone();
+        {
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let dialog_weak_for_key = dialog.downgrade();
+            key.connect_key_pressed(move |_, keyval, keycode, state| {
+                let Some(dialog) = dialog_weak_for_key.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+                let _ = keycode;
+                // Manueller Viewport-Scroll: wir rechnen die Y-Position der
+                // selektierten Row aus und setzen die Adjustment so, dass
+                // die Row mindestens sichtbar ist. Kein grab_focus(), damit
+                // das Tipp-Widget den Fokus behält.
+                let scroll_to_row = |row: &gtk::ListBoxRow| {
+                    let adjustment = scroller_handle.vadjustment();
+                    // Row → Viewport-Koordinaten. `translate_coordinates`
+                    // ist seit GTK 4.12 deprecated; `compute_point` liefert
+                    // dieselbe Umrechnung. Wir übersetzen zum Viewport-
+                    // Child des Scroller (das ist entweder die ListBox
+                    // direkt oder ein auto-generierter GtkViewport); der
+                    // Adjustment-Wert ist in ListBox-Koordinaten.
+                    let Some(viewport_child) = scroller_handle.child() else {
+                        return;
+                    };
+                    let Some(point) = row.compute_point(&viewport_child, &gtk::graphene::Point::new(0.0, 0.0))
+                    else {
+                        return;
+                    };
+                    // point.y() ist relativ zum sichtbaren Viewport — wir
+                    // rechnen damit direkt, ohne den Adjustment-Wert zu
+                    // normieren. Sichtbar heißt: 0 ≤ y ≤ page_size - height.
+                    let rel_y = point.y() as f64;
+                    let row_height = row.height() as f64;
+                    let page = adjustment.page_size();
+                    let current = adjustment.value();
+                    if rel_y < 0.0 {
+                        adjustment.set_value(current + rel_y);
+                    } else if rel_y + row_height > page {
+                        adjustment.set_value(current + rel_y + row_height - page);
+                    }
+                };
+                let step = |delta: i32| {
+                    let current_idx = list_handle
+                        .selected_row()
+                        .map(|row| row.index())
+                        .unwrap_or(-1);
+                    let next_idx = current_idx + delta;
+                    if next_idx < 0 {
+                        return;
+                    }
+                    if let Some(row) = list_handle.row_at_index(next_idx) {
+                        list_handle.select_row(Some(&row));
+                        scroll_to_row(&row);
+                    }
+                };
+                match keyval {
+                    gdk::Key::Down if !ctrl => {
+                        step(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Up if !ctrl => {
+                        step(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::n if ctrl => {
+                        step(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::p if ctrl => {
+                        step(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter => {
+                        // Enter aktiviert die markierte Row (oder die erste
+                        // sichtbare, wenn nichts markiert ist).
+                        let row = list_handle
+                            .selected_row()
+                            .or_else(|| list_handle.row_at_index(0));
+                        if let Some(row) = row {
+                            row.activate();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Escape => {
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    _ => {
+                        // Texteingabe fängt der Entry selbst ab — alles
+                        // andere an sein Default übergeben.
+                        glib::Propagation::Proceed
+                    }
+                }
+            });
+            dialog.add_controller(key);
+        }
+
+        // State für den Prompt: welche Query-ID ist aktiv, welche UI-Widgets
+        // gehören zum Prompt. Wir legen sie im Controller ab, damit
+        // `dispatch_noteless(Action::ZoxideJump)` den Dialog auch aus der
+        // `confirm_zoxide_current`-Closure sauber schließen kann.
+        self.zoxide_query_id = query_counter.clone();
+        self.zoxide_list = Some(list.clone());
+        self.zoxide_entry = Some(entry.clone());
+        self.zoxide_dialog = Some(dialog.clone());
+        self.zoxide_results = results.clone();
+
+        // Dialog-Guard: open_dialogs muss auch dann wieder runter, wenn der
+        // Borrow gerade blockiert ist. Wir führen das Aufräumen über die
+        // Main-Loop aus, damit kein try_borrow_mut-Konflikt entsteht.
+        self.open_dialogs += 1;
+        let myself_guard = self.myself_weak();
+        let results_for_close = results.clone();
+        // `adw::Dialog` hat `closed` (kein Signal-Return wie close_request) —
+        // daraus räumen wir auf, sobald der Dialog fertig ist.
+        dialog.connect_closed(move |_| {
+            let myself = myself_guard.clone();
+            let results = results_for_close.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    this.zoxide_list = None;
+                    this.zoxide_entry = None;
+                    this.zoxide_dialog = None;
+                    results.borrow_mut().clear();
+                }
+            });
+        });
+
+        dialog.present(Some(&self.window));
+
+        // Initiale Query: leerer String liefert die komplette Datenbank.
+        query_counter.set(query_counter.get() + 1);
+        let initial_id = query_counter.get();
+        let initial_results = yzg_zoxide::query_list(&[]);
+        Self::update_zoxide_list(
+            &list,
+            &results,
+            initial_id,
+            &query_counter,
+            "",
+            initial_results,
+        );
+
+        entry.grab_focus();
+    }
+
+    /// Listbox im zoxide-Prompt mit den aktuellen Treffern neu befüllen.
+    /// Statische Hilfsfunktion, damit wir sie aus der `changed`-Closure
+    /// heraus aufrufen können (ohne `&mut self` durch den ganzen Callback-
+    /// Closure-State zu schleifen).
+    fn update_zoxide_list(
+        list: &gtk::ListBox,
+        results: &Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
+        query_id: u64,
+        active_id: &Rc<Cell<u64>>,
+        query: &str,
+        new: Result<Vec<yzg_zoxide::ZoxideEntry>, String>,
+    ) {
+        if query_id != active_id.get() {
+            return;
+        }
+        // Alles entfernen (enthält die Leere-State-Zeile und alte Treffer).
+        while let Some(first) = list.first_child() {
+            list.remove(&first);
+        }
+        results.borrow_mut().clear();
+
+        match new {
+            Ok(entries) if !entries.is_empty() => {
+                // Performance: 100 `adw::ActionRow`s kosten ~150–200 ms Bauzeit.
+                // Plain `gtk::Label` in `gtk::ListBoxRow` ist ~10× schneller —
+                // bei 100 Treffern unter 20 ms für die ganze Liste. Das macht
+                // das Live-Typing spürbar snappier.
+                const MAX_ROWS: usize = 100;
+                let total = entries.len();
+                results.borrow_mut().extend(entries.iter().cloned());
+                for e in entries.into_iter().take(MAX_ROWS) {
+                    let label_text = e.display_label();
+                    let label = gtk::Label::builder()
+                        .label(&label_text)
+                        .xalign(0.0)
+                        .hexpand(true)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .margin_top(6)
+                        .margin_bottom(6)
+                        .margin_start(10)
+                        .margin_end(10)
+                        .build();
+                    let row = gtk::ListBoxRow::builder()
+                        .child(&label)
+                        .activatable(true)
+                        .build();
+                    list.append(&row);
+                }
+                if total > MAX_ROWS {
+                    let note = gtk::Label::builder()
+                        .label(format!("… {} more (kept typing to narrow)", total - MAX_ROWS))
+                        .xalign(0.0)
+                        .hexpand(true)
+                        .margin_top(4)
+                        .margin_bottom(4)
+                        .margin_start(10)
+                        .build();
+                    note.add_css_class("dim-label");
+                    let note_row = gtk::ListBoxRow::builder()
+                        .child(&note)
+                        .activatable(false)
+                        .selectable(false)
+                        .build();
+                    list.append(&note_row);
+                }
+                // Ersten Treffer markieren — Enter ohne Pfeil springt direkt.
+                if let Some(first) = list.row_at_index(0) {
+                    list.select_row(Some(&first));
+                }
+            }
+            Ok(_) => {
+                let hint = if query.is_empty() {
+                    "No directories in zoxide database yet"
+                } else {
+                    "No matching directories"
+                };
+                let label = gtk::Label::builder()
+                    .label(hint)
+                    .xalign(0.0)
+                    .margin_top(6)
+                    .margin_bottom(6)
+                    .margin_start(10)
+                    .build();
+                let row = gtk::ListBoxRow::builder()
+                    .child(&label)
+                    .activatable(false)
+                    .selectable(false)
+                    .build();
+                list.append(&row);
+            }
+            Err(message) => {
+                let label = gtk::Label::builder()
+                    .label(format!("zoxide failed: {message}"))
+                    .xalign(0.0)
+                    .margin_top(6)
+                    .margin_bottom(6)
+                    .margin_start(10)
+                    .build();
+                let row = gtk::ListBoxRow::builder()
+                    .child(&label)
+                    .activatable(false)
+                    .selectable(false)
+                    .build();
+                list.append(&row);
+            }
+        }
+    }
+
+    fn yank(&mut self, paths: Vec<PathBuf>) {
+        let text = paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(display) = gdk::Display::default() {
+            display.clipboard().set_text(&text);
+        }
+        self.set_status(format!(
+            "Yanked {} item{}",
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" }
+        ));
+    }
+
+    fn load_directory(&mut self, path: PathBuf) {
+        if let Some(job) = self.listing_job.take() {
+            job.cancel();
+        }
+        let options = ListingOptions {
+            show_hidden: self.state.show_hidden,
+            sort_by: self.state.sort_by,
+            sort_order: self.state.sort_order,
+        };
+        let tx = self.tx.clone();
+        let job = self
+            .scheduler
+            .submit(Lane::Listing, Priority::Listing, move |token| {
+                let batch_tx = tx.clone();
+                let path_inner = path.clone();
+                let result = read_directory_incremental(&path, &options, move |entries, done| {
+                    let _ = batch_tx.send(WorkerMsg::DirectoryBatch {
+                        path: path_inner.clone(),
+                        entries,
+                        done,
+                    });
+                })
+                .map_err(|error| error.to_string());
+                if let Err(message) = result {
+                    let _ = tx.send(WorkerMsg::DirectoryFailed { path, message });
+                }
+                !token.is_cancelled()
+            });
+        self.listing_job = Some(job);
+    }
+
+    /// Lädt das Elternverzeichnis für die linke Miller-Spalte.
+    fn request_parent_list(&mut self) {
+        if let Some(job) = self.parent_job.take() {
+            job.cancel();
+        }
+        self.parent_generation += 1;
+        let generation = self.parent_generation;
+
+        let Some(parent) = self.state.cwd.parent().map(std::path::Path::to_path_buf) else {
+            self.refresh_parent_list(Vec::new());
+            return;
+        };
+        let options = ListingOptions {
+            show_hidden: self.state.show_hidden,
+            sort_by: self.state.sort_by,
+            sort_order: self.state.sort_order,
+        };
+        let tx = self.tx.clone();
+        let job = self
+            .scheduler
+            .submit(Lane::Listing, Priority::Listing, move |token| {
+                let result = read_directory_incremental(&parent, &options, {
+                    let tx = tx.clone();
+                    let parent_inner = parent.clone();
+                    move |entries, done| {
+                        if !done {
+                            return;
+                        }
+                        let _ = tx.send(WorkerMsg::ParentDirectory {
+                            path: parent_inner.clone(),
+                            generation,
+                            result: Ok(entries),
+                        });
+                    }
+                })
+                .map_err(|error| error.to_string());
+                if let Err(message) = result {
+                    let _ = tx.send(WorkerMsg::ParentDirectory {
+                        path: parent,
+                        generation: 0,
+                        result: Err(message),
+                    });
+                }
+                !token.is_cancelled()
+            });
+        self.parent_job = Some(job);
+    }
+
+    fn refresh_parent_list(&mut self, entries: Vec<FsEntry>) {
+        self.updating.set(true);
+        self.parent_store.remove_all();
+        if !entries.is_empty() {
+            let items: Vec<glib::Object> = entries
+                .into_iter()
+                .map(|entry| glib::BoxedAnyObject::new(file_entry(entry)).upcast())
+                .collect();
+            self.parent_store.splice(0, 0, &items);
+        }
+        self.updating.set(false);
+        self.sync_parent_selection();
+    }
+
+    /// Markiert das aktuelle `cwd` in der Elternspalte und scrollt dorthin.
+    fn sync_parent_selection(&mut self) {
+        let index = self.parent_index();
+        self.updating.set(true);
+        match index {
+            Some(index) => {
+                self.parent_selection.set_selected(index);
+                self.parent_view
+                    .scroll_to(index, gtk::ListScrollFlags::NONE, None);
+            }
+            None => self
+                .parent_selection
+                .set_selected(gtk::INVALID_LIST_POSITION),
+        }
+        self.updating.set(false);
+    }
+
+    fn parent_index(&self) -> Option<u32> {
+        let cwd = &self.state.cwd;
+        (0..self.parent_store.n_items()).find_map(|index| {
+            let object = self.parent_store.item(index)?;
+            let boxed = object.downcast::<glib::BoxedAnyObject>().ok()?;
+            let entry = boxed.try_borrow::<FileEntry>().ok()?;
+            (entry.path == *cwd).then_some(index)
+        })
+    }
+
+    fn parent_selected_name(&self) -> Option<String> {
+        let position = self.parent_selection.selected();
+        if position == gtk::INVALID_LIST_POSITION {
+            return None;
+        }
+        let object = self.parent_store.item(position)?;
+        let boxed = object.downcast::<glib::BoxedAnyObject>().ok()?;
+        let entry = boxed.try_borrow::<FileEntry>().ok()?;
+        Some(entry.name.clone())
+    }
+
+    fn on_parent_selection(&mut self, position: u32) {
+        if position == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        let Some(entry) = self.parent_entry(position) else {
+            return;
+        };
+        if !entry.is_dir() {
+            // Dateien in der Elternspalte sind keine Navigationsziele.
+            self.sync_parent_selection();
+            return;
+        }
+        self.run_action(Action::Jump(entry.path));
+    }
+
+    fn parent_entry(&self, position: u32) -> Option<FileEntry> {
+        let object = self.parent_store.item(position)?;
+        let boxed = object.downcast::<glib::BoxedAnyObject>().ok()?;
+        boxed
+            .try_borrow::<FileEntry>()
+            .ok()
+            .map(|entry| entry.clone())
+    }
+
+    fn request_preview(&mut self) {
+        if let Some(job) = self.preview_job.take() {
+            job.cancel();
+        }
+        self.preview_generation += 1;
+        let generation = self.preview_generation;
+
+        let Some(entry) = self.state.current().cloned() else {
+            self.preview_title.set_text("No selection");
+            self.preview_subtitle.set_text("");
+            self.preview_buffer.set_text("");
+            self.preview_picture.set_paintable(None::<&gdk::Paintable>);
+            self.preview_stack.set_visible_child_name("text");
+            return;
+        };
+
+        self.preview_title.set_text(&entry.name);
+        self.preview_subtitle.set_text("Loading …");
+        self.preview_buffer.set_text("");
+        self.preview_picture.set_paintable(None::<&gdk::Paintable>);
+        self.preview_stack.set_visible_child_name("text");
+
+        let path = entry.path;
+        let show_hidden = self.state.show_hidden;
+        let tx = self.tx.clone();
+        let request_path = path.clone();
+        let job = self
+            .scheduler
+            .submit(Lane::Preview, Priority::Preview, move |token| {
+                if token.is_cancelled() {
+                    return false;
+                }
+                let preview = preview_path(&path, show_hidden, &PreviewLimits::default());
+                let _ = tx.send(WorkerMsg::Preview {
+                    path: request_path,
+                    generation,
+                    preview,
+                });
+                !token.is_cancelled()
+            });
+        self.preview_job = Some(job);
+    }
+
+    /// Hilfsmethode: Finalbatch-Integration. Setzt `state.entries` aus dem
+    /// Gesamt-Listing neu (via `apply_event`) und aktualisiert das UI
+    /// (refresh_list, sync_ui, preview, parent). Zwischenbatches gehen hier
+    /// nicht herein — sie werden nur akkumuliert.
+    fn apply_directory_batch(&mut self, path: PathBuf, entries: Vec<FsEntry>, done: bool) {
+        debug_assert!(done, "intermediate batch reached apply_directory_batch");
+        let converted = entries.into_iter().map(file_entry).collect::<Vec<_>>();
+        let event = CoreEvent::DirectoryLoaded {
+            path,
+            entries: converted,
+        };
+        let effects = apply_event(&mut self.state, event);
+        self.refresh_list();
+        self.sync_ui();
+        self.request_parent_list();
+        self.request_preview();
+        for effect in effects {
+            self.handle_effect(effect);
+        }
+        self.set_status(format!("{} entries", self.state.entries.len()));
+    }
+
+    /// Batches, die während des Polls noch hängen geblieben sind, werden
+    /// angehängt (kein Finale). Wird am Ende des 8-ms-Poll-Loops aufgerufen.
+    fn flush_listing_batches(&mut self) {
+        if !self.batch_dirty || self.batch_path.is_none() {
+            return;
+        }
+        // Wir sammeln nur noch — state.entries wird erst beim Finalbatch
+        // gesetzt. Hier nur eine Status-Vorschau, damit der Nutzer sieht,
+        // dass es lädt.
+        let collect = self.pending_batches.len();
+        if collect > 0 {
+            self.set_status(format!("… {} entries loaded", collect));
+        }
+    }
+
+    fn on_worker_message(&mut self, message: WorkerMsg) {
+        match message {
+            WorkerMsg::DirectoryBatch {
+                path,
+                entries,
+                done,
+            } => {
+                // Inkrementelles Zusammenführen: Zwischenbatches werden
+                // *nur* akkumuliert. Erst der Finalbatch aktualisiert State
+                // und Store — das macht den 50k-Fall O(n) statt O(n²).
+                let path_changed = self.batch_path.as_ref() != Some(&path);
+                if path_changed {
+                    // Neuer Load: Akkumulator zurücksetzen.
+                    self.batch_path = Some(path.clone());
+                    self.pending_batches.clear();
+                    self.batch_dirty = false;
+                    if done {
+                        // Nur ein einziger Batch: direkt finalisieren.
+                        self.batch_path = None;
+                        self.apply_directory_batch(path, entries, true);
+                        return;
+                    }
+                    // Erster Zwischenbatch: anhäufen und Status-Update geben.
+                    self.pending_batches.extend(entries);
+                    self.batch_dirty = true;
+                    self.set_status(format!(
+                        "Loading {} …",
+                        self.batch_path.as_ref().unwrap().display()
+                    ));
+                    return;
+                }
+
+                // Gleicher Lauf.
+                if done {
+                    // Der finale Batch kommt als *vollständig sortierte*
+                    // Gesamtliste zurück — der Akkumulator ist damit überflüssig.
+                    self.pending_batches.clear();
+                    self.batch_path = None;
+                    self.batch_dirty = false;
+                    self.apply_directory_batch(path, entries, true);
+                } else {
+                    self.pending_batches.extend(entries);
+                    self.batch_dirty = true;
+                }
+            }
+            WorkerMsg::DirectoryFailed { path, message } => {
+                self.batch_path = None;
+                self.pending_batches.clear();
+                self.batch_dirty = false;
+
+                let event = CoreEvent::DirectoryFailed { path, message };
+                let effects = apply_event(&mut self.state, event);
+                self.refresh_list();
+                self.sync_ui();
+                self.request_parent_list();
+                self.request_preview();
+                for effect in effects {
+                    self.handle_effect(effect);
+                }
+            }
+            WorkerMsg::ParentDirectory {
+                path,
+                generation,
+                result,
+            } => {
+                if generation != self.parent_generation {
+                    return;
+                }
+                if self.state.cwd.parent() != Some(path.as_path()) {
+                    return;
+                }
+                self.refresh_parent_list(result.unwrap_or_default());
+            }
+            WorkerMsg::Preview {
+                path,
+                generation,
+                preview,
+            } => {
+                if generation != self.preview_generation {
+                    return;
+                }
+                if self.state.current().map(|entry| &entry.path) != Some(&path) {
+                    return;
+                }
+                self.show_preview(preview);
+            }
+            WorkerMsg::Toast { text, error } => self.show_toast(&text, error),
+            WorkerMsg::ReloadDirectory { path } => self.load_directory(path),
+        }
+    }
+
+    fn show_preview(&mut self, preview: Preview) {
+        self.preview_title.set_text(&preview.title);
+        let mut subtitle = preview.subtitle.clone();
+        if preview.truncated {
+            subtitle.push_str(" · output truncated");
+        }
+        self.preview_subtitle.set_text(&subtitle);
+
+        if let Some(image) = preview.image {
+            let format = if image.has_alpha {
+                gdk::MemoryFormat::R8g8b8a8
+            } else {
+                gdk::MemoryFormat::R8g8b8
+            };
+            let bytes = glib::Bytes::from_owned(image.pixels);
+            let texture =
+                gdk::MemoryTexture::new(image.width, image.height, format, &bytes, image.rowstride);
+            self.preview_picture.set_paintable(Some(&texture));
+            self.preview_stack.set_visible_child_name("image");
+        } else {
+            self.preview_buffer
+                .set_text(&truncate_for_display(&preview.body));
+            self.preview_stack.set_visible_child_name("text");
+        }
+    }
+
+    fn on_selection(&mut self, position: u32) {
+        if position == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        if self.state.select(position as usize) {
+            self.sync_ui();
+            self.request_preview();
+        }
+    }
+
+    fn activate(&mut self, position: u32) {
+        if position == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        self.state.select(position as usize);
+        self.run_action(Action::Enter);
+    }
+
+    fn refresh_list(&mut self) {
+        let next = 1 - self.active_page;
+        let had_focus = self.current_page().view.is_focus();
+
+        // Die inaktive Fläche wird unsichtbar befüllt und anschließend per
+        // Crossfade eingeblendet. So bleibt der alte Inhalt bis zum
+        // Umschaltmoment stehen.
+        //
+        // Bei aktivem Filter (`state.filter_query`) liefern wir nur die
+        // sichtbaren Einträge — die sichtbare Liste im UI spiegelt dann
+        // genau `state.visible_indices` wider.
+        self.updating.set(true);
+        {
+            let page = &self.list_pages[next];
+            page.store.remove_all();
+            if !self.state.visible_is_empty() {
+                // Beim Neuaufbau den `selected`-Flag aus AppState::selected
+                // in die Entry-Klone projizieren — nur so sieht der Row-
+                // Binder den Zustand, ohne mit dem BTreeSet umzugehen.
+                let selected = &self.state.selected;
+                let items: Vec<glib::Object> = self
+                    .state
+                    .visible_indices
+                    .iter()
+                    .map(|&i| {
+                        let mut entry = self.state.entries[i].clone();
+                        entry.selected = selected.contains(&i);
+                        glib::BoxedAnyObject::new(entry).upcast()
+                    })
+                    .collect();
+                page.store.splice(0, 0, &items);
+                page.selection.set_selected(self.state.cursor as u32);
+            } else {
+                page.selection.set_selected(gtk::INVALID_LIST_POSITION);
+            }
+        }
+        self.updating.set(false);
+
+        self.active_page = next;
+        self.list_stack
+            .set_visible_child_name(LIST_PAGE_NAMES[next]);
+        if had_focus {
+            self.list_pages[next].view.grab_focus();
+        }
+        self.sync_selection();
+    }
+
+    fn sync_selection(&mut self) {
+        if self.state.visible_is_empty() {
+            return;
+        }
+        let cursor = self.state.cursor as u32;
+        let page = &self.list_pages[self.active_page];
+        if page.selection.selected() != cursor {
+            self.updating.set(true);
+            page.selection.set_selected(cursor);
+            self.updating.set(false);
+        }
+        page.view
+            .scroll_to(cursor, gtk::ListScrollFlags::NONE, None);
+    }
+
+    fn sync_ui(&mut self) {
+        self.path_label
+            .set_text(&self.state.cwd.display().to_string());
+        // Statuszeile: Modus ([VISUAL] / [SELECTED n]) + Kern-Status.
+        // Yazi-Parität: „N selected“ wird prominent vorangestellt, damit
+        // der Nutzer die aktive Multi-Selection immer im Blick hat.
+        let n_sel = self.state.selected.len();
+        let status_text = if let Some(anchor) = self.state.visual_anchor {
+            let (lo, hi) = if anchor <= self.state.cursor {
+                (anchor, self.state.cursor)
+            } else {
+                (self.state.cursor, anchor)
+            };
+            let suffix = if n_sel > 0 {
+                format!(" [SELECTED {n_sel}]")
+            } else {
+                String::new()
+            };
+            format!(
+                "[VISUAL {}..{}]{suffix} {}",
+                lo + 1,
+                hi + 1,
+                self.state.status.text()
+            )
+        } else if n_sel > 0 {
+            format!("[SELECTED {n_sel}] {}", self.state.status.text())
+        } else {
+            self.state.status.text().to_string()
+        };
+        self.status_label.set_text(&status_text);
+        if self.state.status.is_error() {
+            self.status_label.add_css_class("error");
+        } else {
+            self.status_label.remove_css_class("error");
+        }
+        // Visual Mode: Akzentfarbe für die Statusleiste.
+        if self.state.visual_active() {
+            self.status_label.add_css_class("accent");
+        } else {
+            self.status_label.remove_css_class("accent");
+        }
+        self.back_button.set_sensitive(self.state.can_go_back());
+        self.forward_button
+            .set_sensitive(self.state.can_go_forward());
+        self.window
+            .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
+    }
+
+    fn set_status(&mut self, status: impl Into<String>) {
+        self.state.status = yzg_core::Status::Info(status.into());
+        self.status_label.set_text(self.state.status.text());
+    }
+
+    /// Zeigt eine nicht-störende Toast-Meldung: Erfolge 3 s, Fehler 6 s mit
+    /// hoher Priorität (überschreibt laufende Toasts) und ⚠-Präfix.
+    /// Kein Markup: Pfade in Fehlermeldungen könnten sonst `%`-Zeichen
+    /// enthalten und die Anzeige verfälschen.
+    fn show_toast(&mut self, text: &str, error: bool) {
+        // Fehler zusätzlich dauerhaft in der Statuszeile (rot) zeigen; der
+        // Toast selbst ist flüchtig.
+        if error {
+            self.state.status = yzg_core::Status::Error(text.to_string());
+            self.status_label.set_text(text);
+            self.status_label.add_css_class("error");
+        }
+        let title = if error {
+            format!("⚠ {text}")
+        } else {
+            text.to_string()
+        };
+        let toast = adw::Toast::builder()
+            .title(title)
+            .timeout(if error { 6 } else { 3 })
+            .priority(if error {
+                adw::ToastPriority::High
+            } else {
+                adw::ToastPriority::Normal
+            })
+            .build();
+        self.toast_overlay.add_toast(toast);
+    }
+}
+
+fn build_list_page(factory: &gtk::SignalListItemFactory) -> ListPage {
+    let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let selection = gtk::SingleSelection::new(Some(store.clone()));
+    selection.set_autoselect(true);
+    selection.set_can_unselect(false);
+    selection.set_selected(gtk::INVALID_LIST_POSITION);
+
+    let view = gtk::ListView::new(Some(selection.clone()), Some(factory.clone()));
+    view.add_css_class("navigation-sidebar");
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .width_request(360)
+        .child(&view)
+        .build();
+
+    ListPage {
+        store,
+        selection,
+        view,
+        scroll,
+    }
+}
+
+fn open_with_default(path: &std::path::Path) -> Result<(), String> {
+    let file = gio::File::for_path(path);
+    gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>)
+        .map_err(|error| error.to_string())
+}
+
+/// Verschiebt den Pfad in den Papierkorb (Gio/GVFS-Trash). Fällt auf
+/// unwiderrufliches Entfernen zurück, wenn der Trash nicht verfügbar ist
+/// (z. B. Wechseldatenträger unter Linux ohne Trash-Unterstützung).
+fn trash_entry(path: &std::path::Path) -> Result<(), String> {
+    let file = gio::File::for_path(path);
+    if file.trash(None::<&gio::Cancellable>).is_ok() {
+        return Ok(());
+    }
+    remove_entry(path).map_err(|error| format!("trash unavailable, {error}"))
+}
+
+fn mods_to_gdk(mods: Modifiers) -> gdk::ModifierType {
+    let mut state = gdk::ModifierType::empty();
+    if mods.contains(Modifiers::CONTROL) {
+        state |= gdk::ModifierType::CONTROL_MASK;
+    }
+    if mods.contains(Modifiers::ALT) {
+        state |= gdk::ModifierType::ALT_MASK;
+    }
+    if mods.contains(Modifiers::SHIFT) {
+        state |= gdk::ModifierType::SHIFT_MASK;
+    }
+    if mods.contains(Modifiers::SUPER) {
+        state |= gdk::ModifierType::SUPER_MASK;
+    }
+    state
+}
+
+fn mods_from_gdk(state: gdk::ModifierType) -> Modifiers {
+    let mut mods = Modifiers::empty();
+    if state.contains(gdk::ModifierType::CONTROL_MASK) {
+        mods |= Modifiers::CONTROL;
+    }
+    if state.contains(gdk::ModifierType::ALT_MASK) {
+        mods |= Modifiers::ALT;
+    }
+    if state.contains(gdk::ModifierType::SHIFT_MASK) {
+        mods |= Modifiers::SHIFT;
+    }
+    if state.contains(gdk::ModifierType::SUPER_MASK) {
+        mods |= Modifiers::SUPER;
+    }
+    mods
+}
+
+fn icon_for(entry: &FileEntry) -> &'static str {
+    if entry.is_dir() {
+        "folder-symbolic"
+    } else if entry.kind == yzg_core::EntryKind::Symlink {
+        "emblem-symbolic-link-symbolic"
+    } else {
+        "text-x-generic-symbolic"
+    }
+}
+
+fn file_entry(entry: FsEntry) -> FileEntry {
+    FileEntry {
+        name: entry.name,
+        path: entry.path,
+        kind: match entry.kind {
+            yzg_fs::EntryKind::Directory => yzg_core::EntryKind::Directory,
+            yzg_fs::EntryKind::File => yzg_core::EntryKind::File,
+            yzg_fs::EntryKind::Symlink => yzg_core::EntryKind::Symlink,
+            yzg_fs::EntryKind::Other => yzg_core::EntryKind::Other,
+        },
+        size: entry.size,
+        modified: entry.modified,
+        selected: false,
+    }
+}
+
+fn truncate_for_display(text: &str) -> String {
+    if text.len() <= MAX_DISPLAY_CHARS {
+        return text.to_string();
+    }
+    let mut end = MAX_DISPLAY_CHARS;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = text[..end].to_string();
+    out.push_str("\n\n… preview truncated for display (see worker limits)\n");
+    out
+}
