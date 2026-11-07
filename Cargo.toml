@@ -30,6 +30,7 @@ yzg-fs = { path = "crates/yzg-fs" }
 yzg-jump = { path = "crates/yzg-jump" }
 yzg-preview = { path = "crates/yzg-preview" }
 yzg-scheduler = { path = "crates/yzg-scheduler" }
+yzg-search = { path = "crates/yzg-search" }
 yzg-ui = { path = "crates/yzg-ui" }
 yzg-zoxide = { path = "crates/yzg-zoxide" }
 

@@ -158,6 +158,10 @@ struct Controller {
     /// seine Argumente — Smoke-Tests lösen die Default-Response direkt aus,
     /// ohne durch das echte Fenster-System zu gehen.
     active_remove: Option<ActiveRemove>,
+    /// Analogen Handles für den Search-Dialog (fd/rg): Ermöglicht Smoke-
+    /// Tests das Schließen per Esc-Injection und (später) Tippen ins
+    /// Query-Entry ohne echtes Gdk-Fokus-System.
+    active_search: Option<SearchDialogHandles>,
     /// zoxide-Prompt-Zustand: Zähler für die laufende Query (Race-Schutz)
     /// und Verweise auf die UI-Elemente des offenen Dialogs.
     zoxide_query_id: Rc<Cell<u64>>,
@@ -183,6 +187,17 @@ struct ActiveRemove {
     dialog: adw::AlertDialog,
     paths: Vec<PathBuf>,
     permanently: bool,
+}
+
+/// Handles des offenen Search-Dialogs (fd/rg). Wird von `open_search_prompt`
+/// gesetzt und im `connect_closed`-Callback auf None geräumt. Smoke-Tests
+/// greifen darüber zu (Esc schließt, Enter wählt die aktuelle Selektion).
+#[derive(Clone)]
+struct SearchDialogHandles {
+    dialog: adw::Dialog,
+    entry: gtk::Entry,
+    list: gtk::ListBox,
+    hits: Rc<RefCell<Vec<yzg_search::SearchHit>>>,
 }
 
 /// Baut das Fenster; die zurückgegebene Referenz gehört der Anwendung.
@@ -673,6 +688,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         batch_path: None,
         myself: None,
         open_dialogs: 0,
+        active_search: None,
         inline_prompt,
         inline_prompt_kind: PromptKind::FindForward,
         active_remove: None,
@@ -975,12 +991,19 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let Some(controller_lock) = controller.upgrade() else {
                 return;
             };
+            // Search-Dialog-specifisch abfangen BEVOR die allgemeine
+            // "dialog_open + Enter → AlertDialog-Default"-Regel greift —
+            // sonst bekäme ein Search-Enter nie seinen Treffer.
+            let search_active = controller_lock
+                .try_borrow()
+                .map(|c| c.active_search.is_some())
+                .unwrap_or(false);
             // Modal-Dialog (Remove/Confirm/etc.) offen + Enter? Dann ist die
             // Default-Response gemeint — Smoke injiziert nicht ins echte
             // Input-System, darum route' ich Enter direkt auf den Dialog.
             let dialog_open = controller_lock
                 .try_borrow()
-                .map(|c| c.open_dialogs > 0)
+                .map(|c| c.open_dialogs > 0 && c.active_search.is_none())
                 .unwrap_or(false);
             if dialog_open
                 && (keyval == gdk::Key::Return
@@ -1005,6 +1028,91 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.inline_prompt.is_open())
                 .unwrap_or(false);
+            // Search-Dialog offen? (oben gesetzt). Dann Smoke-Keys an seine
+            // Handles (Esc → close; Zeichen → ins Query-Entry; Enter → Row-
+            // Aktivierung via Action::SearchSelect). Der EventControllerKey
+            // im Dialog bekommt Smoke-Keys nicht zu sehen, weil wir direkt
+            // injecten.
+            if search_active {
+                // Kein borrow_mut auf den Controller hier! Sonst schlaegt
+                // try_borrow_mut() im connect_closed-Callback fehl (derselbe
+                // RefCell, synchrones Signal) und der Dialog bliebe im
+                // State gezaehlt. Wir clonen die Handles und dispatchen
+                // die eigentliche Aktion via idle_add nach dem Borrow-
+                // Release.
+                let handles = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.active_search.clone());
+                let Some(handles) = handles else { return; };
+                match keyval {
+                    gdk::Key::Escape => {
+                        let dialog = handles.dialog.clone();
+                        glib::idle_add_local_once(move || {
+                            dialog.close();
+                        });
+                        return;
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                        let row = handles
+                            .list
+                            .selected_row()
+                            .or_else(|| handles.list.row_at_index(0));
+                        let mut sel: Option<(std::path::PathBuf, bool)> = None;
+                        if let Some(row) = row {
+                            let hits_g = handles.hits.borrow();
+                            if let Some(hit) = hits_g.get(row.index() as usize) {
+                                sel = Some((hit.path.clone(), hit.path.is_dir()));
+                            }
+                        }
+                        let dialog = handles.dialog.clone();
+                        if let Some((path, is_dir)) = sel {
+                            glib::idle_add_local_once(move || {
+                                dialog.close();
+                                // Dispatch NACH close — closed-Callback muss
+                                // zuerst den Controller freigeben.
+                                if let Some(lock) = controller.upgrade()
+                                    && let Ok(mut c) = lock.try_borrow_mut()
+                                {
+                                    c.dispatch_noteless(Action::SearchSelect { path, is_dir });
+                                }
+                            });
+                        } else {
+                            glib::idle_add_local_once(move || {
+                                dialog.close();
+                            });
+                        }
+                        return;
+                    }
+                    gdk::Key::BackSpace => {
+                        let entry = handles.entry.clone();
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        } else {
+                            let pos = entry.position();
+                            if pos > 0 {
+                                entry.delete_text(pos - 1, pos);
+                                entry.set_position(pos - 1);
+                            }
+                        }
+                        return;
+                    }
+                    _ => {
+                        if let Some(c) = keyval.to_unicode() {
+                            if !c.is_control() {
+                                let entry = handles.entry.clone();
+                                if entry.selection_bounds().is_some() {
+                                    entry.delete_selection();
+                                }
+                                let pos = entry.position();
+                                entry.insert_text(&c.to_string(), &mut pos.clone());
+                                entry.set_position(-1);
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
             if prompt_open {
                 let entry = controller_lock.borrow().inline_prompt.entry().clone();
                 if keyval == gdk::Key::Escape {
@@ -1127,7 +1235,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1155,6 +1263,7 @@ impl Controller {
             self.tasks_overlay.is_open(),
             self.tasks.len(),
             self.tasks.iter().filter(|t| t.running).count(),
+            self.open_dialogs,
         );
     }
 
@@ -1789,6 +1898,9 @@ impl Controller {
                 self.tasks_overlay.open();
                 self.render_tasks();
             }
+            Effect::SearchOverlay { by_content } => {
+                self.open_search_prompt(by_content);
+            }
             // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
             Effect::ZoxideTrack { path } => {
                 // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
@@ -2308,6 +2420,387 @@ impl Controller {
     /// vom zoxide-Prompt in der Datenquelle: statt Subprocess läuft unten
     /// ein `yzg_jump::JumpWalker`-Thread, der den cwd-Subtree streamt.
     /// Die UI filtert clientseitig — keine Latenz beim Tippen.
+    /// Shell-Suche (yazi `s` für Dateinamen via fd, `S` für Inhalt via rg).
+    /// Modal-Dialog mit Entry + Live-Trefferliste. Query-Aenderungen laufen
+    /// mit 150 ms Debounce als Subprocess; Ergebnisse von veralteten
+    /// Queries werden via Generation-Counter dropped.
+    ///
+    /// Tastatur: Pfeile + C-n/C-p navigieren Auswahl, Enter waehlt,
+    /// Esc/C-c schließt. Auswahl dispatched `Action::SearchSelect(path,
+    /// is_dir)` — der Reducer fuehrt den Sprung durch (`JumpTo`).
+    fn open_search_prompt(&mut self, by_content: bool) {
+        let (title, placeholder, tool) = if by_content {
+            ("Search content — rg", "search file contents …", "rg")
+        } else {
+            ("Search files — fd", "search filenames …", "fd")
+        };
+
+        let dialog = adw::Dialog::builder()
+            .title(title)
+            .content_width(620)
+            .content_height(440)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        dialog.set_child(Some(&toolbar));
+
+        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        main_box.set_margin_top(6);
+        main_box.set_margin_bottom(6);
+        main_box.set_margin_start(6);
+        main_box.set_margin_end(6);
+
+        let entry = gtk::Entry::builder()
+            .placeholder_text(placeholder)
+            .build();
+        main_box.append(&entry);
+
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.add_css_class("boxed-list");
+        let scroller = gtk::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        main_box.append(&scroller);
+        toolbar.set_content(Some(&main_box));
+
+        // Generation-Counter guardt gegen Race-Conditions durch den
+        // Debounce: Wenn die Query sich aendert bevor das Subprocess fertig
+        // ist, droppen wir den Outcome.
+        let generation = Rc::new(Cell::new(0u64));
+        // Letzte Query + Ergebnis-Vec — wir halten ihn im Controller-State
+        // des Dialogs separat, nicht in AppState, weil er reiner UI-Zustand
+        // ist (anders als zoxide_query_id, der mehrfach benutzt wird).
+        let hits: Rc<RefCell<Vec<yzg_search::SearchHit>>> = Rc::new(RefCell::new(Vec::new()));
+        let cwd = self.state.cwd.clone();
+        let show_hidden = self.state.show_hidden;
+        let myself = self.myself_weak();
+        let tx = self.tx.clone();
+
+        // Helper: Rendert hits + "querying …"-Zelle in die ListBox.
+        fn render_hits(
+            list: &gtk::ListBox,
+            hits: &Rc<RefCell<Vec<yzg_search::SearchHit>>>,
+            pending: bool,
+        ) {
+            while let Some(first) = list.first_child() {
+                list.remove(&first);
+            }
+            if pending {
+                let row = gtk::ListBoxRow::builder()
+                    .child(&gtk::Label::builder()
+                        .label(format!("searching …"))
+                        .xalign(0.0)
+                        .margin_start(10)
+                        .margin_top(6)
+                        .margin_bottom(6)
+                        .build())
+                    .activatable(false)
+                    .selectable(false)
+                    .build();
+                list.append(&row);
+                return;
+            }
+            let hits_guard = hits.borrow();
+            if hits_guard.is_empty() {
+                let row = gtk::ListBoxRow::builder()
+                    .child(&gtk::Label::builder()
+                        .label("no matches")
+                        .xalign(0.0)
+                        .margin_start(10)
+                        .margin_top(6)
+                        .margin_bottom(6)
+                        .build())
+                    .activatable(false)
+                    .selectable(false)
+                    .build();
+                list.append(&row);
+                return;
+            }
+            for hit in hits_guard.iter() {
+                let name = hit.path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("?")
+                    .to_string();
+                let parent = hit.path.parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let title_label = if hit.line > 0 {
+                    format!("{} —  line {}", name, hit.line)
+                } else if hit.path.is_dir() {
+                    format!("{name}/")
+                } else {
+                    name
+                };
+                let subtitle = if hit.line > 0 && !hit.text.is_empty() {
+                    // rg: zeige den Treffer-Text.
+                    hit.text.clone()
+                } else {
+                    parent
+                };
+                let escaped_title = glib::markup_escape_text(&title_label).to_string();
+                let escaped_sub = glib::markup_escape_text(&subtitle).to_string();
+                let label = gtk::Label::builder()
+                    .label(&format!("{escaped_title}\n<small>{escaped_sub}</small>"))
+                    .xalign(0.0)
+                    .margin_start(10)
+                    .margin_end(10)
+                    .margin_top(4)
+                    .margin_bottom(4)
+                    .build();
+                label.set_use_markup(true);
+                let row = gtk::ListBoxRow::builder().child(&label).build();
+                list.append(&row);
+            }
+            // Erste Zeile vorselektieren.
+            if let Some(first) = list.row_at_index(0) {
+                list.select_row(Some(&first));
+            }
+        }
+
+        // Initial: leerer Zustand.
+        render_hits(&list, &hits, false);
+
+        // Spawn: Nach Debounce-Timeout läuft fd/rg in einem spawn_blocking,
+        // Ergebnis kommt via glib-channel zurueck. Wir verwenden einen
+        // mpsc::sync_channel — einfacher und direkter als die Scheduler-
+        // Lanes zu durchqueren.
+        let spawn_search = {
+            let hits = hits.clone();
+            let list = list.clone();
+            let generation = generation.clone();
+            let tx = tx.clone();
+            let cwd = cwd.clone();
+            let myself = myself.clone();
+            move |query: String| {
+                let gen_id = generation.get().wrapping_add(1);
+                generation.set(gen_id);
+                let cwd = cwd.clone();
+                let (search_tx, search_rx) = std::sync::mpsc::sync_channel::<
+                    Result<Vec<yzg_search::SearchHit>, yzg_search::SearchError>,
+                >(1);
+                std::thread::spawn(move || {
+                    let result = if by_content {
+                        yzg_search::search_files_by_content(&cwd, &query, 200)
+                    } else {
+                        yzg_search::search_files_by_name(&cwd, &query, show_hidden, 200)
+                    };
+                    let _ = search_tx.send(result);
+                });
+                let hits = hits.clone();
+                let list = list.clone();
+                let generation = generation.clone();
+                let tx = tx.clone();
+                let myself = myself.clone();
+                // Poll ob das Ergebnis da ist — 20 ms Intervall ist
+                // spuerbar nicht verzoegert, vermeidet aber Callback-
+                // Verschachtelung im Subprocess-Thread.
+                glib::timeout_add_local(Duration::from_millis(20), move || {
+                    match search_rx.try_recv() {
+                        Ok(result) => {
+                            // Nur uebernehmen, wenn Generation noch aktuell.
+                            if generation.get() != gen_id {
+                                return glib::ControlFlow::Break;
+                            }
+                            match result {
+                                Ok(new_hits) => {
+                                    *hits.borrow_mut() = new_hits;
+                                    render_hits(&list, &hits, false);
+                                }
+                                Err(err) => {
+                                    let _ = tx.send(WorkerMsg::Toast {
+                                        text: format!("{tool} failed: {err}"),
+                                        error: true,
+                                    });
+                                    render_hits(&list, &hits, false);
+                                }
+                            }
+                            // Controller borrow-freundlich: wir rufen
+                            // NICHT in den Controller, sondern updaten nur
+                            // unsere Dialog-Widgets. Deshalb kein
+                            // myself-Upgrade noetig.
+                            let _ = &myself; // keep weak alive
+                            glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            // Noch kein Ergebnis; weiter pollen, bis
+                            // Dialog weg ist.
+                            if !list.is_mapped() {
+                                glib::ControlFlow::Break
+                            } else {
+                                glib::ControlFlow::Continue
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            glib::ControlFlow::Break
+                        }
+                    }
+                });
+            }
+        };
+
+        // Debounce 150 ms: Query nach jedem `changed`, aber erst nach
+        // Ruhe in den Subprocess. Pending-Flag zeigt ein „searching …"-
+        // Label in der Liste.
+        // Debounce 150 ms: Query nach jedem `changed`, aber erst nach
+        // Ruhe in den Subprocess. Pending-Flag zeigt ein „searching …"-
+        // Label in der Liste.
+        // Achtung: `timeout_add_local_once` entfernt die Source NACH dem
+        // Feuern automatisch. `src.remove()` auf eine bereits gefeuerte
+        // Source-ID wuerde paniken (GLib-CRITICAL → unwrap-Err). Deshalb
+        // tragen wir ein Shared-Flag, das die Closure selbst setzt, und
+        // ueberspringen `remove()` in dem Fall.
+        let debounce_source: Rc<RefCell<Option<glib::SourceId>>> =
+            Rc::new(RefCell::new(None));
+        let debounce_fired = Rc::new(Cell::new(false));
+        {
+            let spawn_search = spawn_search.clone();
+            let hits_change = hits.clone();
+            let list_change = list.clone();
+            let debounce_slot = debounce_source.clone();
+            let debounce_fired = debounce_fired.clone();
+            entry.connect_changed(move |e| {
+                // Alte Pending-Source droppen, ABER nur wenn sie noch
+                // nicht gefeuert hat. Sonst ist die ID ungültig und
+                // src.remove() würde paniken.
+                let old = debounce_slot.borrow_mut().take();
+                if !debounce_fired.get() {
+                    if let Some(src) = old {
+                        src.remove();
+                    }
+                }
+                debounce_fired.set(false);
+                let query = e.text().to_string();
+                if query.trim().is_empty() {
+                    // Leer = Liste leeren, keine Suche feuern.
+                    hits_change.borrow_mut().clear();
+                    render_hits(&list_change, &hits_change, false);
+                    return;
+                }
+                // Pending markieren.
+                render_hits(&list_change, &hits_change, true);
+                let spawn_search2 = spawn_search.clone();
+                let debounce_fired_inner = debounce_fired.clone();
+                let src = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    debounce_fired_inner.set(true);
+                    spawn_search2(query);
+                });
+                *debounce_slot.borrow_mut() = Some(src);
+            });
+        }
+
+        // Tastatur: C-n/C-p/Pfeile navigieren, Enter aktiviert, Esc/C-c schliesst.
+        {
+            let list_key = list.clone();
+            let hits_key = hits.clone();
+            let dialog_weak = dialog.downgrade();
+            let myself_key = self.myself_weak();
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            key.connect_key_pressed(move |_, keyval, _, modifiers| {
+                let Some(dialog) = dialog_weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+                let current = list_key.selected_row();
+                let count = {
+                    let mut n = 0;
+                    let mut w = list_key.first_child();
+                    while let Some(widget) = w {
+                        n += 1;
+                        w = widget.next_sibling();
+                    }
+                    n
+                };
+                let move_selection = |delta: i32| {
+                    if count == 0 {
+                        return;
+                    }
+                    let next_idx = current
+                        .map(|row| (row.index() + delta).clamp(0, count - 1))
+                        .unwrap_or(0);
+                    if let Some(row) = list_key.row_at_index(next_idx) {
+                        list_key.select_row(Some(&row));
+                        row.grab_focus();
+                    }
+                };
+                match keyval {
+                    gdk::Key::Escape => {
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::c if ctrl => {
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::n if ctrl => {
+                        move_selection(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::p if ctrl => {
+                        move_selection(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Down => {
+                        move_selection(1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Up => {
+                        move_selection(-1);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                        let row = list_key
+                            .selected_row()
+                            .or_else(|| list_key.row_at_index(0));
+                        if let Some(row) = row {
+                            let hits_g = hits_key.borrow();
+                            if let Some(hit) = hits_g.get(row.index() as usize) {
+                                let path = hit.path.clone();
+                                let is_dir = hit.path.is_dir();
+                                drop(hits_g);
+                                if let Some(lock) = myself_key.upgrade()
+                                    && let Ok(mut this) = lock.try_borrow_mut()
+                                {
+                                    this.dispatch_noteless(Action::SearchSelect { path, is_dir });
+                                }
+                            }
+                        }
+                        dialog.close();
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            dialog.add_controller(key);
+        }
+
+        // Modal-Guard + Fokus ins Entry + Handles für Smoke auffangen.
+        self.open_dialogs += 1;
+        self.active_search = Some(SearchDialogHandles {
+            dialog: dialog.clone(),
+            entry: entry.clone(),
+            list: list.clone(),
+            hits: hits.clone(),
+        });
+        let myself_close = self.myself_weak();
+        dialog.connect_closed(move |_| {
+            if let Some(lock) = myself_close.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                this.active_search = None;
+            }
+        });
+        dialog.present(Some(&self.window));
+        let e = entry.clone();
+        glib::idle_add_local_once(move || {
+            e.grab_focus();
+        });
+    }
+
     fn open_jump_prompt(&mut self) {
         let dialog = adw::Dialog::builder()
             .title("Jump to — file/directory in cwd")
