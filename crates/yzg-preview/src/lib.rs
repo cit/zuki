@@ -127,6 +127,15 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
     if let Some(preview) = image_preview(path, &title, &metadata, limits) {
         return preview;
     }
+    // PDF via pdftoppm (uebernommen von yazi pdf.lua). Erste Seite wird als
+    // JPEG gerendert und wie ein Inline-Bild angezeigt. MUSS VOR dem Text-/
+    // Binary-Zweig kommen, weil einfache text-lastige PDFs sonst als
+    // Plain-Text durchrutschen (der NULL-Byte-Check faengt nur „echte"
+    // binaere PDFs). Wenn pdftoppm fehlt oder das Rendern fehlschlaegt,
+    // fallen wir hinten in den Binary-/Text-Fallback zurueck.
+    if let Some(preview) = pdf_preview(path, &title, &metadata, limits) {
+        return preview;
+    }
 
     let use_json = looks_like_json(path);
     let limit = if use_json {
@@ -267,6 +276,163 @@ fn binary_preview(
 
 /// Versucht, `path` als Bild zu dekodieren. Gibt `None` zurück, wenn die Datei
 /// kein Bild ist oder nicht im Budget liegt; dann greift die Text-/Binärlogik.
+/// PDF-Preview: erste Seite via `pdftoppm` (das Tool, das auch yazi's
+/// `pdf.lua` nutzt) zu JPEG rendern und wie ein Inline-Bild zeigen.
+///
+/// Rückgabe:
+/// - `Some(Preview)` mit PreviewMode::Image für erfolgreiches Rendern.
+/// - `None` bei nicht-PDF (Extension/Magic-Bytes passen nicht), fehlendem
+///   Tool oder Render-Fehler — Caller fällt dann in den bestehenden
+///   Binary-/Text-Fallback zurück.
+///
+/// WICHTIG: size-Cap am Eingang (so wie image_preview) — sehr grosse PDFs
+/// wuerden sonst lange Render-Zeiten verursachen. In yazi wuerde das im
+/// Preloader async laufen; bei uns ist der Aufruf synchron im Preview-
+/// Thread, daher Timeout + Cap.
+fn pdf_preview(
+    path: &Path,
+    title: &str,
+    metadata: &fs::Metadata,
+    limits: &PreviewLimits,
+) -> Option<Preview> {
+    use std::process::{Command, Stdio};
+
+    // 1) Schnelle Ausschluesse: Extension und Magic Bytes.
+    let by_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+    let header = read_prefix(path, 5).ok()?;
+    let by_magic = header.starts_with(b"%PDF-");
+    if !by_ext && !by_magic {
+        return None;
+    }
+    // 2) Input-Size-Cap: PDFs groesser als image-budget rendern wir nicht,
+    //    weil pdftoppm sonst spuerbar laesst. (yazi rendert trotzdem, aber
+    //    dort async im Plugin-Thread — wir duerfen nicht blockieren.)
+    if metadata.len() > limits.max_image_bytes as u64 {
+        return None;
+    }
+
+    // 3) pdftoppm schreibt leider nur Dateien, nicht stdout (poppler-
+    //    Konvention). Wir nutzen ein pro-Aufruf einzigartiges Tempfile im
+    //    /tmp (atomic counter + path-hash). Cleanup nach dem Einlesen.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static PDF_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "yzg-pdfpreview-{}-{}",
+        std::process::id(),
+        PDF_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if std::fs::create_dir_all(&tmp_dir).is_err() {
+        return None;
+    }
+    let tmp_prefix = tmp_dir.join("render");
+    let tmp_prefix_str = tmp_prefix.to_str()?.to_string();
+
+    let mut child = Command::new("pdftoppm")
+        .args([
+            "-f", "1",
+            "-l", "1",
+            "-singlefile",
+            "-jpeg",
+            "-jpegopt", "quality=75",
+            "-scale-to", "1024",
+        ])
+        .arg(path)
+        .arg(&tmp_prefix_str)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    // Timeout: wir wollen nie >3 s blockieren. pdftoppm auf kleiner
+    // ersten Seite ist normalerweise <100 ms.
+    let start = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(3);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                break None;
+            }
+        }
+    };
+    if !matches!(status, Some(s) if s.success()) {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return None;
+    }
+
+    // 4) JPEG einlesen, dann Tempdir sofort aufräumen (wir halten die
+    //    Daten im Speicher als Preview-Image-Payload).
+    let jpeg_path = tmp_prefix.with_extension("jpg");
+    let jpeg_buf = std::fs::read(&jpeg_path).ok();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let jpeg_buf = jpeg_buf?;
+
+    if jpeg_buf.is_empty() || jpeg_buf.len() > limits.max_image_bytes {
+        return None;
+    }
+
+    // 4) JPEG dekodieren — denselben pixbuf-Weg wie image_preview.
+    let loader = gdk_pixbuf::PixbufLoader::new();
+    let max_dimension = limits.max_image_dimension;
+    let max_pixels = limits.max_image_pixels;
+    loader.connect_size_prepared(move |loader, width, height| {
+        let (target_width, target_height) =
+            target_dimensions(width, height, max_dimension, max_pixels);
+        if target_width < width || target_height < height {
+            loader.set_size(target_width, target_height);
+        }
+    });
+    loader.write(&jpeg_buf).ok()?;
+    loader.close().ok()?;
+    let pixbuf = loader.pixbuf()?;
+    let width = pixbuf.width();
+    let height = pixbuf.height();
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    if width as u64 * height as u64 > limits.max_image_pixels {
+        return None;
+    }
+
+    let has_alpha = pixbuf.has_alpha();
+    let rowstride = pixbuf.rowstride() as usize;
+    let pixels = pixbuf.read_pixel_bytes().as_ref().to_vec();
+    Some(Preview {
+        mode: PreviewMode::Image,
+        title: title.to_string(),
+        subtitle: format!(
+            "pdf · seite 1 · {}×{} · {}",
+            width,
+            height,
+            format_size(metadata.len())
+        ),
+        body: String::new(),
+        image: Some(PreviewImage {
+            width,
+            height,
+            rowstride,
+            has_alpha,
+            pixels,
+        }),
+        truncated: false,
+        language: None,
+    })
+}
+
 fn image_preview(
     path: &Path,
     title: &str,
@@ -512,6 +678,93 @@ mod tests {
         assert_eq!(preview.mode, PreviewMode::Binary);
         assert!(preview.body.starts_with("00000000  00 01 02 ff 41"));
         assert!(preview.body.contains("|.....A|") || preview.body.contains("|....A|"));
+    }
+
+    /// Erzeugt eine minimal gueltige PDF-1.4, die 'Hello PDF' zeigt — ohne
+    /// externe Tools wie reportlab. Die Bytes sind handgeschrieben, aber
+    /// poppler rendert sie einwandfrei. Wird von den PDF-Tests benutzt.
+    fn make_minimal_pdf() -> Vec<u8> {
+        let objs: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+            {
+                let content = b"BT /F1 24 Tf 100 700 Td (Hello PDF) Tj ET";
+                let mut o = b"<< /Length ".to_vec();
+                o.extend_from_slice(content.len().to_string().as_bytes());
+                o.extend_from_slice(b" >>\nstream\n");
+                o.extend_from_slice(content);
+                o.extend_from_slice(b"\nendstream");
+                o
+            },
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        ];
+        let mut out: Vec<u8> = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n");
+        let mut offsets = vec![];
+        for (i, obj) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(obj);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref_pos = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n", objs.len() + 1).as_bytes());
+        out.extend_from_slice(b"0000000000 65535 f \n");
+        for off in offsets {
+            out.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
+        }
+        out.extend_from_slice(format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objs.len() + 1,
+            xref_pos
+        ).as_bytes());
+        out
+    }
+
+    #[test]
+    fn previews_pdf_first_page_as_image() {
+        // Skip stillstandsfest, falls pdftoppm fehlt (z. B. Lynchbox ohne
+        // poppler-utils). Das ist kein fehlerhaftes Crate-Verhalten.
+        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+            eprintln!("pdftoppm fehlt — ueberspringe PDF-Test");
+            return;
+        }
+        let dir = TempDir::new("pdf");
+        let path = dir.write("hello.pdf", &make_minimal_pdf());
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        assert_eq!(preview.mode, PreviewMode::Image, "subtitle: {}", preview.subtitle);
+        let image = preview.image.expect("image payload");
+        assert!(image.width > 0 && image.height > 0);
+        assert!(!image.pixels.is_empty());
+        assert!(preview.subtitle.contains("pdf"));
+        assert!(preview.subtitle.contains("seite 1"));
+    }
+
+    #[test]
+    fn non_pdf_does_not_take_pdf_path() {
+        let dir = TempDir::new("notpdf");
+        let path = dir.write("plain.txt", b"just text\n");
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        assert_eq!(preview.mode, PreviewMode::Text);
+        assert!(preview.body.contains("just text"));
+    }
+
+    #[test]
+    fn corrupted_pdf_falls_back_to_binary() {
+        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+            eprintln!("pdftoppm fehlt — ueberspringe PDF-Broken-Test");
+            return;
+        }
+        let dir = TempDir::new("brokenpdf");
+        // Magic-Bytes stimmen, aber Rest ist Muell → pdftoppm schlaegt fehl.
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        bytes.extend_from_slice(&[0u8, 0xff, 0xfe, 0xfd, 0x00, 0x01, 0x02, 0x03]);
+        let path = dir.write("broken.pdf", &bytes);
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        // Darf NICHT abstürzen oder „leer" zurückliefern — sollte in den
+        // binaeren Fallback geraten, weil kaputt-PDF binäre Daten enthält.
+        assert_ne!(preview.mode, PreviewMode::Image);
     }
 
     #[test]
