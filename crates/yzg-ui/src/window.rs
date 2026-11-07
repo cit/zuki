@@ -181,17 +181,22 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .icon_name("view-reveal-symbolic")
         .tooltip_text("Toggle hidden files (.)")
         .build();
+    // Header-Bar-Inhalt: links Back/Forward, mitte Tab-Leiste + Pfad,
+    // rechts Reload/Hidden. Wir bauen die Tab-Leiste als horizontale
+    // „Pillen"-Leiste linker-hand; der Pfad kommt darunter.
     let path_label = gtk::Label::builder()
         .ellipsize(gtk::pango::EllipsizeMode::Middle)
         .build();
-    // Tab-Leiste in der Mitte, Pfad-Label als Titel direkt darunter. Wir
-    // packen beide in eine vertikale Box, damit Tab-Leiste UND cwd-Pfad
-    // gleichzeitig sichtbar sind.
-    let header_center = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    let header_center = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    tab_row.set_halign(gtk::Align::Center);
+    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     tab_bar.set_halign(gtk::Align::Center);
-    tab_bar.add_css_class("linked");
-    header_center.append(&tab_bar);
+    // Eigenes Styling via CSS; siehe `install_css` — Pille mit abgerundeten
+    // Ecken, aktiver Tab prominent.
+    tab_bar.add_css_class("yzg-tab-bar");
+    tab_row.append(&tab_bar);
+    header_center.append(&tab_row);
     header_center.append(&path_label);
     header.set_title_widget(Some(&header_center));
     header.pack_start(&back_button);
@@ -497,6 +502,51 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
          }\n\
          box.yzg-selected label {\n\
              font-weight: 700;\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab {\n\
+             border-radius: 999px;\n\
+             padding: 2px 10px 2px 12px;\n\
+             margin: 2px 0;\n\
+             background-color: transparent;\n\
+             border: 1px solid transparent;\n\
+             font-weight: 500;\n\
+             min-height: 22px;\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab:hover {\n\
+             background-color: alpha(currentColor, 0.08);\n\
+         }\n\
+         .yzg-tab-bar button.yzg-tab.yzg-tab-active {\n\
+             background-color: alpha(@accent_bg_color, 0.18);\n\
+             color: @accent_bg_color;\n\
+             font-weight: 700;\n\
+         }\n\
+         .yzg-tab-close {\n\
+             min-width: 16px;\n\
+             min-height: 16px;\n\
+             padding: 0;\n\
+             margin-left: 4px;\n\
+             border-radius: 999px;\n\
+             background-color: transparent;\n\
+             color: alpha(currentColor, 0.6);\n\
+             font-weight: 700;\n\
+         }\n\
+         .yzg-tab-close:hover {\n\
+             background-color: alpha(currentColor, 0.15);\n\
+             color: currentColor;\n\
+         }\n\
+         .yzg-tab-new {\n\
+             min-width: 26px;\n\
+             min-height: 22px;\n\
+             padding: 0 6px;\n\
+             border-radius: 999px;\n\
+             background-color: transparent;\n\
+             border: 1px dashed alpha(currentColor, 0.25);\n\
+             color: alpha(currentColor, 0.6);\n\
+         }\n\
+         .yzg-tab-new:hover {\n\
+             background-color: alpha(currentColor, 0.07);\n\
+             color: currentColor;\n\
+             border-color: alpha(currentColor, 0.5);\n\
          }",
     );
     if let Some(display) = gdk::Display::default() {
@@ -3195,17 +3245,15 @@ impl Controller {
         self.window
             .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
 
-        // Tab-Leiste neu aufbauen: einen Button pro Tab. Aktiver Tab
-        // ist fett markiert via CSS-Klasse. Klick dispatched
-        // Action::TabSwitch(i). Veränderungen an den Tabs passieren
-        // ausschließlich über Reducer-Actions — nie direkt hier.
+        // Tab-Leiste neu aufbauen: pro Tab eine Pille mit Titel und
+        // Close-X, am Ende ein „+"-Button für Neu. Veränderungen an den
+        // Tabs passieren ausschließlich über Reducer-Actions.
         while let Some(first) = self.tab_bar.first_child() {
             self.tab_bar.remove(&first);
         }
-        // Wenn nur 1 Tab, zeigen wir die Leiste nicht — spart visuellen
-        // Lärm und entspricht vielen Editoren (z. B. VSCode single-tab).
         if self.state.tabs.len() > 1 {
             let active = self.state.active_tab;
+            let n_tabs = self.state.tabs.len();
             for (i, tab) in self.state.tabs.iter().enumerate() {
                 let name = tab
                     .cwd
@@ -3213,22 +3261,65 @@ impl Controller {
                     .and_then(|name| name.to_str())
                     .unwrap_or("/")
                     .to_string();
-                // Kompakte Anzeige: Index 1-basiert + Verzeichnisname.
-                let label_text = format!("{}: {}", i + 1, name);
-                let button = gtk::Button::builder().label(&label_text).build();
+                // Pille: ein Box-Container mit Titel-Label und Close-X
+                // rechts. Der Titel-Button switchted, das X schliesst.
+                let pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+                let title_button = gtk::Button::builder()
+                    .label(&format!("{} {}", i + 1, name))
+                    .build();
+                title_button.add_css_class("yzg-tab");
                 if i == active {
-                    button.add_css_class("suggested-action");
+                    title_button.add_css_class("yzg-tab-active");
                 }
-                let myself = self.myself_weak();
-                button.connect_clicked(move |_| {
-                    if let Some(lock) = myself.upgrade()
+                let myself_for_switch = self.myself_weak();
+                title_button.connect_clicked(move |_| {
+                    if let Some(lock) = myself_for_switch.upgrade()
                         && let Ok(mut this) = lock.try_borrow_mut()
                     {
                         this.dispatch_noteless(Action::TabSwitch(i));
                     }
                 });
-                self.tab_bar.append(&button);
+                pill.append(&title_button);
+
+                // Close-X nur zeigen, wenn mehr als 1 Tab: verhindert
+                // Quit-Überraschung (yazi-Regel: letzter Tab = Quit).
+                if n_tabs > 1 {
+                    let close_button = gtk::Button::builder()
+                        .label("×")
+                        .build();
+                    close_button.add_css_class("yzg-tab-close");
+                    close_button.set_tooltip_text(Some("Close tab (C-c)"));
+                    let myself_for_close = self.myself_weak();
+                    close_button.connect_clicked(move |_| {
+                        if let Some(lock) = myself_for_close.upgrade()
+                            && let Ok(mut this) = lock.try_borrow_mut()
+                        {
+                            // Tab_Idx ist bekannt; wir dispatchen direkt
+                            // TabSwitch + TabClose, damit der Kern den
+                            // richtigen Index erwischt, auch wenn der
+                            // angeklickte Tab nicht der aktive ist.
+                            this.dispatch_noteless(Action::TabSwitch(i));
+                            this.dispatch_noteless(Action::TabClose);
+                        }
+                    });
+                    pill.append(&close_button);
+                }
+                self.tab_bar.append(&pill);
             }
+
+            // „+-Button am Ende für Neu-Tab (yazi `t t`).
+            let new_button = gtk::Button::builder().label("+").build();
+            new_button.add_css_class("yzg-tab-new");
+            new_button.set_tooltip_text(Some("New tab (t t)"));
+            let myself_for_new = self.myself_weak();
+            new_button.connect_clicked(move |_| {
+                if let Some(lock) = myself_for_new.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.dispatch_noteless(Action::TabNew);
+                }
+            });
+            self.tab_bar.append(&new_button);
         }
     }
 
