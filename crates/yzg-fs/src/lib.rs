@@ -247,7 +247,10 @@ pub fn copy_tree(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, OpE
     let mut target = dst_dir.join(name);
     if target.exists() && !force {
         // Generate a new target name with a numeric suffix to avoid conflict
-        let stem = Path::new(name).file_stem().unwrap_or(name).to_string_lossy();
+        let stem = Path::new(name)
+            .file_stem()
+            .unwrap_or(name)
+            .to_string_lossy();
         let ext_opt = Path::new(name).extension().map(|e| e.to_string_lossy());
         let mut count = 1usize;
         loop {
@@ -549,10 +552,7 @@ mod tests {
 
         // Nochmaliges Einfügen zählt hoch: file_2.txt.
         let again = copy_tree(&src_file, &dst_root.0, false).unwrap();
-        assert_eq!(
-            again.file_name().unwrap().to_string_lossy(),
-            "file_2.txt"
-        );
+        assert_eq!(again.file_name().unwrap().to_string_lossy(), "file_2.txt");
     }
 
     #[test]

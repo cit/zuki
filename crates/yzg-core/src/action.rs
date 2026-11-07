@@ -102,7 +102,9 @@ pub enum Action {
     TabRenameCommit(String),
     /// Shell-Suche: UI oeffnet einen modalen Dialog mit Live-Ergebnissen.
     /// `by_content = false` → fd (Dateinamen), `true` → rg (Inhalt).
-    SearchPrompt { by_content: bool },
+    SearchPrompt {
+        by_content: bool,
+    },
     /// User hat einen Such-Treffer gewaehlt: Verhalten haengt vom Typ ab.
     /// - Dir: cd hinein.
     /// - File (via fd): parent-cd + select (yazi-Paritaet, kein Auto-Open).
@@ -205,7 +207,9 @@ pub enum Effect {
     TasksOverlay,
     /// Aufforderung an die UI, den Shell-Such-Dialog zu öffnen
     /// (Query-Entry + Live-Liste, via fd oder rg).
-    SearchOverlay { by_content: bool },
+    SearchOverlay {
+        by_content: bool,
+    },
     Quit,
 }
 
@@ -245,8 +249,8 @@ pub(crate) fn map_action(
             Some("-50%") | Some("-100%") => Some(Action::PageUp),
             Some("50%") | Some("100%") => Some(Action::PageDown),
             Some(arg) => match arg.parse::<isize>() {
-                Ok(n) if n > 0 => Some(Action::MoveNext),          // grob
-                Ok(n) if n < 0 => Some(Action::MovePrev),          // grob
+                Ok(n) if n > 0 => Some(Action::MoveNext), // grob
+                Ok(n) if n < 0 => Some(Action::MovePrev), // grob
                 _ => None,
             },
             None => None,
@@ -310,7 +314,8 @@ pub(crate) fn map_action(
             if args.iter().any(|a| a == "--interactive") {
                 Some(Action::TabRenamePrompt)
             } else {
-                args.first().map(|name| Action::TabRenameCommit((*name).to_string()))
+                args.first()
+                    .map(|name| Action::TabRenameCommit((*name).to_string()))
             }
         }
         // Yazi `<C-c>` im mgr: „Close the current tab, or quit if it's last".
@@ -443,19 +448,11 @@ mod tests {
         assert_eq!(map("quit", ""), [Action::Quit]);
         assert_eq!(
             actions_from_binding(&binding(&[("remove", &[])]), cwd, Some(home)),
-            [Action::RemoveRequest {
-                permanently: false
-            }]
+            [Action::RemoveRequest { permanently: false }]
         );
         assert_eq!(
-            actions_from_binding(
-                &binding(&[("remove", &["--permanently"])]),
-                cwd,
-                Some(home)
-            ),
-            [Action::RemoveRequest {
-                permanently: true
-            }]
+            actions_from_binding(&binding(&[("remove", &["--permanently"])]), cwd, Some(home)),
+            [Action::RemoveRequest { permanently: true }]
         );
     }
 

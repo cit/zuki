@@ -4,13 +4,15 @@ Ein nativer **GTK4-/libadwaita-Dateimanager** für Linux, der den funktionalen
 Leistungsumfang von [Yazi](https://yazi-rs.github.io/) abbildet – ohne
 Terminal-Abhängigkeiten und ohne die TUI in ein GTK-Fenster zu malen.
 
-> **Status: M1 – erste vertikale Scheibe.** Der Workspace baut, die
-> Kern-Crates sind getestet, und die Anwendung zeigt bereits ein
-> Miller-Columns-Layout (Eltern | aktuelles Verzeichnis | Vorschau),
-> Navigation/History, Hidden-Dateien, ein Yazi-artiges Which-Key-Menü am
-> unteren Fensterrand, ein dezenter Crossfade beim Verzeichniswechsel sowie
-> Text-, JSON-, Verzeichnis-, Binär- und Bild-Preview. Dateioperationen,
-> Tabs, Suche und der Task-Manager folgen im weiteren M1-Verlauf.
+> **Status: M1 – weit fortgeschritten.** Der Workspace baut, ~143 Tests sind
+> grün, und die Anwendung deckt den yazi-Kernumfang weitgehend ab:
+> Miller-Columns-Layout, Navigation/History, Hidden-Dateien, Tabs (inkl. umbenennen
+> per `t r`), Which-Key-Menü, Find/Filter (`/`, `?`, `f`), Visual-Mode mit
+> Multi-Selection, Datei-Ops (yank/paste/delete/rename/create), Open-With-Dialog,
+> zoxide (`z`/`Z`), Jump (`z`→cwd-Walk mit `Ctrl-Space`), Task-Manager (`w`),
+> Shell-Suche (`s` via fd, `S` via rg), Preview für Text/JSON/Bild/**PDF**/
+> Verzeichnis/Binär. Was noch fehlt: Bulk-Rename, Compress/Extract, Trash,
+> Watch-basiertes Auto-Reload ausserhalb des aktiven Ordners.
 
 ## Dokumentation
 
@@ -45,10 +47,13 @@ Terminal-Abhängigkeiten und ohne die TUI in ein GTK-Fenster zu malen.
 crates/
   yzg-config/    Keymap-Parser, Merge-Regeln, XDG-Pfade, Default-Keymap
   yzg-scheduler/ Sechs reservierte Lanes, Prioritäten, kooperativer Abbruch
-  yzg-core/      GTK-freier Zustand, Actions, Reducer, History
-  yzg-fs/        Verzeichnis-Listing, Sortierung, Größenformatierung
-  yzg-preview/   Text/JSON/Verzeichnis/Binär/Bild mit harten Budgets
-  yzg-ui/        GTK4-/libadwaita-Fenster, Miller Columns, Preview, Keymap
+  yzg-core/      GTK-freier Zustand, Actions, Reducer, History, Tab-State
+  yzg-fs/        Verzeichnis-Listing, Sortierung, Größenformatierung, Ops
+  yzg-preview/   Text/JSON/Verzeichnis/Binär/Bild + PDF via pdftoppm
+  yzg-jump/      Rekursiver cwd-Walker mit Substring-Filter (z)
+  yzg-search/    fd-/rg-Subprocess-Wrapper (s / S)
+  yzg-zoxide/    zoxide query-Wrapper (Z)
+  yzg-ui/        GTK4-/libadwaita-Fenster, Miller Columns, Tabs, Dialoge, Smoke
 src/main.rs      GApplication, Argumente, Konfiguration, Fensteraufbau
 data/            Eingebettete Yazi-Default-Keymap (MIT, attributiert)
 spikes/          M0-Wegwerf-Spikes, nicht Teil des Produkts
@@ -59,7 +64,8 @@ spikes/          M0-Wegwerf-Spikes, nicht Teil des Produkts
 Voraussetzungen (Arch):
 
 ```sh
-sudo pacman -S --needed base-devel rust gtk4 libadwaita gdk-pixbuf2 pkgconf
+sudo pacman -S --needed base-devel rust gtk4 libadwaita gdk-pixbuf2 pkgconf \
+                        zoxide fd ripgrep poppler   # poppler liefert pdftoppm
 ```
 
 Entwickeln und starten:

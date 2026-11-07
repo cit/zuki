@@ -76,10 +76,9 @@ pub fn search_files_by_name(
     }
     cmd.arg(query);
 
-    let output = cmd.output().map_err(|source| SearchError::Spawn {
-        tool: "fd",
-        source,
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|source| SearchError::Spawn { tool: "fd", source })?;
 
     if !output.status.success() {
         return Err(SearchError::Failed {
@@ -135,10 +134,9 @@ pub fn search_files_by_content(
     // Pfad angegeben ist.
     cmd.arg(".");
 
-    let output = cmd.output().map_err(|source| SearchError::Spawn {
-        tool: "rg",
-        source,
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|source| SearchError::Spawn { tool: "rg", source })?;
 
     // rg: ExitCode 1 = "keine Treffer", kein Fehler.
     if !output.status.success() && output.status.code() != Some(1) {
@@ -159,8 +157,7 @@ pub fn search_files_by_content(
         // path kann selbst ':' enthalten → nur die ersten beiden Splits
         // ziehen; der Rest gehoert zu `text`.
         let mut parts = line.splitn(3, ':');
-        let (Some(path), Some(line_no), Some(text)) =
-            (parts.next(), parts.next(), parts.next())
+        let (Some(path), Some(line_no), Some(text)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
@@ -187,8 +184,7 @@ mod tests {
     fn test_env() -> &'static PathBuf {
         static ENV: OnceLock<PathBuf> = OnceLock::new();
         ENV.get_or_init(|| {
-            let dir = std::env::temp_dir()
-                .join(format!("yzg-search-test-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("yzg-search-test-{}", std::process::id()));
             // Clean Slate, sonst bleibt der Inhalt vom vorigen Lauf.
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("test dir");
@@ -255,7 +251,10 @@ mod tests {
         // alpha.txt: hello world
         // gamma.py Zeile 1+2
         assert_eq!(hits.len(), 3);
-        let paths: Vec<_> = hits.iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let paths: Vec<_> = hits
+            .iter()
+            .map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
         assert!(paths.contains(&"alpha.txt".into()));
         assert_eq!(
             paths.iter().filter(|p| p.as_str() == "gamma.py").count(),
@@ -263,7 +262,10 @@ mod tests {
             "gamma.py belegt zwei Treffer (Zeile 1 und 2)"
         );
         // Zeilennummern stimmen.
-        let gamma_hits: Vec<_> = hits.iter().filter(|h| h.path.ends_with("gamma.py")).collect();
+        let gamma_hits: Vec<_> = hits
+            .iter()
+            .filter(|h| h.path.ends_with("gamma.py"))
+            .collect();
         assert_eq!(gamma_hits[0].line, 1);
         assert_eq!(gamma_hits[1].line, 2);
         assert!(gamma_hits[0].text.contains("hello from python"));

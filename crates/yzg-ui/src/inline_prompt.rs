@@ -107,8 +107,7 @@ impl InlinePrompt {
     /// (Rename-Fall: bisheriger Name ist vorselektiert).
     pub(crate) fn open_with_initial(&self, kind: PromptKind, text: &str) {
         self.prefix.set_text(kind.prefix());
-        self.entry
-            .set_placeholder_text(Some(kind.placeholder()));
+        self.entry.set_placeholder_text(Some(kind.placeholder()));
         // `set_text` feuert `changed`; für Rename ist der Handler ohnehin
         // eine No-Op, bei Find/Filter waere das ein Reducer-Poke auf den
         // alten Query-Text — deshalb setzen wir den Text immer in

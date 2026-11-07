@@ -45,24 +45,24 @@ pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .filter_map(|line| {
+        .map(|line| {
             // Format: "<score> <path>" — Score endet am ersten Space,
             // Rest ist der Pfad. Wir trimmen die Zeile erst beidseitig,
             // dann splitten am ersten Whitespace.
             if let Some(space_idx) = line.find(' ') {
                 let (left, right) = line.split_at(space_idx);
                 if let Ok(score) = left.trim().parse::<f64>() {
-                    return Some(ZoxideEntry {
+                    return ZoxideEntry {
                         score: Some(score),
                         path: right.trim_start().to_string(),
-                    });
+                    };
                 }
             }
             // Kein parsebarer Score: gesamte Zeile als Pfad.
-            Some(ZoxideEntry {
+            ZoxideEntry {
                 score: None,
                 path: line.to_string(),
-            })
+            }
         })
         .collect()
 }
@@ -99,7 +99,11 @@ pub fn add(path: &Path) -> Result<(), String> {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!("zoxide add exited {}: {}", output.status, stderr.trim()))
+        Err(format!(
+            "zoxide add exited {}: {}",
+            output.status,
+            stderr.trim()
+        ))
     }
 }
 

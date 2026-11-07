@@ -84,7 +84,9 @@ enum WorkerMsg {
     },
     /// Task ist regulär zu Ende (beendet oder abgebrochen) — der
     /// TaskManager-Dialog markiert die Zeile als fertig.
-    TaskFinished { task_id: u64 },
+    TaskFinished {
+        task_id: u64,
+    },
 }
 
 /// Laufende oder kürzlich gelaufene Datei-Op im Task-Manager.
@@ -739,11 +741,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     });
                 }
                 PromptKind::Filter => {
-                    let filter_query = if query.is_empty() {
-                        None
-                    } else {
-                        Some(query)
-                    };
+                    let filter_query = if query.is_empty() { None } else { Some(query) };
                     this.dispatch_noteless(Action::Filter {
                         query: filter_query,
                     });
@@ -1044,7 +1042,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     .try_borrow()
                     .ok()
                     .and_then(|c| c.active_search.clone());
-                let Some(handles) = handles else { return; };
+                let Some(handles) = handles else {
+                    return;
+                };
                 match keyval {
                     gdk::Key::Escape => {
                         let dialog = handles.dialog.clone();
@@ -1098,16 +1098,16 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         return;
                     }
                     _ => {
-                        if let Some(c) = keyval.to_unicode() {
-                            if !c.is_control() {
-                                let entry = handles.entry.clone();
-                                if entry.selection_bounds().is_some() {
-                                    entry.delete_selection();
-                                }
-                                let pos = entry.position();
-                                entry.insert_text(&c.to_string(), &mut pos.clone());
-                                entry.set_position(-1);
+                        if let Some(c) = keyval.to_unicode()
+                            && !c.is_control()
+                        {
+                            let entry = handles.entry.clone();
+                            if entry.selection_bounds().is_some() {
+                                entry.delete_selection();
                             }
+                            let pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos.clone());
+                            entry.set_position(-1);
                         }
                         return;
                     }
@@ -1136,7 +1136,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
-                if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter || keyval == gdk::Key::ISO_Enter {
+                if keyval == gdk::Key::Return
+                    || keyval == gdk::Key::KP_Enter
+                    || keyval == gdk::Key::ISO_Enter
+                {
                     // entry.activate() funktioniert im Smoke-Test zuverlässig
                     // nicht (Focus/Context-Abhängigkeit). Direkt schließen —
                     // aber vorher den gleichen Effekt wie der echte
@@ -1165,18 +1168,18 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     }
                     return;
                 }
-                if let Some(c) = keyval.to_unicode() {
-                    if !c.is_control() {
-                        // Wie echtes Tippen: eine bestehende Selektion
-                        // wird vom ersten Zeichen ersetzt (Rename-Prompt
-                        // öffnet vorselektiert).
-                        if entry.selection_bounds().is_some() {
-                            entry.delete_selection();
-                        }
-                        let pos = entry.position();
-                        entry.insert_text(&c.to_string(), &mut pos.clone());
-                        entry.set_position(-1);
+                if let Some(c) = keyval.to_unicode()
+                    && !c.is_control()
+                {
+                    // Wie echtes Tippen: eine bestehende Selektion
+                    // wird vom ersten Zeichen ersetzt (Rename-Prompt
+                    // öffnet vorselektiert).
+                    if entry.selection_bounds().is_some() {
+                        entry.delete_selection();
                     }
+                    let pos = entry.position();
+                    entry.insert_text(&c.to_string(), &mut pos.clone());
+                    entry.set_position(-1);
                 }
                 return;
             }
@@ -1676,11 +1679,7 @@ impl Controller {
         let body = if count <= 6 {
             names.join("\n")
         } else {
-            format!(
-                "{}\n… and {} more",
-                names[..5].join("\n"),
-                count - 5
-            )
+            format!("{}\n… and {} more", names[..5].join("\n"), count - 5)
         };
 
         let dialog = adw::AlertDialog::builder()
@@ -1852,10 +1851,7 @@ impl Controller {
             } => self.run_paste(sources, dst, cut, force),
             Effect::Rename { from, to } => self.run_rename(from, to),
             Effect::Create { path, is_dir } => self.run_create(path, is_dir),
-            Effect::Remove {
-                paths,
-                permanently,
-            } => self.run_remove(paths, permanently),
+            Effect::Remove { paths, permanently } => self.run_remove(paths, permanently),
             Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
             // Sicht hat sich geändert (z. B. Filter per Esc gelöscht oder
             // Tab gewechselt) — Liste neu befüllen, Preview folgt dem Cursor.
@@ -1966,10 +1962,7 @@ impl Controller {
                 let verb = if cut { "Moved" } else { "Copied" };
                 let (message, error) = if errors.is_empty() {
                     (
-                        format!(
-                            "{verb} {copied} item{}",
-                            if copied == 1 { "" } else { "s" }
-                        ),
+                        format!("{verb} {copied} item{}", if copied == 1 { "" } else { "s" }),
                         false,
                     )
                 } else {
@@ -1988,7 +1981,10 @@ impl Controller {
                         true,
                     )
                 };
-                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
                 // Reload des aktuellen Ordners, damit Paste sichtbar wird.
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
@@ -2016,24 +2012,20 @@ impl Controller {
         self.next_task_seq += 1;
         let label = format!(
             "Rename {} → {}",
-            glib::markup_escape_text(
-                &from.file_name().and_then(|n| n.to_str()).unwrap_or("?")
-            ),
-            glib::markup_escape_text(
-                &to.file_name().and_then(|n| n.to_str()).unwrap_or("?")
-            ),
+            glib::markup_escape_text(from.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
+            glib::markup_escape_text(to.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
         );
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match rename_entry(&from, &to, false) {
                     Ok(()) => (format!("Renamed to {}", to.display()), false),
-                    Err(error) => (
-                        format!("Cannot rename {}: {}", from.display(), error),
-                        true,
-                    ),
+                    Err(error) => (format!("Cannot rename {}: {}", from.display(), error), true),
                 };
-                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
@@ -2060,9 +2052,7 @@ impl Controller {
         self.next_task_seq += 1;
         let label = format!(
             "Create {}",
-            glib::markup_escape_text(
-                &path.file_name().and_then(|n| n.to_str()).unwrap_or("?")
-            ),
+            glib::markup_escape_text(path.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
         );
         let handle = self
             .scheduler
@@ -2076,12 +2066,12 @@ impl Controller {
                         ),
                         false,
                     ),
-                    Err(error) => (
-                        format!("Cannot create {}: {}", path.display(), error),
-                        true,
-                    ),
+                    Err(error) => (format!("Cannot create {}: {}", path.display(), error), true),
                 };
-                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
@@ -2168,7 +2158,10 @@ impl Controller {
                         true,
                     )
                 };
-                let _ = tx.send(WorkerMsg::Toast { text: message, error });
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
@@ -2260,7 +2253,7 @@ impl Controller {
         if apps.is_empty() {
             let row = adw::ActionRow::builder()
                 .title("No apps registered for this file type")
-                .subtitle(&content_type.to_string())
+                .subtitle(content_type.to_string())
                 .build();
             list.append(&row);
         } else {
@@ -2269,15 +2262,16 @@ impl Controller {
                     .icon()
                     .map(|icon| gtk::Image::from_gicon(&icon))
                     .unwrap_or_default();
-                let is_default = default_app
-                    .as_ref()
-                    .is_some_and(|d| d.id() == app.id());
+                let is_default = default_app.as_ref().is_some_and(|d| d.id() == app.id());
                 let title = if is_default {
                     format!("{} (default)", app.name())
                 } else {
                     app.name().to_string()
                 };
-                let row = adw::ActionRow::builder().title(&title).activatable(true).build();
+                let row = adw::ActionRow::builder()
+                    .title(&title)
+                    .activatable(true)
+                    .build();
                 row.add_prefix(&icon);
                 if let Some(desc) = app.description() {
                     row.set_subtitle(&desc);
@@ -2450,9 +2444,7 @@ impl Controller {
         main_box.set_margin_start(6);
         main_box.set_margin_end(6);
 
-        let entry = gtk::Entry::builder()
-            .placeholder_text(placeholder)
-            .build();
+        let entry = gtk::Entry::builder().placeholder_text(placeholder).build();
         main_box.append(&entry);
 
         let list = gtk::ListBox::new();
@@ -2490,13 +2482,15 @@ impl Controller {
             }
             if pending {
                 let row = gtk::ListBoxRow::builder()
-                    .child(&gtk::Label::builder()
-                        .label(format!("searching …"))
-                        .xalign(0.0)
-                        .margin_start(10)
-                        .margin_top(6)
-                        .margin_bottom(6)
-                        .build())
+                    .child(
+                        &gtk::Label::builder()
+                            .label("searching …".to_string())
+                            .xalign(0.0)
+                            .margin_start(10)
+                            .margin_top(6)
+                            .margin_bottom(6)
+                            .build(),
+                    )
                     .activatable(false)
                     .selectable(false)
                     .build();
@@ -2506,13 +2500,15 @@ impl Controller {
             let hits_guard = hits.borrow();
             if hits_guard.is_empty() {
                 let row = gtk::ListBoxRow::builder()
-                    .child(&gtk::Label::builder()
-                        .label("no matches")
-                        .xalign(0.0)
-                        .margin_start(10)
-                        .margin_top(6)
-                        .margin_bottom(6)
-                        .build())
+                    .child(
+                        &gtk::Label::builder()
+                            .label("no matches")
+                            .xalign(0.0)
+                            .margin_start(10)
+                            .margin_top(6)
+                            .margin_bottom(6)
+                            .build(),
+                    )
                     .activatable(false)
                     .selectable(false)
                     .build();
@@ -2520,11 +2516,15 @@ impl Controller {
                 return;
             }
             for hit in hits_guard.iter() {
-                let name = hit.path.file_name()
+                let name = hit
+                    .path
+                    .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("?")
                     .to_string();
-                let parent = hit.path.parent()
+                let parent = hit
+                    .path
+                    .parent()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let title_label = if hit.line > 0 {
@@ -2543,7 +2543,7 @@ impl Controller {
                 let escaped_title = glib::markup_escape_text(&title_label).to_string();
                 let escaped_sub = glib::markup_escape_text(&subtitle).to_string();
                 let label = gtk::Label::builder()
-                    .label(&format!("{escaped_title}\n<small>{escaped_sub}</small>"))
+                    .label(format!("{escaped_title}\n<small>{escaped_sub}</small>"))
                     .xalign(0.0)
                     .margin_start(10)
                     .margin_end(10)
@@ -2652,8 +2652,7 @@ impl Controller {
         // Source-ID wuerde paniken (GLib-CRITICAL → unwrap-Err). Deshalb
         // tragen wir ein Shared-Flag, das die Closure selbst setzt, und
         // ueberspringen `remove()` in dem Fall.
-        let debounce_source: Rc<RefCell<Option<glib::SourceId>>> =
-            Rc::new(RefCell::new(None));
+        let debounce_source: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let debounce_fired = Rc::new(Cell::new(false));
         {
             let spawn_search = spawn_search.clone();
@@ -2666,10 +2665,10 @@ impl Controller {
                 // nicht gefeuert hat. Sonst ist die ID ungültig und
                 // src.remove() würde paniken.
                 let old = debounce_slot.borrow_mut().take();
-                if !debounce_fired.get() {
-                    if let Some(src) = old {
-                        src.remove();
-                    }
+                if !debounce_fired.get()
+                    && let Some(src) = old
+                {
+                    src.remove();
                 }
                 debounce_fired.set(false);
                 let query = e.text().to_string();
@@ -2752,9 +2751,7 @@ impl Controller {
                         glib::Propagation::Stop
                     }
                     gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
-                        let row = list_key
-                            .selected_row()
-                            .or_else(|| list_key.row_at_index(0));
+                        let row = list_key.selected_row().or_else(|| list_key.row_at_index(0));
                         if let Some(row) = row {
                             let hits_g = hits_key.borrow();
                             if let Some(hit) = hits_g.get(row.index() as usize) {
@@ -2850,8 +2847,7 @@ impl Controller {
         // Walker-State: alle bisher gesammelten Treffer im Original-
         // Reihenfolge. Der Filter ist einfach Substring auf den relativen
         // Pfad — cheap genug für >10k Einträge.
-        let all_entries: Rc<RefCell<Vec<yzg_jump::JumpEntry>>> =
-            Rc::new(RefCell::new(Vec::new()));
+        let all_entries: Rc<RefCell<Vec<yzg_jump::JumpEntry>>> = Rc::new(RefCell::new(Vec::new()));
         // Visible projection: indices in all_entries. Treffer-Index-Liste
         // ist light, clonen billig.
         let visible: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
@@ -3085,9 +3081,7 @@ impl Controller {
             let label_lower = label.to_lowercase();
             // Substring-Match: jedes Keyword muss im Pfad auftauchen
             // (fzf-artig, ohne Fuzzy-Score).
-            let matches = keywords
-                .iter()
-                .all(|kw| label_lower.contains(kw));
+            let matches = keywords.iter().all(|kw| label_lower.contains(kw));
             if !matches {
                 continue;
             }
@@ -3201,8 +3195,7 @@ impl Controller {
         // Mutable UI-State für den Prompt. `list` und `entry` leben in den
         // Closures, `results` halten wir im `Rc<RefCell<_>>`, weil mehrere
         // Handler (changed, activate, row-activated) sie lesen müssen.
-        let results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>> =
-            Rc::new(RefCell::new(Vec::new()));
+        let results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let query_counter: Rc<Cell<u64>> = Rc::new(Cell::new(0));
 
         // Query aktualisieren bei jedem Edit. Wir debouncen 120 ms — sonst
@@ -3272,10 +3265,7 @@ impl Controller {
                 return;
             }
             let idx = idx as usize;
-            let entry = results_for_row
-                .borrow()
-                .get(idx)
-                .map(|e| e.path.clone());
+            let entry = results_for_row.borrow().get(idx).map(|e| e.path.clone());
             if let Some(path) = entry {
                 this.dispatch_noteless(Action::ZoxideJump(PathBuf::from(path)));
                 dialog.close();
@@ -3319,7 +3309,8 @@ impl Controller {
                     let Some(viewport_child) = scroller_handle.child() else {
                         return;
                     };
-                    let Some(point) = row.compute_point(&viewport_child, &gtk::graphene::Point::new(0.0, 0.0))
+                    let Some(point) =
+                        row.compute_point(&viewport_child, &gtk::graphene::Point::new(0.0, 0.0))
                     else {
                         return;
                     };
@@ -3494,7 +3485,10 @@ impl Controller {
                 }
                 if total > MAX_ROWS {
                     let note = gtk::Label::builder()
-                        .label(format!("… {} more (kept typing to narrow)", total - MAX_ROWS))
+                        .label(format!(
+                            "… {} more (kept typing to narrow)",
+                            total - MAX_ROWS
+                        ))
                         .xalign(0.0)
                         .hexpand(true)
                         .margin_top(4)
@@ -4131,7 +4125,7 @@ impl Controller {
                 // rechts. Der Titel-Button switchted, das X schliesst.
                 let pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 let title_button = gtk::Button::builder()
-                    .label(&format!("{} {}", i + 1, name))
+                    .label(format!("{} {}", i + 1, name))
                     .build();
                 title_button.add_css_class("yzg-tab");
                 if i == active {
@@ -4150,9 +4144,7 @@ impl Controller {
                 // Close-X nur zeigen, wenn mehr als 1 Tab: verhindert
                 // Quit-Überraschung (yazi-Regel: letzter Tab = Quit).
                 if n_tabs > 1 {
-                    let close_button = gtk::Button::builder()
-                        .label("×")
-                        .build();
+                    let close_button = gtk::Button::builder().label("×").build();
                     close_button.add_css_class("yzg-tab-close");
                     close_button.set_tooltip_text(Some("Close tab (C-c)"));
                     let myself_for_close = self.myself_weak();

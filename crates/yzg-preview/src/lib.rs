@@ -333,12 +333,16 @@ fn pdf_preview(
 
     let mut child = Command::new("pdftoppm")
         .args([
-            "-f", "1",
-            "-l", "1",
+            "-f",
+            "1",
+            "-l",
+            "1",
             "-singlefile",
             "-jpeg",
-            "-jpegopt", "quality=75",
-            "-scale-to", "1024",
+            "-jpegopt",
+            "quality=75",
+            "-scale-to",
+            "1024",
         ])
         .arg(path)
         .arg(&tmp_prefix_str)
@@ -714,11 +718,14 @@ mod tests {
         for off in offsets {
             out.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
         }
-        out.extend_from_slice(format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-            objs.len() + 1,
-            xref_pos
-        ).as_bytes());
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+                objs.len() + 1,
+                xref_pos
+            )
+            .as_bytes(),
+        );
         out
     }
 
@@ -726,14 +733,23 @@ mod tests {
     fn previews_pdf_first_page_as_image() {
         // Skip stillstandsfest, falls pdftoppm fehlt (z. B. Lynchbox ohne
         // poppler-utils). Das ist kein fehlerhaftes Crate-Verhalten.
-        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        if std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
             eprintln!("pdftoppm fehlt — ueberspringe PDF-Test");
             return;
         }
         let dir = TempDir::new("pdf");
         let path = dir.write("hello.pdf", &make_minimal_pdf());
         let preview = preview_path(&path, false, &PreviewLimits::default());
-        assert_eq!(preview.mode, PreviewMode::Image, "subtitle: {}", preview.subtitle);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Image,
+            "subtitle: {}",
+            preview.subtitle
+        );
         let image = preview.image.expect("image payload");
         assert!(image.width > 0 && image.height > 0);
         assert!(!image.pixels.is_empty());
@@ -752,7 +768,11 @@ mod tests {
 
     #[test]
     fn corrupted_pdf_falls_back_to_binary() {
-        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        if std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
             eprintln!("pdftoppm fehlt — ueberspringe PDF-Broken-Test");
             return;
         }

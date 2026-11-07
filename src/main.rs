@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gio;
 use gtk4::prelude::*;
 use libadwaita as adw;
 

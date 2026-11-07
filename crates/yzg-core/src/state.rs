@@ -329,15 +329,16 @@ impl AppState {
         self.recompute_visible();
         if let Some(path) = current_path {
             // Cursor auf denselben Eintrag zurücksetzen, falls sichtbar.
-            if let Some(name) = path.file_name().and_then(|n| n.to_str().map(str::to_string)) {
-                if let Some(view_pos) = self
+            if let Some(name) = path
+                .file_name()
+                .and_then(|n| n.to_str().map(str::to_string))
+                && let Some(view_pos) = self
                     .visible_indices
                     .iter()
                     .position(|&i| self.entries[i].name == name)
-                {
-                    self.cursor = view_pos;
-                    return;
-                }
+            {
+                self.cursor = view_pos;
+                return;
             }
         }
         // Fallback: an Sichtlänge klemmen.
@@ -674,10 +675,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info("Remove requires confirmation".into());
             Vec::new()
         }
-        Action::Remove {
-            paths,
-            permanently,
-        } => {
+        Action::Remove { paths, permanently } => {
             if paths.is_empty() {
                 return Vec::new();
             }
@@ -692,10 +690,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 },
                 if count == 1 { "" } else { "s" }
             ));
-            vec![Effect::Remove {
-                paths,
-                permanently,
-            }]
+            vec![Effect::Remove { paths, permanently }]
         }
         Action::VisualToggle => {
             if state.visual_active() {
@@ -784,10 +779,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             let visible = state.visible_len();
             let total = state.entries.len();
             state.status = if state.filter_query.is_some() {
-                Status::Info(format!(
-                    "{} of {} entries (filtered)",
-                    visible, total
-                ))
+                Status::Info(format!("{} of {} entries (filtered)", visible, total))
             } else {
                 Status::Info(format!("{} entries", total))
             };
@@ -834,7 +826,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 return Vec::new();
             };
             let lo = anchor.min(state.cursor);
-            let hi = anchor.max(state.cursor).min(state.visible_len().saturating_sub(1));
+            let hi = anchor
+                .max(state.cursor)
+                .min(state.visible_len().saturating_sub(1));
             for view_idx in lo..=hi {
                 if let Some(&entries_idx) = state.visible_indices.get(view_idx) {
                     state.selected.insert(entries_idx);
@@ -965,9 +959,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                     .parent()
                     .map(std::path::Path::to_path_buf)
                     .unwrap_or_else(|| PathBuf::from("/"));
-                let name = path
-                    .file_name()
-                    .map(std::ffi::OsStr::to_os_string);
+                let name = path.file_name().map(std::ffi::OsStr::to_os_string);
                 match name {
                     Some(name) => state.navigate_with_reason(
                         parent,
@@ -1055,12 +1047,9 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
                 .and_then(|name| {
                     // Zuordnung im sichtbaren Raum: Position in
                     // `visible_indices`, nicht in `entries`.
-                    state
-                        .visible_indices
-                        .iter()
-                        .position(|&i| {
-                            std::ffi::OsStr::new(&state.entries[i].name) == name.as_os_str()
-                        })
+                    state.visible_indices.iter().position(|&i| {
+                        std::ffi::OsStr::new(&state.entries[i].name) == name.as_os_str()
+                    })
                 })
                 .or_else(|| {
                     previous.and_then(|name| {
@@ -1135,10 +1124,7 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         // Automatischer Titel aus cwd.
         assert_eq!(state.tabs[0].title(), "work");
-        let effects = reduce(
-            &mut state,
-            Action::TabRenameCommit("  build  ".into()),
-        );
+        let effects = reduce(&mut state, Action::TabRenameCommit("  build  ".into()));
         assert_eq!(state.tabs[0].name.as_deref(), Some("build"));
         assert_eq!(state.tabs[0].title(), "build");
         assert_eq!(effects, vec![Effect::RefreshList]);
@@ -1183,7 +1169,7 @@ mod tests {
 
     #[test]
     fn map_action_tab_rename_interactive_and_direct() {
-        use crate::action::{map_action, Action as A};
+        use crate::action::{Action as A, map_action};
         let cwd = Path::new("/x");
         let arg = |s: &str| vec![s.to_string()];
         // --interactive öffnet den Prompt.
@@ -1596,11 +1582,7 @@ mod tests {
     #[test]
     fn find_without_match_reports_error() {
         let mut state = AppState::new(PathBuf::from("/work"));
-        loaded(
-            &mut state,
-            "/work",
-            vec![entry("foo.txt", false)],
-        );
+        loaded(&mut state, "/work", vec![entry("foo.txt", false)]);
         state.select(0);
         reduce(
             &mut state,
@@ -1901,8 +1883,14 @@ mod tests {
         // Erste Esc: Visual beenden, Filter bleibt.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(!state.visual_active());
-        assert!(state.filter_query.is_some(), "Filter darf von Esc nur gelöscht werden, wenn kein Visual aktiv war");
-        assert!(effects.is_empty(), "Visual-Exit emittiert keinen RefreshList");
+        assert!(
+            state.filter_query.is_some(),
+            "Filter darf von Esc nur gelöscht werden, wenn kein Visual aktiv war"
+        );
+        assert!(
+            effects.is_empty(),
+            "Visual-Exit emittiert keinen RefreshList"
+        );
         // Zweite Esc: jetzt Filter löschen.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.filter_query.is_none());
@@ -1937,7 +1925,11 @@ mod tests {
         loaded(
             &mut state,
             "/work",
-            vec![entry("a.txt", false), entry("b.txt", false), entry("c.txt", false)],
+            vec![
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.txt", false),
+            ],
         );
         // Erste Space auf a.txt → einfügen.
         reduce(&mut state, Action::ToggleSelection);
@@ -1975,7 +1967,11 @@ mod tests {
         loaded(
             &mut state,
             "/work",
-            vec![entry("a.txt", false), entry("b.txt", false), entry("c.txt", false)],
+            vec![
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.txt", false),
+            ],
         );
         for action in actions {
             reduce(&mut state, action);
@@ -1997,18 +1993,31 @@ mod tests {
                 entry("gamma.txt", false),
             ],
         );
-        reduce(&mut state, Action::Filter { query: Some("a".into()) });
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("a".into()),
+            },
+        );
         // Filter "a" matcht alpha, beta, gamma — alle drei sichtbar.
         assert_eq!(state.visible_len(), 3);
         reduce(&mut state, Action::SelectAll);
         assert_eq!(state.selected.len(), 3);
         // Nochmal mit echtem Filter-Eingrenzung:
-        reduce(&mut state, Action::Filter { query: Some("amm".into()) });
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("amm".into()),
+            },
+        );
         assert_eq!(state.visible_len(), 1);
         state.selected.clear();
         reduce(&mut state, Action::SelectAll);
         assert_eq!(state.selected.len(), 1);
-        assert!(state.selected.contains(&2), "nur gamma sollte selektiert sein");
+        assert!(
+            state.selected.contains(&2),
+            "nur gamma sollte selektiert sein"
+        );
     }
 
     #[test]
@@ -2017,7 +2026,11 @@ mod tests {
         loaded(
             &mut state,
             "/work",
-            vec![entry("a.txt", false), entry("b.txt", false), entry("c.txt", false)],
+            vec![
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.txt", false),
+            ],
         );
         state.selected.insert(0); // a selektiert
         reduce(&mut state, Action::InvertSelection);
@@ -2088,15 +2101,27 @@ mod tests {
         loaded(
             &mut state,
             "/work",
-            vec![entry("apple", false), entry("banana", false), entry("cherry", false)],
+            vec![
+                entry("apple", false),
+                entry("banana", false),
+                entry("cherry", false),
+            ],
         );
         state.selected.insert(0);
         state.selected.insert(2);
-        reduce(&mut state, Action::Filter { query: Some("an".into()) });
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("an".into()),
+            },
+        );
         // Erste Esc: Selektion löschen (Filter bleibt!).
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.selected.is_empty());
-        assert!(state.filter_query.is_some(), "Filter darf erste Esc überleben");
+        assert!(
+            state.filter_query.is_some(),
+            "Filter darf erste Esc überleben"
+        );
         assert_eq!(effects.len(), 1, "Refresh wegen Selection-Change");
         // Zweite Esc: Filter löschen.
         let effects = reduce(&mut state, Action::ExitVisual);
@@ -2115,10 +2140,19 @@ mod tests {
         loaded(
             &mut state,
             "/work",
-            vec![entry("apple", false), entry("banana", false), entry("cherry", false)],
+            vec![
+                entry("apple", false),
+                entry("banana", false),
+                entry("cherry", false),
+            ],
         );
         state.selected.insert(0); // apple
-        reduce(&mut state, Action::Filter { query: Some("an".into()) });
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("an".into()),
+            },
+        );
         // Apple unsichtbar, aber noch selected.
         assert_eq!(state.visible_len(), 1);
         assert!(state.selected.contains(&0));
@@ -2128,7 +2162,6 @@ mod tests {
     }
 
     // --- OpenInteractive (Öffnen mit …) -------------------------------------
-
 
     #[test]
     fn open_interactive_emits_effect_for_file() {
@@ -2196,7 +2229,12 @@ mod tests {
                 entry("cherry.txt", false),
             ],
         );
-        reduce(&mut state, Action::Filter { query: Some("an".into()) });
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("an".into()),
+            },
+        );
         assert_eq!(state.visible_len(), 1);
         state.select(0);
         let effects = reduce(&mut state, Action::OpenInteractive);
@@ -2260,7 +2298,11 @@ mod tests {
         state.select(0);
         reduce(&mut state, Action::VisualToggle);
         state.select(2);
-        let paths: Vec<PathBuf> = state.entries.iter().map(|entry| entry.path.clone()).collect();
+        let paths: Vec<PathBuf> = state
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
         let effects = reduce(
             &mut state,
             Action::Remove {
@@ -2287,12 +2329,7 @@ mod tests {
     fn remove_request_only_sets_status() {
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
-        assert!(
-            reduce(&mut state, Action::RemoveRequest {
-                permanently: false
-            })
-            .is_empty()
-        );
+        assert!(reduce(&mut state, Action::RemoveRequest { permanently: false }).is_empty());
     }
 
     #[test]
@@ -2397,9 +2434,7 @@ mod tests {
         );
         // Pending-Reason muss „Select(note.md)" sein.
         let pending = state.pending.as_ref().expect("pending should exist");
-        assert!(
-            matches!(&pending.reason, NavigationReason::Select(name) if name == "note.md")
-        );
+        assert!(matches!(&pending.reason, NavigationReason::Select(name) if name == "note.md"));
     }
 
     #[test]
@@ -2428,9 +2463,9 @@ mod tests {
             },
         );
         assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::ZoxideTrack { path } if path == &PathBuf::from("/tmp"))),
+            effects.iter().any(
+                |e| matches!(e, Effect::ZoxideTrack { path } if path == &PathBuf::from("/tmp"))
+            ),
             "expected ZoxideTrack, got {effects:?}"
         );
     }

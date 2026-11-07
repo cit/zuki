@@ -30,10 +30,7 @@ pub(crate) struct TasksOverlay {
 
 impl TasksOverlay {
     pub(crate) fn new() -> Self {
-        let title = gtk::Label::builder()
-            .label("Tasks")
-            .xalign(0.0)
-            .build();
+        let title = gtk::Label::builder().label("Tasks").xalign(0.0).build();
         title.add_css_class("keycap");
 
         let summary = gtk::Label::builder().xalign(1.0).build();
@@ -151,11 +148,7 @@ impl TasksOverlay {
         self.summary.set_label(&if rows.is_empty() {
             "No tasks".to_string()
         } else {
-            format!(
-                "{} running · {} total",
-                running,
-                rows.len()
-            )
+            format!("{} running · {} total", running, rows.len())
         });
     }
 

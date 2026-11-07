@@ -31,7 +31,6 @@ pub struct JumpEntry {
     /// Absoluter Pfad.
     pub path: PathBuf,
     /// Ob Verzeichnis — relevant für die Icon-Auswahl.
-
     pub is_dir: bool,
 }
 
@@ -44,11 +43,7 @@ impl JumpEntry {
             .strip_prefix(root)
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| self.path.display().to_string());
-        if self.is_dir {
-            format!("{rel}/")
-        } else {
-            rel
-        }
+        if self.is_dir { format!("{rel}/") } else { rel }
     }
 }
 
@@ -171,10 +166,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn make_tree() -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "yzg-jump-test-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("yzg-jump-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         create_dir_all(root.join("a/b/c")).unwrap();
         create_dir_all(root.join("docs")).unwrap();
@@ -195,7 +187,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let paths: Vec<_> = entries.iter().filter_map(|e| e.path.strip_prefix(&root).ok().map(|p| p.to_path_buf())).collect();
+        let paths: Vec<_> = entries
+            .iter()
+            .filter_map(|e| e.path.strip_prefix(&root).ok().map(|p| p.to_path_buf()))
+            .collect();
         // Erwartet: a, a/b, a/b/c, a/readme.md, docs, docs/note.txt
         assert!(paths.iter().any(|p| p.ends_with("a/b/c")));
         assert!(paths.iter().any(|p| p.ends_with("a/readme.md")));
