@@ -100,6 +100,11 @@ pub enum Action {
     /// Rename bestätigt. Leerer String = Custom-Name löschen, zurück zum
     /// automatischen cwd-Titel (Yazi-Verhalten bei leerem Input).
     TabRenameCommit(String),
+    /// Task-Manager anzeigen (yazi `w` im mgr, `show --tasks`).
+    TasksShow,
+    /// Markierten Task abbrechen (yazi `x` im tasks-Kontext). Der Index ist
+    /// die Position im sichtbaren Task-Overlay (0-basiert).
+    TaskCancel(usize),
     /// Live-Find: springt zum ersten Eintrag ab Cursor, der den Query
     /// enthält (smart-case). `previous` = Rückwärtssuche (`?`), sonst `/`.
     Find {
@@ -183,6 +188,9 @@ pub enum Effect {
     /// aktuellen Titel des aktiven Tabs vorbefüllt zu öffnen. Enter
     /// dispatched `Action::TabRenameCommit`.
     TabRenamePrompt,
+    /// Aufforderung an die UI, das Task-Manager-Overlay zu öffnen
+    /// (Liste laufender Datei-Ops, j/k + x wie yazi `w`).
+    TasksOverlay,
     Quit,
 }
 
@@ -291,7 +299,16 @@ pub(crate) fn map_action(
             }
         }
         // Yazi `<C-c>` im mgr: „Close the current tab, or quit if it's last".
+        // Im tasks-Kontext wird `close` vom Overlay abgefangen, bevor eine
+        // Action entsteht — dieser Arm ist der mgr-Fall.
         "close" => Some(Action::TabClose),
+        // Task-Manager-Anzeige: `w` trägt in yazi `tasks:show`
+        // (neuere Syntax), ältere Configs nutzen `show --tasks`.
+        // Wir akzeptieren beide.
+        "show" if args.iter().any(|a| a == "--tasks") => Some(Action::TasksShow),
+        "tab_tasks" => Some(Action::TasksShow),
+        "tasks:show" => Some(Action::TasksShow),
+        "tasks_show" => Some(Action::TasksShow),
         // `z` in yazi-default: führt `plugin zoxide` aus. Wir haben zoxide
         // hart eingebaut — das Mapping geht direkt auf unsere Action.
         "zoxide" => Some(Action::ZoxideQuery),
