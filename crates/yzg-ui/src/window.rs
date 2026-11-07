@@ -706,6 +706,99 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
+    // Drag&Drop (Minimum-Version):
+    //  - DragSource auf jeder ListPage: Drag des Cursor-Items als text/uri-list
+    //    raus (Multi-Selection bewusst weggelassen).
+    //  - DropTarget auf jeder ListPage: text/uri-list akzeptieren, Dateien
+    //    in cwd kopieren (nicht moven — wir fragen nicht erst nach).
+    //  Session-AGENTS.md sagt: Weak-Referenzen, try_borrow_mut.
+    for (page_idx, page) in list_pages.iter().enumerate() {
+        // ---- DragSource ----
+        let drag_source = gtk::DragSource::new();
+        drag_source.set_actions(gdk::DragAction::COPY);
+        let controller_weak = Rc::downgrade(&controller);
+        drag_source.connect_prepare(move |_src, _x, _y| {
+            let ctl_lock = controller_weak.upgrade()?;
+            let path = {
+                let ctl = ctl_lock.try_borrow().ok()?;
+                // Nur auf der aktiven Page ist Drag sinnvoll — auf der
+                // inaktiven gibt es kein sichtbares Feedback und der Cursor
+                // zeigt sonstwohin.
+                if ctl.active_page != page_idx {
+                    return None;
+                }
+                ctl.state.current().map(|e| e.path.clone())?
+            };
+            // URI-List-Format nach RFC 2483: eine URI pro Zeile, CRLF.
+            let uri = glib::filename_to_uri(&path, None).ok()?;
+            let payload = format!("{uri}\r\n");
+            let bytes = glib::Bytes::from(payload.as_bytes());
+            Some(gdk::ContentProvider::for_bytes("text/uri-list", &bytes))
+        });
+        // Eigenes Drag-Icon bewusst weggelassen: korrektes Icon-Setup mit
+        // WidgetPaintable ist fehleranfaellig (realize-Status); Default-
+        // Icon des Systems ist ok für die Minimum-Version.
+        page.view.add_controller(drag_source);
+
+        // ---- DropTarget ----
+        // Wir akzeptieren text/uri-list als gdk::FileList — das ist der
+        // uebliche Content-Type wenn GNOME-Apps Dateien draggen. Sobald
+        // etwas anderes (plain-String-URIs) ankommt, schlaegt der Value-
+        // Extract fehl — wir lassen den Drop dann einfach fehlschlagen.
+        let drop_target = gtk::DropTarget::new(
+            gdk::FileList::static_type(),
+            gdk::DragAction::COPY,
+        );
+        let controller_weak = Rc::downgrade(&controller);
+        drop_target.connect_drop(move |_t, value, _x, _y| {
+            let Ok(file_list) = value.get::<gdk::FileList>() else {
+                return false;
+            };
+            let Some(ctl_lock) = controller_weak.upgrade() else { return false };
+            let cwd = {
+                let Ok(ctl) = ctl_lock.try_borrow() else { return false };
+                ctl.state.cwd.clone()
+            };
+            let mut copied_any = false;
+            for file in file_list.files() {
+                let Some(src) = file.path() else { continue };
+                let Some(name) = src.file_name() else { continue };
+                let dst = cwd.join(name);
+                // Gleiche-Datei / schon existiert → ueberspringen ohne
+                // Fehlerhoelle (yazi-Verhalten wuerde confirmen, lassen wir
+                // bewusst weg in Minimum-Version).
+                if src == dst || dst.exists() {
+                    continue;
+                }
+                if let Err(err) = std::fs::copy(&src, &dst) {
+                    if let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
+                        ctl.set_status(format!(
+                            "copy {}: {err}",
+                            src.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+                        ));
+                    }
+                    continue;
+                }
+                copied_any = true;
+            }
+            if copied_any
+                && let Ok(mut ctl) = ctl_lock.try_borrow_mut()
+            {
+                // Aktuelles Verzeichnis neu laden — Copy hat es
+                // veraendert. Nicht via Action::Navigate, sonst
+                // wuerden wir in die History schreiben.
+                let cwd2 = ctl.state.cwd.clone();
+                ctl.load_directory(cwd2);
+            }
+            copied_any
+        });
+        // Visuelles Feedback: DropTargetHighlighter ist Default-Handler.
+        // CSS-Indikator-Style im .yzg-drop-hover waere ein Nice-to-have;
+        // wir vertrauen GTKs Default-Highlight.
+        page.view.add_controller(drop_target);
+    }
+
+
     // Find-Prompt-Signale einmalig verdrahten. Hintergrund: `open()` setzt
     // den Entry-Text zurück, was synchron `changed` feuert — würden wir den
     // Handler in `open_find_prompt` installieren, liefe er noch im selben
