@@ -719,19 +719,41 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         let controller_weak = Rc::downgrade(&controller);
         drag_source.connect_prepare(move |_src, _x, _y| {
             let ctl_lock = controller_weak.upgrade()?;
-            let path = {
-                let ctl = ctl_lock.try_borrow().ok()?;
-                // Nur auf der aktiven Page ist Drag sinnvoll — auf der
-                // inaktiven gibt es kein sichtbares Feedback und der Cursor
-                // zeigt sonstwohin.
-                if ctl.active_page != page_idx {
-                    return None;
+            let ctl = ctl_lock.try_borrow().ok()?;
+            // Nur auf der aktiven Page ist Drag sinnvoll — auf der
+            // inaktiven gibt es kein sichtbares Feedback und der Cursor
+            // zeigt sonstwohin.
+            if ctl.active_page != page_idx {
+                return None;
+            }
+            // Auswahl hat Vorrang: wenn via Space/Visual Mode Eintraege
+            // markiert sind (state.selected ist nicht-leer), gehen DIE
+            // raus — nicht nur der Cursor-Eintrag. Yazi-Verhalten.
+            // Achtung: `state.selected` speichert `entries`-Indizes, nicht
+            // Sicht-Positionen (direkt nutzbar ohne entry_index-Lookup).
+            let paths: Vec<std::path::PathBuf> = if ctl.state.selected.is_empty() {
+                match ctl.state.current() {
+                    Some(e) => vec![e.path.clone()],
+                    None => return None,
                 }
-                ctl.state.current().map(|e| e.path.clone())?
+            } else {
+                ctl.state.selected.iter()
+                    .filter_map(|&idx| ctl.state.entries.get(idx))
+                    .map(|e| e.path.clone())
+                    .collect()
             };
-            // URI-List-Format nach RFC 2483: eine URI pro Zeile, CRLF.
-            let uri = glib::filename_to_uri(&path, None).ok()?;
-            let payload = format!("{uri}\r\n");
+            if paths.is_empty() {
+                return None;
+            }
+            drop(ctl);
+            // text/uri-list nach RFC 2483: eine URI pro Zeile, CRLF-Terminated,
+            // Kommentarzeilen mit # moeglich (hier keine).
+            let mut payload = String::new();
+            for path in &paths {
+                let uri = glib::filename_to_uri(path, None).ok()?;
+                payload.push_str(&uri);
+                payload.push_str("\r\n");
+            }
             let bytes = glib::Bytes::from(payload.as_bytes());
             Some(gdk::ContentProvider::for_bytes("text/uri-list", &bytes))
         });
