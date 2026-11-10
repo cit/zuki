@@ -147,6 +147,13 @@ struct Controller {
     /// Schwache Referenz auf den eigenen Controller, um aus Callbacks &
     /// Dialogen heraus Aktionen dispatchen zu können, ohne Zyklen zu bauen.
     myself: Option<Weak<RefCell<Controller>>>,
+    /// Row-Position zuletzt per linkem Mausklick gedrueckt auf der aktiven
+    /// Listing-Page (via factory_row-GestureClick mit Set-Data-Tag aus
+    /// connect_bind). DragSource::prepare priorisiert das gegenueber
+    /// state.cursor — Nautilus-Paritaet (Drag impliziert Click). None wenn
+    /// noch nie geklickt oder nach inaktivem Seiten-Wechsel (Wert dann
+    /// unbrauchbar).
+    drag_press_pos: Option<usize>,
     /// Zählt aktuell offene modale Dialoge (Prompts/Alerts). Während Dialoge
     /// offen sind, darf der globale Key-Controller keine Tasten verarbeiten —
     /// sonst landet Enter o. ä. doppelt (Dialog + Listing).
@@ -282,6 +289,72 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         row.append(&name);
         row.append(&detail);
         item.set_child(Some(&row));
+
+        // Click-Gesture: merkt sich die Row-Position beim Maus-Press. Das
+        // laeuft VOR DragSource::prepare — damit kann prepare beim Drag
+        // die Mauszeile verwenden statt der Tastatur-Selection. Die
+        // Row-Position steht im qdata-Tag ROW_POS_KEY (in connect_bind
+        // mitgesetzt); kein Introspection auf interne GTK-Typen noetig
+        // (gelernt aus 18f4f96/0216006: GtkListItemWidget hat kein
+        // 'item'-Property more). Wir konsumieren den Click nicht — das
+        // SelectionModel bekommt ihn weiterhin.
+        //
+        // Controller-Zugriff haengt in einem Weak an ROW_CLICK_CONTROLLER_KEY —
+        // gesetzt NACH Controller-Init via install_row_click_gesture_in_factory.
+        let click = gtk::GestureClick::new();
+        click.set_button(1); // linke Maustaste
+        click.connect_pressed(move |gesture, _n_press, _x, _y| {
+            let Some(row) = gesture
+                .widget()
+                .and_then(|w| w.downcast::<gtk::Box>().ok())
+            else {
+                return;
+            };
+            // Controller weak aus qdata: das Rc-Objekt selbst wird ins
+            // qdata gesteckt (glib kann Weak halten). Wenn noch nicht
+            // gesetzt → kein Update.
+            let weak = unsafe { row.data::<Weak<RefCell<Controller>>>(ROW_CLICK_CONTROLLER_KEY) }
+                .map(|w| unsafe { (*w.as_ref()).clone() });
+            let Some(weak) = weak else { return; };
+            // qdata aus connect_bind lesen. Safety: wir setzen u32 selbst
+            // in connect_bind — Typ konsistent, Key eindeutig, keine
+            // Aliasing-Probleme (immutable snapshot).
+            let pos = unsafe { row.data::<u32>(ROW_POS_KEY) }
+                .map(|p| unsafe { *p.as_ref() } as usize);
+            let Some(pos) = pos else { return; };
+            let Some(ctl_lock) = weak.upgrade() else {
+                return;
+            };
+            let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                return;
+            };
+            // WICHTIG: Position ist nur verwertbar wenn die Row auf der
+            // AKTIVEN Page liegt. bind auf inaktiver (Hintergrund-)Page
+            // schreibt zwar denselben ROW_POS_KEY-Tag, aber das Position-
+            // Semantik ist anders — active_page muss mit der Row's Page
+            // matchen. Wir finden die Row's Page via Ancestor-Traversal.
+            let mut page_idx = None;
+            let mut w = row.parent();
+            while let Some(widget) = w {
+                w = widget.parent();
+                if widget.type_().name() == "GtkListView" {
+                    let tag = unsafe { widget.data::<&'static str>(PAGE_TAG_KEY) }
+                        .map(|t| unsafe { *t.as_ref() });
+                    page_idx = match tag {
+                        Some(PAGE_TAG_LEFT) => Some(0),
+                        Some(PAGE_TAG_RIGHT) => Some(1),
+                        _ => None,
+                    };
+                    break;
+                }
+            }
+            let Some(page_idx) = page_idx else { return; };
+            if page_idx != ctl.active_page {
+                return;
+            }
+            ctl.drag_press_pos = Some(pos);
+        });
+        row.add_controller(click);
     });
     factory.connect_bind(|_, object| {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
@@ -302,6 +375,13 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         else {
             return;
         };
+        // Row-Position im qdata-Tag sichern, damit der Click-Gesture sie
+        // spaeter ohne Introspection findet. `set_data` wird beim Gtk-
+        // Destroy des Rows automatisch freigegeben (g_object_set_qdata_full
+        // mit destroy-Notify, siehe glib::object::ObjectExt::set_data).
+        unsafe {
+            row.set_data(ROW_POS_KEY, item.position());
+        }
         // Kinder in Reihenfolge: marker, icon, name, detail.
         let marker = row
             .first_child()
@@ -355,7 +435,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
 
     // Zwei identische Listenflächen; beim Verzeichniswechsel wird die
     // inaktive Fläche neu befüllt und per Crossfade eingeblendet.
-    let list_pages = [build_list_page(&factory), build_list_page(&factory)];
+    let list_pages = [
+        build_list_page(&factory, PAGE_TAG_LEFT),
+        build_list_page(&factory, PAGE_TAG_RIGHT),
+    ];
     let list_stack = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(LIST_TRANSITION.as_millis() as u32)
@@ -689,6 +772,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         batch_dirty: false,
         batch_path: None,
         myself: None,
+        drag_press_pos: None,
         open_dialogs: 0,
         active_search: None,
         inline_prompt,
@@ -706,6 +790,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
+    // Click-Gesture am Row-Widget aus der Shared-Factory installieren.
+    // Wir bauen eine frische Sub-Factory, deren setup den Controller-Zugriff
+    // in einer Weak klebt — Callbacks ueber Weak, damit kein RefCell-Zyklus.
+    // Die Existierende Factory ist statisch (connect_setup ohne Controller);
+    // wir ergaenzen um connect_setup mit Controller-kontextuierter Factory.
+    // Danach okay: connect_setup wird pro Row-Widget erneut aufgerufen.
+    install_row_click_gesture_in_factory(&factory, Rc::downgrade(&controller));
+
     // Drag&Drop (Minimum-Version):
     //  - DragSource auf jeder ListPage: Drag des Cursor-Items als text/uri-list
     //    raus (Multi-Selection bewusst weggelassen).
@@ -719,28 +811,45 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         let controller_weak = Rc::downgrade(&controller);
         drag_source.connect_prepare(move |_src, _x, _y| {
             let ctl_lock = controller_weak.upgrade()?;
-            let ctl = ctl_lock.try_borrow().ok()?;
+            let mut ctl = ctl_lock.try_borrow_mut().ok()?;
             // Nur auf der aktiven Page ist Drag sinnvoll — auf der
             // inaktiven gibt es kein sichtbares Feedback und der Cursor
             // zeigt sonstwohin.
             if ctl.active_page != page_idx {
                 return None;
             }
-            // Auswahl hat Vorrang: wenn via Space/Visual Mode Eintraege
-            // markiert sind (state.selected ist nicht-leer), gehen DIE
-            // raus — nicht nur der Cursor-Eintrag. Yazi-Verhalten.
+            // Hierarchie (Nautilus-Paritaet):
+            //   1) Maus-Press auf MARKIERTER Zeile → alle Space/Visual-Marks
+            //   2) Maus-Press auf unmarkierter Zeile → nur diese Zeile
+            //      (setzt zugleich implizit den Kontext auf die Maus)
+            //   3) kein Maus-Press (nur Tastatur) → Marks, sonst Cursor
+            //
             // Achtung: `state.selected` speichert `entries`-Indizes, nicht
-            // Sicht-Positionen (direkt nutzbar ohne entry_index-Lookup).
-            let paths: Vec<std::path::PathBuf> = if ctl.state.selected.is_empty() {
-                match ctl.state.current() {
-                    Some(e) => vec![e.path.clone()],
-                    None => return None,
+            // Sicht-Positionen — press_pos (Sicht) muss per entry_index
+            // uebertragen werden.
+            let press_pos = ctl.drag_press_pos.take(); // verbrauchen
+            let paths: Vec<std::path::PathBuf> = if let Some(press_pos) = press_pos {
+                let pressed_is_marked = ctl
+                    .state
+                    .entry_index(press_pos)
+                    .is_some_and(|entries_idx| ctl.state.selected.contains(&entries_idx));
+                if pressed_is_marked {
+                    ctl.state.selected.iter()
+                        .filter_map(|&idx| ctl.state.entries.get(idx))
+                        .map(|e| e.path.clone())
+                        .collect()
+                } else {
+                    ctl.state
+                        .visible_entry(press_pos)
+                        .map(|e| vec![e.path.clone()])?
                 }
-            } else {
+            } else if !ctl.state.selected.is_empty() {
                 ctl.state.selected.iter()
                     .filter_map(|&idx| ctl.state.entries.get(idx))
                     .map(|e| e.path.clone())
                     .collect()
+            } else {
+                ctl.state.current().map(|e| vec![e.path.clone()])?
             };
             if paths.is_empty() {
                 return None;
@@ -4331,7 +4440,70 @@ impl Controller {
     }
 }
 
-fn build_list_page(factory: &gtk::SignalListItemFactory) -> ListPage {
+/// Qdata-Key auf dem [`gtk::ListView`] — speichert den Page-Index als
+/// &'static str-Tag ("0"/"1") fuer die Click-Gesture-Traversal.
+const PAGE_TAG_KEY: &str = "yzg-page-idx";
+const PAGE_TAG_LEFT: &str = "0";
+const PAGE_TAG_RIGHT: &str = "1";
+
+/// Qdata-Key auf dem Row-Widget (`gtk::Box` aus `factory.connect_setup`)
+/// — speichert `item.position()` (u32), gesetzt in `connect_bind`. Der
+/// Click-Handler liest den Wert ohne Introspection (siehe Crash-History
+/// 18f4f96/0216006 mit GtkListItemWidget).
+const ROW_POS_KEY: &str = "yzg-position";
+
+/// Qdata-Key auf dem Row-Widget fuer die Weak-RefCell<Controller>-Huge.
+/// Connect_setup laeuft bevor der Controller existiert; wir setzen den
+/// Weak nach Controller-Init via install_row_click_gesture_in_factory.
+const ROW_CLICK_CONTROLLER_KEY: &str = "yzg-row-week-ctl";
+
+/// Installiert den Controller-Weak auf alle via der Factory gebauten
+/// Row-Widgets bei Bind-Time. Wird NACH Controller-Init einmal callsen;
+/// setzt Weak auf existierende (bind,) AND kuenftige (setup_2) Rows.
+fn install_row_click_gesture_in_factory(
+    factory: &gtk::SignalListItemFactory,
+    weak: Weak<RefCell<Controller>>,
+) {
+    // --- Fuer existierende Rows: connect_bind wird direkt beim
+    // bind-time-Update geruht; wir haengen uns an via qdata-Property als
+    // bindings.
+    let weak2 = weak.clone();
+    factory.connect_bind(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(row) = item
+            .child()
+            .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+        else {
+            return;
+        };
+        unsafe {
+            row.set_data(ROW_CLICK_CONTROLLER_KEY, weak2.clone());
+        }
+    });
+    // --- Fuer Rows die nach diesem Call gebaut werden: setup_2.
+    factory.connect_setup(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(row) = item
+            .child()
+            .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+        else {
+            return;
+        };
+        unsafe {
+            row.set_data(ROW_CLICK_CONTROLLER_KEY, weak.clone());
+        }
+    });
+}
+
+/// Welche [`ListPage`] dieses Row-Widget hostet — "0" oder "1" als
+/// Tag-String (stabil). Wird in `build_list_page` an das `GtkListView`
+/// gesetzt und von der Factory-Click-Gesture via Ancestor-Traversal
+/// gelesen, um zwischen aktiver und Hintergrund-Page zu unterscheiden.
+fn build_list_page(factory: &gtk::SignalListItemFactory, tag: &'static str) -> ListPage {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::SingleSelection::new(Some(store.clone()));
     selection.set_autoselect(true);
@@ -4340,6 +4512,12 @@ fn build_list_page(factory: &gtk::SignalListItemFactory) -> ListPage {
 
     let view = gtk::ListView::new(Some(selection.clone()), Some(factory.clone()));
     view.add_css_class("navigation-sidebar");
+    // Tag-String am ListView verankern; Factory-Gesture liest spaeter.
+    // &'static str auf qdata: VALUE_PTR mit statischem String hat keine
+    // Allokation, nur Pointer-Kopie beim save/load.
+    unsafe {
+        view.set_data(PAGE_TAG_KEY, tag);
+    }
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)

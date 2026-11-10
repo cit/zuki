@@ -59,6 +59,12 @@ setzt Auto-Titel zurück.
   dem Cursor-Path. Drop rein akzeptiert `FileList` und kopiert (std::fs::copy) ins cwd.
   Bei Erfolg `load_directory(cwd)`, sonst Toast. Multi-Selection ist bewusst NICHT drin —
   nur Cursor-Eintrag.
+- **Row-Position ohne Introspection:** Kein `widget.property("item")` auf `GtkListItemWidget` —
+  das Item-Property ist in GTK4 intern bis 4.20 (siehe Crash-History 18f4f96/0216006). Statt-
+  dessen: in `factory.connect_bind` wir per `unsafe { row.set_data(KEY, position) }` die
+  Position qdata-mittig verankern, und Click-/Gesture-Handler lesen sie via
+  `unsafe { row.data::<u32>(KEY) }`. Fuer die aktive-vs-Hintergrund-Page wird am
+  `gtk::ListView` ein zusaetzlicher qdata-Tag-speicher gesetzt (PAGE_TAG_KEY "0"/"1").
 - **Smoke-Report**: `yzg-smoke: cwd=…` am Ende des Runs auf stderr. Sämtliche Keys, die
   UI-Verhalten ändern, sollten sich im Report bemerkbar machen — sonst kann man sie nicht
   smoketesten.
