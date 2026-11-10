@@ -252,37 +252,92 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     header.pack_end(&reload_button);
 
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row.set_margin_top(4);
-        row.set_margin_bottom(4);
-        row.set_margin_start(4);
-        row.set_margin_end(10);
+    // Slot des Controllers, den wir nach Controller-Init fuellen — Factory-
+    // Closures brauchen Weak-Zugriff auf den Controller, der aber erst nach
+    // den Pages/Views gebaut wird. Einmalig mit Option<Weak<..>>, spaeter
+    // gesetzt via set_factory_controller.
+    let factory_ctl: Rc<RefCell<Option<std::rc::Weak<RefCell<Controller>>>>> =
+        Rc::new(RefCell::new(None));
+    {
+        let weak_slot = factory_ctl.clone();
+        factory.connect_setup(move |_, object| {
+            let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.set_margin_top(4);
+            row.set_margin_bottom(4);
+            row.set_margin_start(4);
+            row.set_margin_end(10);
 
-        // Erster Slot: Marker für persistente Selektion. Ein festes,
-        // breites Label („●" oder leer), damit der Text nicht springt.
-        let marker = gtk::Label::new(None);
-        marker.set_width_chars(2);
-        marker.set_xalign(0.5);
-        let icon = gtk::Image::new();
-        icon.set_pixel_size(16);
-        let name = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let detail = gtk::Label::new(None);
-        detail.add_css_class("dim-label");
+            // Erster Slot: Marker für persistente Selektion. Ein festes,
+            // breites Label („●" oder leer), damit der Text nicht springt.
+            let marker = gtk::Label::new(None);
+            marker.set_width_chars(2);
+            marker.set_xalign(0.5);
+            let icon = gtk::Image::new();
+            icon.set_pixel_size(16);
+            let name = gtk::Label::builder()
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            let detail = gtk::Label::new(None);
+            detail.add_css_class("dim-label");
 
-        row.append(&marker);
-        row.append(&icon);
-        row.append(&name);
-        row.append(&detail);
-        item.set_child(Some(&row));
-    });
+            row.append(&marker);
+            row.append(&icon);
+            row.append(&name);
+            row.append(&detail);
+            item.set_child(Some(&row));
+
+            // Maus-Klick auf eine Row: Cursor der Tastatur-Selektion auf
+            // die geklickte Zeile setzen. Das ist GNOME-Standard (Nautilus
+            // macht dasselbe: Click = Select) und noetig fuer Drag&Drop
+            // Paritaet — sonst zieht ein Drag die Tastatur-Selection,
+            // nicht die Maus-getroffene Zeile. Wir lassen den Event
+            // nicht consumed, damit Selection-Model auch probiert.
+            let click = gtk::GestureClick::new();
+            click.set_button(1); // Linke Maustaste
+            let weak_slot2 = weak_slot.clone();
+            click.connect_pressed(move |gesture, _n_press, _x, _y| {
+                let Some(row_widget) = gesture.widget() else { return };
+                // row_widget ist unsere gtk::Box. Deren Elter ist das
+                // interne GtkListItemWidget, das eine GObject-Property
+                // "item" vom Typ GtkListItem traegt. Wir ziehen die via
+                // Property raus — ListItem hat dann position().
+                let mut w = Some(row_widget);
+                let mut pos: Option<u32> = None;
+                while let Some(widget) = w {
+                    w = widget.parent();
+                    // Manche Zwischen-Container: das ListItemWidget heisst
+                    // im GTK-Quelltext "GtkListItemWidget" und hat ein
+                    // 'item'-Property. Wir stossen erst drauf wenn der
+                    // Widget-Typ das Property hat.
+                    if widget.type_().name() == "GtkListItemWidget" {
+                        let item: Option<gtk::ListItem> = widget.property("item");
+                        if let Some(item) = item {
+                            pos = Some(item.position());
+                        }
+                        break;
+                    }
+                }
+                let Some(view_pos) = pos else { return };
+                let slot = weak_slot2.borrow();
+                let Some(weak) = slot.as_ref() else { return };
+                let Some(lock) = weak.upgrade() else { return };
+                let Ok(mut ctl) = lock.try_borrow_mut() else { return };
+                // Cursor setzen wie Arrow-Keys: visible_index-basiert.
+                if (view_pos as usize) < ctl.state.visible_len() {
+                    ctl.state.cursor = view_pos as usize;
+                    ctl.refresh_list();
+                    ctl.request_preview();
+                    ctl.sync_ui();
+                }
+            });
+            row.add_controller(click);
+        });
+    }
     factory.connect_bind(|_, object| {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
             return;
@@ -705,6 +760,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         next_task_seq: 1,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
+    // Factory-Closure-Slot befüllen, damit Row-Click-Handler (für
+    // Maus-Selection vor Drag) den Controller erreichen koennen.
+    *factory_ctl.borrow_mut() = Some(Rc::downgrade(&controller));
 
     // Drag&Drop (Minimum-Version):
     //  - DragSource auf jeder ListPage: Drag des Cursor-Items als text/uri-list
