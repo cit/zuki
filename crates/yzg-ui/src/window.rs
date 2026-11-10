@@ -818,36 +818,22 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             if ctl.active_page != page_idx {
                 return None;
             }
-            // Hierarchie (Nautilus-Paritaet):
-            //   1) Maus-Press auf MARKIERTER Zeile → alle Space/Visual-Marks
-            //   2) Maus-Press auf unmarkierter Zeile → nur diese Zeile
-            //      (setzt zugleich implizit den Kontext auf die Maus)
-            //   3) kein Maus-Press (nur Tastatur) → Marks, sonst Cursor
-            //
-            // Achtung: `state.selected` speichert `entries`-Indizes, nicht
-            // Sicht-Positionen — press_pos (Sicht) muss per entry_index
-            // uebertragen werden.
+            // Hierarchie (yazi-Paritaet: Marks sind DIE Auswahl):
+            //   1) Space/Visual-Marks vorhanden → IMMER alle Marks,
+            //      egal auf welcher Zeile der Drag startet. Ein Drag
+            //      aendert die bestehende Markierung nicht implizit.
+            //   2) Keine Marks + Maus-Press → die Zeile unter der Maus
+            //   3) Keine Marks + kein Maus-Press → Tastatur-Cursor
             let press_pos = ctl.drag_press_pos.take(); // verbrauchen
-            let paths: Vec<std::path::PathBuf> = if let Some(press_pos) = press_pos {
-                let pressed_is_marked = ctl
-                    .state
-                    .entry_index(press_pos)
-                    .is_some_and(|entries_idx| ctl.state.selected.contains(&entries_idx));
-                if pressed_is_marked {
-                    ctl.state.selected.iter()
-                        .filter_map(|&idx| ctl.state.entries.get(idx))
-                        .map(|e| e.path.clone())
-                        .collect()
-                } else {
-                    ctl.state
-                        .visible_entry(press_pos)
-                        .map(|e| vec![e.path.clone()])?
-                }
-            } else if !ctl.state.selected.is_empty() {
+            let paths: Vec<std::path::PathBuf> = if !ctl.state.selected.is_empty() {
                 ctl.state.selected.iter()
                     .filter_map(|&idx| ctl.state.entries.get(idx))
                     .map(|e| e.path.clone())
                     .collect()
+            } else if let Some(press_pos) = press_pos {
+                ctl.state
+                    .visible_entry(press_pos)
+                    .map(|e| vec![e.path.clone()])?
             } else {
                 ctl.state.current().map(|e| vec![e.path.clone()])?
             };
