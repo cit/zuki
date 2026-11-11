@@ -75,6 +75,11 @@ enum WorkerMsg {
     ReloadDirectory {
         path: PathBuf,
     },
+    /// FS-Watch: Datei im watched-dir wurde erstellt/geloescht/verschoben.
+    /// Controller debounced + re-loads via `Effect::ReloadCurrentDir`.
+    WatchEvent {
+        path: PathBuf,
+    },
     /// Fortschritt einer Datei-Op: `done` Einheiten von `total` fertig.
     /// Gesendet pro verarbeitetem Item (Copy/Move/Delete sind chunkweise).
     TaskProgress {
@@ -188,6 +193,22 @@ struct Controller {
     tasks_overlay: TasksOverlay,
     tasks: Vec<TaskRecord>,
     next_task_seq: u64,
+    /// Filesystem-Monitor auf dem cwd des aktiven Tabs: ruft bei
+    /// Create/Delete/Move/Change eine Debounced Reload-Dispatch an.
+    /// Wird bei jedem `load_directory` (Nav + Reload + Tab-Switch)
+    /// ersetzt; das Drop des alten Monitors stopt das Watchen
+    /// (RAII seitens gio::FileMonitor).
+    watch: Option<gio::FileMonitor>,
+    /// Debounce-Generation: Erhöht sich bei jedem Watch-Event; der
+    /// Poll prueft 150ms spaeter, ob die Generation seitdem stabil
+    /// blieb — nur dann wird ein Reload gefeuert (Event-Sturm-Guard
+    /// gegen unzaehlige fsnotify-Events bei .tar-Extract o. ae.).
+    watch_generation: u64,
+    /// FS-Watch-Reload Flag: bei in-Place Reload (Watch-Event) wollen wir
+    /// den Page-Flip vermeiden, damit ScrolledWindow-Viewport und
+    /// Cursor stabil bleiben. Wird beim Watch-Event gesetzt und in
+    /// apply_directory_batch konsumiert.
+    pending_reload_in_place: bool,
 }
 
 /// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
@@ -787,6 +808,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         tasks_overlay,
         tasks: Vec::new(),
         next_task_seq: 1,
+        watch: None,
+        watch_generation: 0,
+        pending_reload_in_place: false,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -3776,6 +3800,12 @@ impl Controller {
         if let Some(job) = self.listing_job.take() {
             job.cancel();
         }
+        // FS-Watch (re)setzen: altes Monitor per RAII droppen lassen
+        // (Drop stopt den Watcher), dann auf das neue cwd monitoren.
+        // Bei Fern-Pfaden (smb://) oder Permissions failt das — wir
+        // loggen per stdout, aber die App bleibt nutzbar (nur ohne
+        // Auto-Reload), reload-Taste bleibt der Fallback.
+        self.watch = monitor_directory(&path, self.tx.clone());
         let options = ListingOptions {
             show_hidden: self.state.show_hidden,
             sort_by: self.state.sort_by,
@@ -3981,8 +4011,14 @@ impl Controller {
             path,
             entries: converted,
         };
+        let in_place = self.pending_reload_in_place;
+        self.pending_reload_in_place = false;
         let effects = apply_event(&mut self.state, event);
-        self.refresh_list();
+        if in_place {
+            self.refresh_list_in_place();
+        } else {
+            self.refresh_list();
+        }
         self.sync_ui();
         self.request_parent_list();
         self.request_preview();
@@ -4095,6 +4131,41 @@ impl Controller {
             }
             WorkerMsg::Toast { text, error } => self.show_toast(&text, error),
             WorkerMsg::ReloadDirectory { path } => self.load_directory(path),
+            WorkerMsg::WatchEvent { path } => {
+                // Event hat sich ueber den Monitor-Callback eingefunden.
+                // Debounce: Generation erhöhen, und per timeout nach 150ms
+                // reload wenn Generation bis dahin stabil (kein neuer
+                // Event) geblieben ist. Dies fuehrt auch dann zum reload,
+                // wenn path != state.cwd ist (tab-swap) — der Reload
+                // entscheidet dann nach cwdConsistency selbst.
+                if path != self.state.cwd {
+                    return; // stale: Watch auf altem cwd
+                }
+                self.watch_generation = self.watch_generation.wrapping_add(1);
+                let gen_now = self.watch_generation;
+                let myself = self.myself_weak();
+                let cwd_clone = self.state.cwd.clone();
+                glib::timeout_add_local_once(
+                    Duration::from_millis(150),
+                    move || {
+                        let Some(ctl_lock) = myself.upgrade() else {
+                            return;
+                        };
+                        let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                            return;
+                        };
+                        if ctl.watch_generation == gen_now
+                            && ctl.state.cwd == cwd_clone
+                        {
+                            // In-Place Reload: kein Page-Flip, damit der
+                            // ScrolledWindow-Viewport (Scroll-Offset) und
+                            // die Cursor-Position stabil bleiben.
+                            ctl.pending_reload_in_place = true;
+                            ctl.load_directory(cwd_clone);
+                        }
+                    },
+                );
+            }
             WorkerMsg::TaskProgress {
                 task_id,
                 done,
@@ -4177,19 +4248,30 @@ impl Controller {
     }
 
     fn refresh_list(&mut self) {
+        self.refresh_list_inner(false);
+    }
+
+    /// In-Place-Reload ohne Page-Flip: wird vom FS-Watch benutzt. Damit
+    /// bleibt ScrolledWindow-Viewport + alphabetic-placement konsistent;
+    /// der visuelle Uebergang ist ein sofortiger Swap (kein Crossfade).
+    fn refresh_list_in_place(&mut self) {
+        self.refresh_list_inner(true);
+    }
+
+    fn refresh_list_inner(&mut self, in_place: bool) {
         let next = 1 - self.active_page;
         let had_focus = self.current_page().view.is_focus();
 
-        // Die inaktive Fläche wird unsichtbar befüllt und anschließend per
-        // Crossfade eingeblendet. So bleibt der alte Inhalt bis zum
-        // Umschaltmoment stehen.
-        //
         // Bei aktivem Filter (`state.filter_query`) liefern wir nur die
         // sichtbaren Einträge — die sichtbare Liste im UI spiegelt dann
         // genau `state.visible_indices` wider.
         self.updating.set(true);
         {
-            let page = &self.list_pages[next];
+            let page = if in_place {
+                &self.list_pages[self.active_page]
+            } else {
+                &self.list_pages[next]
+            };
             page.store.remove_all();
             if !self.state.visible_is_empty() {
                 // Beim Neuaufbau den `selected`-Flag aus AppState::selected
@@ -4214,11 +4296,17 @@ impl Controller {
         }
         self.updating.set(false);
 
-        self.active_page = next;
-        self.list_stack
-            .set_visible_child_name(LIST_PAGE_NAMES[next]);
-        if had_focus {
-            self.list_pages[next].view.grab_focus();
+        if !in_place {
+            // Original-Verhalten: Page-Flip mit Crossfade beim Nav-Switch.
+            self.active_page = next;
+            self.list_stack
+                .set_visible_child_name(LIST_PAGE_NAMES[next]);
+            if had_focus {
+                self.list_pages[next].view.grab_focus();
+            }
+        } else if had_focus {
+            // In-place: aktive Seite wurde saptic-ed, Fokus bleibt aber.
+            self.list_pages[self.active_page].view.grab_focus();
         }
         self.sync_selection();
     }
@@ -4519,8 +4607,7 @@ fn build_list_page(factory: &gtk::SignalListItemFactory, tag: &'static str) -> L
     }
 }
 
-fn open_with_default(path: &std::path::Path) -> Result<(), String> {
-    let file = gio::File::for_path(path);
+fn open_with_default(path: &std::path::Path) -> Result<(), String> {    let file = gio::File::for_path(path);
     gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>)
         .map_err(|error| error.to_string())
 }
@@ -4607,4 +4694,40 @@ fn truncate_for_display(text: &str) -> String {
     let mut out = text[..end].to_string();
     out.push_str("\n\n… preview truncated for display (see worker limits)\n");
     out
+}
+
+/// FS-Monitor fuer Auto-Reload: watcht genau ein Verzeichnis (nicht
+/// rekursiv). Bei Create/Delete/Move/Attribute-Change feuern wir ein
+/// `WorkerMsg::WatchEvent` durch den Controller-Channel; das Debounce
+/// laeuft in `Controller::on_worker_message`.
+///
+/// Fehler beim Monitoren (Netzwerk-Shares, fehlende Rechte) werden
+/// im Callback gelogst — App bleibt benutzbar, Auto-Reload fehlt
+/// einfach; der Reload-Button funktioniert weiter.
+fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileMonitor> {
+    let file = gio::File::for_path(path);
+    let monitor = file
+        .monitor_directory(gio::FileMonitorFlags::empty(), None::<&gio::Cancellable>)
+        .ok()?;
+    let path_captured = path.clone();
+    let tx_captured = tx.clone();
+    monitor.connect_changed(move |_monitor, _changed_file, _other, event| {
+        if !matches!(
+            event,
+            gio::FileMonitorEvent::Created
+                | gio::FileMonitorEvent::Deleted
+                | gio::FileMonitorEvent::Moved
+                | gio::FileMonitorEvent::Renamed
+        ) {
+            return;
+        }
+        // Pfad-Extraktion: changed_file zeigt auf die veraenderte Datei;
+        // wir melden das gemonitorverte Verzeichnis (path_captured), weil
+        // WatchEvent spaeter einen kompletten Reload ausloest — die
+        // Einzeldatei ist dafuer irrelevant.
+        let _ = tx_captured.send(WorkerMsg::WatchEvent {
+            path: path_captured.clone(),
+        });
+    });
+    Some(monitor)
 }

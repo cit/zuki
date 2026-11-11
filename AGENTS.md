@@ -59,6 +59,12 @@ setzt Auto-Titel zurück.
   dem Cursor-Path. Drop rein akzeptiert `FileList` und kopiert (std::fs::copy) ins cwd.
   Bei Erfolg `load_directory(cwd)`, sonst Toast. Multi-Selection ist bewusst NICHT drin —
   nur Cursor-Eintrag.
+- **FS-Auto-Reload:** `gio::FileMonitor::monitor_directory` auf das aktive cwd,
+  installiert in `load_directory` (RAII: alter Monitor droppt bei Tab/Nav-Wechsel).
+  Events → `WorkerMsg::WatchEvent` → 150ms Debounce via `watch_generation`
+  (Event-Sturm-Guard gegen Tar-Extract o. äe.). Filter auf Create/Delete/Move/Renamed,
+  nicht AttributeChanged (sonst chmod jede Frame). Stale-Guard ignoriert WatchEvents
+  anderer Pfade — Rennen bei schneller Tab-/Nav-Wechsel.
 - **Row-Position ohne Introspection:** Kein `widget.property("item")` auf `GtkListItemWidget` —
   das Item-Property ist in GTK4 intern bis 4.20 (siehe Crash-History 18f4f96/0216006). Statt-
   dessen: in `factory.connect_bind` wir per `unsafe { row.set_data(KEY, position) }` die
