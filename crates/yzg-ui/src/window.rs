@@ -204,6 +204,11 @@ struct Controller {
     /// blieb — nur dann wird ein Reload gefeuert (Event-Sturm-Guard
     /// gegen unzaehlige fsnotify-Events bei .tar-Extract o. ae.).
     watch_generation: u64,
+    /// FS-Watch-Reload Flag: bei in-Place Reload (Watch-Event) wollen wir
+    /// den Page-Flip vermeiden, damit ScrolledWindow-Viewport und
+    /// Cursor stabil bleiben. Wird beim Watch-Event gesetzt und in
+    /// apply_directory_batch konsumiert.
+    pending_reload_in_place: bool,
 }
 
 /// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
@@ -805,6 +810,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         next_task_seq: 1,
         watch: None,
         watch_generation: 0,
+        pending_reload_in_place: false,
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -4005,8 +4011,14 @@ impl Controller {
             path,
             entries: converted,
         };
+        let in_place = self.pending_reload_in_place;
+        self.pending_reload_in_place = false;
         let effects = apply_event(&mut self.state, event);
-        self.refresh_list();
+        if in_place {
+            self.refresh_list_in_place();
+        } else {
+            self.refresh_list();
+        }
         self.sync_ui();
         self.request_parent_list();
         self.request_preview();
@@ -4145,6 +4157,10 @@ impl Controller {
                         if ctl.watch_generation == gen_now
                             && ctl.state.cwd == cwd_clone
                         {
+                            // In-Place Reload: kein Page-Flip, damit der
+                            // ScrolledWindow-Viewport (Scroll-Offset) und
+                            // die Cursor-Position stabil bleiben.
+                            ctl.pending_reload_in_place = true;
                             ctl.load_directory(cwd_clone);
                         }
                     },
@@ -4232,19 +4248,30 @@ impl Controller {
     }
 
     fn refresh_list(&mut self) {
+        self.refresh_list_inner(false);
+    }
+
+    /// In-Place-Reload ohne Page-Flip: wird vom FS-Watch benutzt. Damit
+    /// bleibt ScrolledWindow-Viewport + alphabetic-placement konsistent;
+    /// der visuelle Uebergang ist ein sofortiger Swap (kein Crossfade).
+    fn refresh_list_in_place(&mut self) {
+        self.refresh_list_inner(true);
+    }
+
+    fn refresh_list_inner(&mut self, in_place: bool) {
         let next = 1 - self.active_page;
         let had_focus = self.current_page().view.is_focus();
 
-        // Die inaktive Fläche wird unsichtbar befüllt und anschließend per
-        // Crossfade eingeblendet. So bleibt der alte Inhalt bis zum
-        // Umschaltmoment stehen.
-        //
         // Bei aktivem Filter (`state.filter_query`) liefern wir nur die
         // sichtbaren Einträge — die sichtbare Liste im UI spiegelt dann
         // genau `state.visible_indices` wider.
         self.updating.set(true);
         {
-            let page = &self.list_pages[next];
+            let page = if in_place {
+                &self.list_pages[self.active_page]
+            } else {
+                &self.list_pages[next]
+            };
             page.store.remove_all();
             if !self.state.visible_is_empty() {
                 // Beim Neuaufbau den `selected`-Flag aus AppState::selected
@@ -4269,11 +4296,17 @@ impl Controller {
         }
         self.updating.set(false);
 
-        self.active_page = next;
-        self.list_stack
-            .set_visible_child_name(LIST_PAGE_NAMES[next]);
-        if had_focus {
-            self.list_pages[next].view.grab_focus();
+        if !in_place {
+            // Original-Verhalten: Page-Flip mit Crossfade beim Nav-Switch.
+            self.active_page = next;
+            self.list_stack
+                .set_visible_child_name(LIST_PAGE_NAMES[next]);
+            if had_focus {
+                self.list_pages[next].view.grab_focus();
+            }
+        } else if had_focus {
+            // In-place: aktive Seite wurde saptic-ed, Fokus bleibt aber.
+            self.list_pages[self.active_page].view.grab_focus();
         }
         self.sync_selection();
     }
