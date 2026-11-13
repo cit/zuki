@@ -21,6 +21,10 @@ pub(crate) enum PromptKind {
     Filter,
     /// `t r`-Tab-Rename. Kein Live-Update — erst Enter committet.
     TabRename,
+    /// `;`/`shell --interactive`: externes Kommando eintippen, Enter
+    /// führt es via `sh -c` im cwd aus. Kein Live-Update — erst
+    /// Enter committet.
+    Shell,
 }
 
 impl PromptKind {
@@ -30,6 +34,7 @@ impl PromptKind {
             PromptKind::FindPrevious => "?",
             PromptKind::Filter => "F",
             PromptKind::TabRename => "T",
+            PromptKind::Shell => "$",
         }
     }
 
@@ -38,6 +43,7 @@ impl PromptKind {
             PromptKind::FindForward | PromptKind::FindPrevious => "Find pattern …",
             PromptKind::Filter => "Filter pattern …",
             PromptKind::TabRename => "Tab name (empty = auto) …",
+            PromptKind::Shell => "shell command (empty = cancel) …",
         }
     }
 }

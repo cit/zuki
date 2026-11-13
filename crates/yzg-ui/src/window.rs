@@ -1,7 +1,7 @@
 //! Hauptfenster: Miller Columns, Preview, Statusleiste und Keymap-Controller.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
@@ -986,6 +986,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 // Rename hat kein Live-Update — der Name geht erst mit
                 // Enter in den Reducer (siehe connect_activate).
                 PromptKind::TabRename => {}
+                // Shell-Prompt hat ebenfalls kein Live-Update — erst
+                // Enter führt das eingegebene Kommando aus.
+                PromptKind::Shell => {}
             }
         });
 
@@ -1003,6 +1006,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             if this.inline_prompt_kind == PromptKind::TabRename {
                 let name = entry.text().to_string();
                 this.dispatch_noteless(Action::TabRenameCommit(name));
+            }
+            // Enter im Shell-Prompt: eingegebenes Kommando ausführen
+            // (leer = einfach schließen, nichts ausführen).
+            if this.inline_prompt_kind == PromptKind::Shell {
+                let command = entry.text().to_string();
+                if !command.trim().is_empty() {
+                    this.dispatch_noteless(Action::Shell { command });
+                }
             }
             this.inline_prompt.close();
             this.list_pages[this.active_page].view.grab_focus();
@@ -1039,6 +1050,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 // Rename-Cancel: nichts committen, nur schließen.
                 PromptKind::TabRename => {}
+                // Shell-Cancel (Esc): nichts ausführen, nur schließen.
+                PromptKind::Shell => {}
             }
             this.list_pages[this.active_page].view.grab_focus();
             glib::Propagation::Stop
@@ -1366,6 +1379,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         }
                         // Rename-Cancel im Smoke: nichts committen.
                         PromptKind::TabRename => {}
+                        // Shell-Cancel im Smoke: nichts ausführen.
+                        PromptKind::Shell => {}
                     }
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
@@ -1382,6 +1397,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     if ctl.inline_prompt_kind == PromptKind::TabRename {
                         let name = entry.text().to_string();
                         ctl.dispatch_noteless(Action::TabRenameCommit(name));
+                    }
+                    if ctl.inline_prompt_kind == PromptKind::Shell {
+                        let command = entry.text().to_string();
+                        if !command.trim().is_empty() {
+                            ctl.dispatch_noteless(Action::Shell { command });
+                        }
                     }
                     ctl.inline_prompt.close();
                     ctl.list_pages[ctl.active_page].view.grab_focus();
@@ -2125,6 +2146,12 @@ impl Controller {
                 self.inline_prompt
                     .open_with_initial(PromptKind::TabRename, &current);
             }
+            Effect::ShellPrompt => {
+                // Yazi `;`/`shell --interactive`: `>`-Prompt öffnen;
+                // Enter committet den Text als `Action::Shell`.
+                self.inline_prompt_kind = PromptKind::Shell;
+                self.inline_prompt.open(PromptKind::Shell);
+            }
             Effect::TasksOverlay => {
                 self.tasks_overlay.open();
                 self.render_tasks();
@@ -2132,6 +2159,19 @@ impl Controller {
             Effect::SearchOverlay { by_content } => {
                 self.open_search_prompt(by_content);
             }
+            // Yazi-`spawn`: externes Kommando im cwd ausführen. Detached —
+            // yzg blockiert nicht und wartet nicht (yazi `spawn` ist auch
+            // fire-and-forget; nur `shell --block` wartet, das haben wir
+            // bewusst nicht). Platzhalter: PWD (cwd, wird zusätzlich als
+            // Arbeitsverzeichnis gesetzt), SELECTED (markierte Pfade,
+            // einzeln Shell-quoted, leer wenn keine), CURRENT
+            // (Cursor-Datei, Shell-quoted; leer wenn Verzeichnis).
+            Effect::Shell {
+                command,
+                cwd,
+                selected,
+                current,
+            } => self.run_shell_command(&command, &cwd, &selected, current.as_deref()),
             // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
             Effect::ZoxideTrack { path } => {
                 // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
@@ -4536,6 +4576,64 @@ impl Controller {
             .build();
         self.toast_overlay.add_toast(toast);
     }
+
+    /// Führt ein externes Kommando (yazi-`spawn`) detached via `sh -c`
+    /// aus. Die `sh`-Umwelt bekommt:
+    /// - `PWD`/`CWD` = aktives cwd (zusaetzlich als Arbeitsverzeichnis)
+    /// - `SELECTED` = markierte Pfade, shell-quoted (leer wenn keine)
+    /// - `CURRENT` = Cursor-Pfad, shell-quoted (leer wenn Verzeichnis)
+    ///
+    /// `Command::spawn` laesst die `sh` ohne Warten zurueck; sie wird
+    /// beim yzg-Exit nicht mitgewartet. Stdout/Err/In landen in
+    /// `/dev/null`, damit z. B. `kitty`-Spawns keine Pipe-Blocks
+    /// erzeugen.
+    fn run_shell_command(
+        &mut self,
+        command: &str,
+        cwd: &Path,
+        selected: &[PathBuf],
+        current: Option<&Path>,
+    ) {
+        let selected_quoted: Vec<String> =
+            selected.iter().map(|p| shell_quote(p.to_string_lossy().as_ref())).collect();
+        let current_quoted = current.map(|p| shell_quote(p.to_string_lossy().as_ref()));
+        let child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .current_dir(cwd)
+            .env("CWD", cwd.as_os_str())
+            .env("SELECTED", selected_quoted.join(" "))
+            .env("CURRENT", current_quoted.unwrap_or_default())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match child {
+            Ok(_) => {}
+            Err(error) => {
+                let message = format!("spawn fehlgeschlagen: {error}");
+                self.show_toast(&message, true);
+            }
+        }
+    }
+}
+
+/// POSIX-einzel-quote: wickelt `value` in `'...'` und escapt eingebettete
+/// `'` als `'\''` — die einzige Shell-sichere Variante, die keine
+/// Interpretation durch `sh -c` anstoesst. Yazi macht es identisch
+/// (s. `quote` in yazi-core/src/fm/tasks/).
+fn shell_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for c in value.chars() {
+        if c == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// Qdata-Key auf dem [`gtk::ListView`] — speichert den Page-Index als
