@@ -1472,13 +1472,14 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
             columns,
             self.state.entries.len(),
             self.state.visible_len(),
+            self.current_page().scroll.vadjustment().value(),
             self.state.filter_query.as_deref().unwrap_or(""),
             self.state.cursor,
             selected,
@@ -4255,7 +4256,30 @@ impl Controller {
     /// bleibt ScrolledWindow-Viewport + alphabetic-placement konsistent;
     /// der visuelle Uebergang ist ein sofortiger Swap (kein Crossfade).
     fn refresh_list_in_place(&mut self) {
+        // Viewport-Offset VOR dem Rebuild merken: `store.remove_all()`
+        // kollabiert die Listenhoehze auf 0, der ScrolledWindow-Adjustment
+        // wird darauf geclamped auf 0 — ohne Wiederherstellung bleibt
+        // die Ansicht nach einem FS-Watch-Reload oben.
+        let page = &self.list_pages[self.active_page];
+        let vadj = page.scroll.vadjustment();
+        let offset = vadj.value();
         self.refresh_list_inner(true);
+        // Wiederherstellung asynchron: die Zeilen-Heights (und damit
+        // `upper`) sind erst nach dem naechsten Layout-Zyklus gemessen.
+        // Wir pollen per 16ms-Timeout, bis der Inhalt wieder hoehe genug
+        // ist (oder ~200ms verstrichen), dann set_value(offset).
+        // Ohne Polling wuerde set_value() sofort auf 0 geclamped.
+        let mut tries = 0u32;
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            tries += 1;
+            let max = (vadj.upper() - vadj.page_size()).max(0.0);
+            if offset <= max || tries >= 12 {
+                vadj.set_value(offset.min(max));
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     fn refresh_list_inner(&mut self, in_place: bool) {
