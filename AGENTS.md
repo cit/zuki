@@ -9,7 +9,7 @@ sollten.
 
 ```bash
 cargo build              # dev-Binary
-cargo test --workspace   # ~143 Tests sind der Gate
+cargo test --workspace   # ~148 Tests sind der Gate
 cargo clippy --workspace
 ./target/debug/yzg --path /irgendwo
 
@@ -59,6 +59,15 @@ setzt Auto-Titel zurück.
   dem Cursor-Path. Drop rein akzeptiert `FileList` und kopiert (std::fs::copy) ins cwd.
   Bei Erfolg `load_directory(cwd)`, sonst Toast. Multi-Selection ist bewusst NICHT drin —
   nur Cursor-Eintrag.
+- **Externe Kommandos (`spawn`/`shell`):** Keymap-Aktionen `spawn <cmd>` und
+  `shell [flags] <cmd>` laufen über den **ROHEN run-String** (`yzg_config::Action.raw`),
+  weil der Tokenizer Quotes/`$VARS` entquott. `map_action` bekommt den rohen String
+  NICHT (4-Args-Signatur, 9 Tests) — `spawn`/`shell` werden in `actions_from_binding`
+  separat gehandhabt. Reducer löst Platzhalter auf (CWD/PWD, SELECTED, CURRENT),
+  UI führt detached `sh -c` aus (`run_shell_command` + `shell_quote`). Flags
+  `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` werden gefiltert,
+  v1 alles detached; bloßes `shell`/`--interactive` → `$`-Inline-Prompt
+  (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
 - **FS-Auto-Reload:** `gio::FileMonitor::monitor_directory` auf das aktive cwd,
   installiert in `load_directory` (RAII: alter Monitor droppt bei Tab/Nav-Wechsel).
   Events → `WorkerMsg::WatchEvent` → 150ms Debounce via `watch_generation`
@@ -116,4 +125,4 @@ Jede Änderung MIT Unit-Tests. UI-Verhalten **immer** zusätzlich durch einen Sm
 auf stderr verifizieren (`yzg-smoke:`-Zeile). Smoke nur unter `xvfb-run`, keine fremden
 yzg-Prozesse des Users killen.
 
-Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 143).
+Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 148).
