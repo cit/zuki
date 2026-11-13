@@ -137,6 +137,22 @@ pub enum Action {
     Filter {
         query: Option<String>,
     },
+    /// Externes Kommando aus der Keymap ausführen (yazi `spawn`).
+    /// `command` ist der verbliebene Teil der `run`-Zeile (ohne `spawn`),
+    /// z. B. `kitty --start-directory "$PWD"`. Die UI führt es via
+    /// `sh -c` im aktiven cwd aus, mit den Umgebungsvariablen
+    /// `PWD` (aktuelles cwd), `SELECTED` (markierte Pfade,
+    /// shell-quoted, leer wenn keine) und `CURRENT` (Cursor-Pfad,
+    /// shell-quoted, leer wenn keine Datei). Nicht blockierend: das
+    /// Kind wird detached.
+    Shell {
+        command: String,
+    },
+    /// Interaktives Shell-Prompt (yazi `;`/`shell --interactive`): die
+    /// UI öffnet den Inline-Prompt (`>`), der eingegebene Text wird
+    /// beim Enter als `Action::Shell` mit `command = eingegebener Text`
+    /// ausgeführt.
+    ShellPrompt,
     Quit,
 }
 
@@ -210,6 +226,22 @@ pub enum Effect {
     SearchOverlay {
         by_content: bool,
     },
+    /// Externes Kommando ausführen (yazi `spawn`-Binding). Die UI führt
+    /// `sh -c command` detached im `cwd` aus und setzt die
+    /// Umgebungsvariablen PWD (cwd), SELECTED (markierte Pfade,
+    /// Shell-quoted) und CURRENT (Cursor-Pfad, Shell-quoted; leer wenn
+    /// keine Datei). Fehler (sh nicht erreichbar, Command nicht
+    /// gefunden) landen in einem Toast.
+    Shell {
+        command: String,
+        cwd: PathBuf,
+        selected: Vec<PathBuf>,
+        current: Option<PathBuf>,
+    },
+    /// Aufforderung an die UI, das interaktive Shell-Prompt (`>`-Inline-
+    /// Prompt) zu öffnen. Enter übernimmt den eingegebenen Text als
+    /// `Action::Shell` (yazi `;` / `shell --interactive`).
+    ShellPrompt,
     Quit,
 }
 
@@ -222,6 +254,42 @@ pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) 
     let mut out = Vec::new();
     for action in &binding.actions {
         if action.name == "noop" {
+            continue;
+        }
+        // `spawn` wird separat gehandhabt: er braucht den ROHEN Run-String
+        // (Quotes, `$VARS`), nicht die tokenisierte Arg-Liste.
+        if action.name == "spawn" {
+            if let Some(shell) = action.raw.trim().strip_prefix("spawn") {
+                let command = shell.trim();
+                if !command.is_empty() {
+                    out.push(Action::Shell {
+                        command: command.to_string(),
+                    });
+                }
+            }
+            continue;
+        }
+        // `shell` wie `spawn`: braucht den ROHEN String (Quotes, $VARS).
+        // `shell --interactive` (yazi `;`) öffnet den Prompt;
+        // `shell --orphan/--confirm <cmd>` führt <cmd> detached aus
+        // (Flags werden gefiltert, der Rest ist das Kommando).
+        if action.name == "shell" {
+            let rest = action.raw.trim().strip_prefix("shell").unwrap_or("").trim();
+            let command = rest
+                .split_whitespace()
+                .filter(|t| {
+                    !matches!(
+                        *t,
+                        "--orphan" | "--confirm" | "--block" | "--no-args" | "--interactive"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if command.is_empty() {
+                out.push(Action::ShellPrompt);
+            } else {
+                out.push(Action::Shell { command });
+            }
             continue;
         }
         if let Some(mapped) = map_action(&action.name, &action.args, cwd, home) {
@@ -424,11 +492,77 @@ mod tests {
                 .map(|(name, args)| YaziAction {
                     name: (*name).to_string(),
                     args: args.iter().map(|arg| (*arg).to_string()).collect(),
+                    raw: if args.is_empty() {
+                        (*name).to_string()
+                    } else {
+                        format!("{name} {}", args.join(" "))
+                    },
                 })
                 .collect(),
             desc: None,
             source: BindingSource::Preset,
         }
+    }
+
+    #[test]
+    fn maps_spawn_to_shell_with_raw_command() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        let spawn = |run: &str| {
+            let action = yzg_config::Action::parse(run).unwrap();
+            let mut binding = binding(&[("noop", &[])]);
+            // Den Noop durch den geparsten Spawn-Action ersetzen; `raw`
+            // trägt die Original-Run-Zeile (Quotes, $VARS) — das ist
+            // der entscheidende Unterschied zur Token-Ansicht.
+            binding.actions = vec![action];
+            actions_from_binding(&binding, cwd, Some(home))
+        };
+        assert_eq!(
+            spawn(r#"spawn kitty --start-directory "$PWD""#),
+            [Action::Shell {
+                command: r#"kitty --start-directory "$PWD""#.to_string()
+            }]
+        );
+        // Platzhalter für Selektion: `$SELECTED`/`$CURRENT` bleiben
+        // unverändert im String (die Shell expandiert sie).
+        assert_eq!(
+            spawn(r#"spawn echo "$SELECTED" "$CURRENT""#),
+            [Action::Shell {
+                command: r#"echo "$SELECTED" "$CURRENT""#.to_string()
+            }]
+        );
+        // Leeres spawn (nur Name) → kein Action.
+        assert_eq!(spawn("spawn"), []);
+    }
+
+    #[test]
+    fn maps_shell_binding_to_shell_or_prompt() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        let shell = |run: &str| {
+            let action = yzg_config::Action::parse(run).unwrap();
+            let mut binding = binding(&[("noop", &[])]);
+            // `raw` trägt die Original-Run-Zeile — für `shell` ebenso
+            // entscheidend wie für `spawn` (Quotes, $VARS).
+            binding.actions = vec![action];
+            actions_from_binding(&binding, cwd, Some(home))
+        };
+        // yazi `T`-Binding aus der User-Keymap: Flags werden gefiltert,
+        // der Rest ist das Kommando für `sh -c`.
+        assert_eq!(
+            shell("shell --orphan --confirm kitty"),
+            [Action::Shell { command: "kitty".to_string() }]
+        );
+        // Bloßes `shell` (yazi `;` = `shell --interactive`) → Prompt.
+        assert_eq!(shell("shell"), [Action::ShellPrompt]);
+        assert_eq!(shell("shell --interactive"), [Action::ShellPrompt]);
+        // Kommando mit internen Quotes: der rohe Rest bleibt 1:1 erhalten.
+        assert_eq!(
+            shell(r#"shell --orphan sh -c 'echo "$PWD"'"#),
+            [Action::Shell {
+                command: r#"sh -c 'echo "$PWD"'"#.to_string()
+            }]
+        );
     }
 
     #[test]

@@ -527,6 +527,31 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info(format!("Open {name} with …"));
             vec![Effect::OpenInteractive { path }]
         }
+        Action::Shell { command } => {
+            // Yazi-`spawn`-Semantik: Platzhalter (PWD, SELECTED, CURRENT)
+            // werden hier aufgelöst, die eigentliche Ausführung (sh -c,
+            // detached) ist eine UI-Effect — yzg-core bleibt rein.
+            // SELECTED: markierte Pfade (marks/Visual/Cursor — focused_paths).
+            // CURRENT: Cursor-Datei, wenn der Cursor auf einer Datei
+            // steht (yazi: `$CURRENT` ist leer bei Verzeichnis-Cursor).
+            let cwd = state.cwd.clone();
+            let selected = state.focused_paths();
+            let current = state.current().filter(|e| !e.is_dir()).map(|e| e.path.clone());
+            state.status = Status::Info(format!("$ {command}"));
+            vec![Effect::Shell {
+                command,
+                cwd,
+                selected,
+                current,
+            }]
+        }
+        Action::ShellPrompt => {
+            // Yazi `;`/`shell --interactive`: die UI öffnet den
+            // `>`-Inline-Prompt; Enter committet den eingegebenen Text
+            // als `Action::Shell` (siehe UI-Effect).
+            state.status = Status::Info("shell".to_string());
+            vec![Effect::ShellPrompt]
+        }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
             // Beim Verlassen (h) soll im Elternverzeichnis genau der Ordner
@@ -1193,6 +1218,7 @@ mod tests {
             actions: vec![yzg_config::Action {
                 name: "tasks:show".to_string(),
                 args: vec![],
+                raw: "tasks:show".to_string(),
             }],
             desc: None,
             source: yzg_config::BindingSource::Preset,
@@ -1951,10 +1977,12 @@ mod tests {
                 yzg_config::Action {
                     name: "toggle".into(),
                     args: Vec::new(),
+                    raw: "toggle".into(),
                 },
                 yzg_config::Action {
                     name: "arrow".into(),
                     args: vec!["1".into()],
+                    raw: "arrow 1".into(),
                 },
             ],
             desc: None,
@@ -2093,6 +2121,61 @@ mod tests {
         assert!(paths.iter().any(|p| p.ends_with("d")));
         assert!(!paths.iter().any(|p| p.ends_with("b")));
         assert!(!paths.iter().any(|p| p.ends_with("c")));
+    }
+
+    #[test]
+    fn shell_action_resolves_placeholders_into_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b", false), entry("sub", true)],
+        );
+        // Cursor auf `b` (Datei) → CURRENT = b. Kein Mark → SELECTED = Cursor.
+        state.select(1);
+        let effects = reduce(&mut state, Action::Shell { command: "kitty".into() });
+        assert_eq!(
+            effects,
+            vec![Effect::Shell {
+                command: "kitty".into(),
+                cwd: PathBuf::from("/work"),
+                selected: vec![PathBuf::from("/work/b")],
+                current: Some(PathBuf::from("/work/b")),
+            }]
+        );
+        assert!(matches!(state.status, Status::Info(ref s) if s == "$ kitty"));
+    }
+
+    #[test]
+    fn shell_action_with_marks_uses_selected_paths() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b", false), entry("sub", true)],
+        );
+        // Marks a+b, Cursor auf dem Verzeichnis `sub` → CURRENT bleibt leer.
+        state.selected.insert(0);
+        state.selected.insert(1);
+        state.select(2);
+        let effects = reduce(&mut state, Action::Shell { command: "ls".into() });
+        assert_eq!(
+            effects,
+            vec![Effect::Shell {
+                command: "ls".into(),
+                cwd: PathBuf::from("/work"),
+                selected: vec![PathBuf::from("/work/a"), PathBuf::from("/work/b")],
+                current: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn shell_prompt_action_emits_prompt_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        let effects = reduce(&mut state, Action::ShellPrompt);
+        assert_eq!(effects, vec![Effect::ShellPrompt]);
+        assert!(matches!(state.status, Status::Info(ref s) if s == "shell"));
     }
 
     #[test]
