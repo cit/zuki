@@ -1,263 +1,264 @@
-# Spike-Report: Preview-Backends
+# Spike Report: Preview Backends
 
-- **Meilenstein:** M0
-- **Datum:** 2026-11-05
-- **Status:** abgeschlossen (mit einer Lizenz-Entscheidung, siehe §7)
-- **Code:** [`spikes/preview-backend/`](../spikes/preview-backend/) (Wegwerf-Code)
-- **Frage:** Tragen GtkSourceView, `GdkTexture`, Poppler, libarchive und
-  GStreamer die Preview-Pipeline aus [PLAN §3.8](PLAN.md), und welche
-  Ladezeiten, Speicherkosten und Lizenzgrenzen ergeben sich?
+- **Milestone:** M0
+- **Date:** 2026-11-05
+- **Status:** completed (with one license decision, see §7)
+- **Code:** [`spikes/preview-backend/`](../spikes/preview-backend/) (throwaway code)
+- **Question:** Do GtkSourceView, `GdkTexture`, Poppler, libarchive and
+  GStreamer carry the preview pipeline from [PLAN §3.8](PLAN.md), and which
+  load times, memory costs and license limits result?
 
-## 1. Aufbau
+## 1. Setup
 
-Ein GTK4-Harness lädt genau eine Vorschau, zeigt sie in einem Fenster und
-protokolliert Ladezeit, First Tick und RSS. Danach beendet er sich selbst
-(`--hold` hält das Fenster offen). Fünf Backends:
+A GTK4 harness loads exactly one preview, shows it in a window, and
+logs load time, first tick and RSS. It then terminates itself
+(`--hold` keeps the window open). Five backends:
 
-| Backend | Umsetzung im Spike | Gemessene Größe |
+| Backend | Implementation in the spike | Measured size |
 |---|---|---|
-| Text | `sourceview5` 0.11 (GtkSourceView 5) | `set_text` + Syntax-Highlighting |
-| Bild | `GdkTexture::from_filename`, optional `GdkPixbuf` mit Zielgröße | Decode + Upload |
-| PDF | `poppler-rs` 0.26 → `cairo::ImageSurface` → `MemoryTexture` | Open + Seitenrender |
-| Archiv | `libarchive2` 0.2 (`ReadArchive::next_entry`) | Listing ohne Extraktion |
-| Video | GStreamer 0.25 (`playbin` + `videoconvert` + `appsink`) | erster Frame, 1080p |
+| Text | `sourceview5` 0.11 (GtkSourceView 5) | `set_text` + syntax highlighting |
+| Image | `GdkTexture::from_filename`, optionally `GdkPixbuf` with target size | Decode + Upload |
+| PDF | `poppler-rs` 0.26 → `cairo::ImageSurface` → `MemoryTexture` | Open + page render |
+| Archive | `libarchive2` 0.2 (`ReadArchive::next_entry`) | Listing without extraction |
+| Video | GStreamer 0.25 (`playbin` + `videoconvert` + `appsink`) | first frame, 1080p |
 
-Fixtures werden mit [`fixtures/generate.sh`](../spikes/preview-backend/fixtures/generate.sh)
-reproduzierbar erzeugt (nicht eingecheckt):
+Fixtures are generated reproducibly with
+[`fixtures/generate.sh`](../spikes/preview-backend/fixtures/generate.sh)
+(not checked in):
 
-| Fixture | Größe | Zweck |
+| Fixture | Size | Purpose |
 |---|---:|---|
-| `image-6000x4000.jpg` | 1,3 MiB | 24-MP-Foto, Baseline-JPEG |
-| `image-8000x6000.png` | 538 KiB | 48-MP-PNG, Worst Case für Decode/RAM |
-| `document-120p.pdf` | 146 KiB | 120 Seiten mit Text und Vektoren |
-| `archive-20000.zip` | 3,0 MiB | 20.000 Einträge, deflate |
-| `archive-20000.tar.gz` | 498 KiB | 20.000 Einträge, gzip |
-| `archive-2000.7z` | 6,2 KiB | 2.050 Einträge (inkl. Verzeichnisse) |
+| `image-6000x4000.jpg` | 1.3 MiB | 24 MP photo, baseline JPEG |
+| `image-8000x6000.png` | 538 KiB | 48 MP PNG, worst case for Decode/RAM |
+| `document-120p.pdf` | 146 KiB | 120 pages with text and vectors |
+| `archive-20000.zip` | 3.0 MiB | 20,000 entries, deflate |
+| `archive-20000.tar.gz` | 498 KiB | 20,000 entries, gzip |
+| `archive-2000.7z` | 6.2 KiB | 2,050 entries (incl. directories) |
 | `video-1080p.mp4` | 14 MiB | 20 s H.264, 30 fps |
 
-## 2. Messmethodik
+## 2. Measurement methodology
 
-- **Median aus drei Läufen** je Fall und Sitzung.
-- **Wayland:** nativer Sway-Session (`GDK_BACKEND=wayland`).
-- **X11:** `xvfb-run -a env GDK_BACKEND=x11` (Headless-Vergleich).
-- **`load_ms`:** Zeit um den Backend-Aufbau inkl. Decode/Render, ohne
-  Fenster-Present.
-- **`first_tick_ms`:** ab Prozessstart bis zum ersten Frame-Callback; enthält
-  GTK-Init, Fensteraufbau und Present.
-- **`rss_mib`:** `VmRSS` aus `/proc/self/status` im ersten Frame.
-- **Umgebung:** AMD Ryzen 7 PRO 7840U (16 Threads), 29 GiB RAM, Linux 7.2.14,
+- **Median of three runs** per case and session.
+- **Wayland:** native Sway session (`GDK_BACKEND=wayland`).
+- **X11:** `xvfb-run -a env GDK_BACKEND=x11` (headless comparison).
+- **`load_ms`:** time around the backend setup incl. Decode/Render, without
+  window present.
+- **`first_tick_ms`:** from process start until the first frame callback;
+  includes GTK init, window build and present.
+- **`rss_mib`:** `VmRSS` from `/proc/self/status` in the first frame.
+- **Environment:** AMD Ryzen 7 PRO 7840U (16 threads), 29 GiB RAM, Linux 7.2.14,
   SwayFX 0.6, GTK 4.24.1, GtkSourceView 5.22.0, Poppler-GLib 26.10.0,
   libarchive 3.8.11, GStreamer 1.28.8, Rust 1.95.
-- **Einschränkungen:** synthetische Fixtures, keine GPU-Zeitmessung, kein
-  Warm-Cache-Tuning, kein Speicherprofiling über RSS hinaus. RSS enthält den
-  GTK-Grundverbrauch (siehe Baseline).
+- **Limitations:** synthetic fixtures, no GPU timing, no
+  warm-cache tuning, no memory profiling beyond RSS. RSS contains the
+  GTK baseline consumption (see Baseline).
 
-## 3. Baseline (leeres Fenster)
+## 3. Baseline (empty window)
 
-| Sitzung | `load_ms` | `first_tick_ms` | RSS |
+| Session | `load_ms` | `first_tick_ms` | RSS |
 |---|---:|---:|---:|
-| Wayland | 0,1 | 63,5 | 86,6 MiB |
-| X11 (Xvfb) | 0,1 | 76,3 | 108,1 MiB |
+| Wayland | 0.1 | 63.5 | 86.6 MiB |
+| X11 (Xvfb) | 0.1 | 76.3 | 108.1 MiB |
 
-Die Baseline ist die Referenz für alle folgenden Werte: Der X11-Stack kostet
-unter Xvfb rund 13 ms mehr Startzeit und 21 MiB mehr RSS. Die Differenz ist
-ein Umgebungsartefakt (Xlib/Xvfb), kein Backend-Effekt.
+The baseline is the reference for all following values: the X11 stack costs
+about 13 ms more start time and 21 MiB more RSS under Xvfb. The difference
+is an environment artifact (Xlib/Xvfb), not a backend effect.
 
-## 4. Ergebnisse
+## 4. Results
 
 ### 4.1 Text (GtkSourceView)
 
-| Fall | `load_ms` | davon `set_text` | `first_tick_ms` | RSS |
+| Case | `load_ms` | of which `set_text` | `first_tick_ms` | RSS |
 |---|---:|---:|---:|---:|
-| 1 MiB, ohne HL | 11,3 | 7,0 | 86,4 | 99,5 MiB |
-| 10 MiB, ohne HL | 97,4 | 87,2 | 190,4 | 122,8 MiB |
-| 50 MiB, ohne HL | 409,1 | 379,3 | 514,7 | 228,8 MiB |
-| 100 MiB, ohne HL | 849,1 | 792,9 | 975,8 | 358,9 MiB |
-| 10 MiB, mit HL | 101,6 | 84,5 | 205,7 | 125,4 MiB |
-| 50 MiB, mit HL | 431,6 | 394,5 | 561,5 | 231,5 MiB |
+| 1 MiB, without HL | 11.3 | 7.0 | 86.4 | 99.5 MiB |
+| 10 MiB, without HL | 97.4 | 87.2 | 190.4 | 122.8 MiB |
+| 50 MiB, without HL | 409.1 | 379.3 | 514.7 | 228.8 MiB |
+| 100 MiB, without HL | 849.1 | 792.9 | 975.8 | 358.9 MiB |
+| 10 MiB, with HL | 101.6 | 84.5 | 205.7 | 125.4 MiB |
+| 50 MiB, with HL | 431.6 | 394.5 | 561.5 | 231.5 MiB |
 
-- Das Setzen des Buffers kostet **~8,5 ms pro MiB** und läuft synchron im
-  UI-Thread.
-- Der RSS-Bedarf wächst für große Dateien auf **~2,7–2,9× der Dateigröße**
-  (100 MiB Text → 359 MiB RSS).
-- Syntax-Highlighting verteuert 10 MiB nur um ~4 ms im Ladevorgang; der
-  GtkSourceView-Highlighter arbeitet offenbar lazy. Bei 50 MiB sind es ~15 ms.
-- X11 zeigt keine relevanten Laufzeitunterschiede (10 MiB: 93,8 ms / 187,3 ms),
-  aber rund 16 MiB mehr RSS (138,8 MiB) durch den Xlib-/Xvfb-Stack.
-- **Folgerung:** 1–10 MiB sind unkritisch. Für große Dateien braucht das
-  Produkt ein Dateigrößenlimit (Default 16 MiB, konfigurierbar), Laden in
-  Chunks mit Idle-Priorität und einen sichtbaren „gekürzt“-Hinweis. Ein
-  100-MiB-Buffer im UI-Thread verletzt das 8-ms-Frame-Budget deutlich.
+- Setting the buffer costs **~8.5 ms per MiB** and runs synchronously in the
+  UI thread.
+- The RSS requirement grows for large files to **~2.7–2.9× the file size**
+  (100 MiB text → 359 MiB RSS).
+- Syntax highlighting makes 10 MiB only ~4 ms more expensive in the load;
+  the GtkSourceView highlighter apparently works lazily. At 50 MiB it is ~15 ms.
+- X11 shows no relevant runtime differences (10 MiB: 93.8 ms / 187.3 ms),
+  but about 16 MiB more RSS (138.8 MiB) due to the Xlib/Xvfb stack.
+- **Conclusion:** 1–10 MiB are not critical. For large files the
+  product needs a file size limit (default 16 MiB, configurable), loading
+  in chunks with idle priority and a visible "truncated" notice. A
+  100 MiB buffer in the UI thread clearly violates the 8 ms frame budget.
 
-### 4.2 Bilder
+### 4.2 Images
 
-| Fall | Decode | `load_ms` | `first_tick_ms` | RSS | Pixel |
+| Case | Decode | `load_ms` | `first_tick_ms` | RSS | Pixels |
 |---|---:|---:|---:|---:|---|
-| JPEG 6000×4000 | 29,9 | 30,0 | 95,7 | 156,0 MiB | 91,6 MiB dekodiert |
-| PNG 8000×6000 | 1053,3 | 1053,4 | 1124,6 | 453,0 MiB | 183,1 MiB dekodiert |
+| JPEG 6000×4000 | 29.9 | 30.0 | 95.7 | 156.0 MiB | 91.6 MiB decoded |
+| PNG 8000×6000 | 1053.3 | 1053.4 | 1124.6 | 453.0 MiB | 183.1 MiB decoded |
 
-Downscale über `GdkPixbuf::from_file_at_scale` (Wayland, Median aus 3):
+Downscale via `GdkPixbuf::from_file_at_scale` (Wayland, median of 3):
 
-| Fall | Ziel | Decode | RSS | Ergebnis |
+| Case | Target | Decode | RSS | Result |
 |---|---|---:|---:|---|
-| JPEG 6000×4000 | max. 1920 | 193,9 | 98,6 MiB | 1920×1280 |
-| JPEG 6000×4000 | max. 3840 | 256,8 | 120,0 MiB | 3840×2560 |
-| PNG 8000×6000 | max. 1920 | 774,5 | 103,0 MiB | 1920×1440 |
-| PNG 8000×6000 | max. 3840 | 903,9 | 134,6 MiB | 3840×2880 |
+| JPEG 6000×4000 | max. 1920 | 193.9 | 98.6 MiB | 1920×1280 |
+| JPEG 6000×4000 | max. 3840 | 256.8 | 120.0 MiB | 3840×2560 |
+| PNG 8000×6000 | max. 1920 | 774.5 | 103.0 MiB | 1920×1440 |
+| PNG 8000×6000 | max. 3840 | 903.9 | 134.6 MiB | 3840×2880 |
 
-- Das JPEG ist mit **30 ms** sehr schnell; das 48-MP-PNG braucht **1,05 s**
-  und **453 MiB RSS**. Ohne Downscale ist das der größte Speicherposten im
-  Spike.
-- Skaliertes Laden senkt den RSS des PNG auf **103 MiB** (−77 %), kostet aber
-  weiterhin ~775 ms, weil GdkPixbuf zuerst voll dekodiert und danach skaliert.
-- Beim JPEG ist `GdkTexture::from_filename` **schneller** als der
-  Pixbuf-Downscale-Pfad (30 ms vs. 194 ms), vermutlich wegen optimierter
-  JPEG-Dekodierung im GDK-Pfad und eines zusätzlichen Skalierungsschritts.
-- **Folgerung:** Decode grundsätzlich in einen Worker außerhalb des
-  UI-Threads. Für die Anzeige eine Pixel-/Byte-Budget-Grenze setzen
-  (z. B. 40 MP) und darüber herunterskalieren; die Strategie muss pro Format
-  gemessen werden, nicht pauschal. Ein Pixel-Budget von 40 MP hätte das
-  48-MP-PNG auf 3840×2880 reduziert (135 MiB RSS, 904 ms).
+- The JPEG is very fast at **30 ms**; the 48 MP PNG needs **1.05 s**
+  and **453 MiB RSS**. Without downscaling that is the largest memory item
+  in the spike.
+- Scaled loading reduces the PNG's RSS to **103 MiB** (−77 %), but still
+  costs ~775 ms, because GdkPixbuf first decodes fully and then scales.
+- For the JPEG, `GdkTexture::from_filename` is **faster** than the
+  Pixbuf downscale path (30 ms vs. 194 ms), presumably because of
+  optimized JPEG decoding in the GDK path and an additional scaling step.
+- **Conclusion:** Decode fundamentally in a worker outside the
+  UI thread. For display, set a pixel/byte budget limit
+  (e.g. 40 MP) and downscale above it; the strategy has to be measured per format,
+  not uniformly. A pixel budget of 40 MP would have reduced
+  the 48 MP PNG to 3840×2880 (135 MiB RSS, 904 ms).
 
 ### 4.3 PDF (Poppler)
 
-| Fall | `load_ms` | Open | Render | `first_tick_ms` | RSS | Pixel |
+| Case | `load_ms` | Open | Render | `first_tick_ms` | RSS | Pixels |
 |---|---:|---:|---:|---:|---:|---|
-| Seite 1, Scale 1,5 | 8,3 | 0,9 | 7,0 | 72,5 | 96,1 MiB | 893×1263 |
-| Seite 60, Scale 1,5 | 10,0 | 0,9 | 8,1 | 73,1 | 96,1 MiB | 893×1263 |
-| Seite 1, Scale 3,0 | 13,0 | 0,9 | 11,3 | 76,9 | 109,1 MiB | 1786×2526 |
+| Page 1, Scale 1.5 | 8.3 | 0.9 | 7.0 | 72.5 | 96.1 MiB | 893×1263 |
+| Page 60, Scale 1.5 | 10.0 | 0.9 | 8.1 | 73.1 | 96.1 MiB | 893×1263 |
+| Page 1, Scale 3.0 | 13.0 | 0.9 | 11.3 | 76.9 | 109.1 MiB | 1786×2526 |
 
-- Dokument öffnen: **< 1 ms**; eine A4-Seite rendern: **7–11 ms**. Das liegt
-  weit unter dem Budget von 500 ms.
-- Der Speicherbedarf entspricht der Zieloberfläche (Scale 3 → 4× Pixel →
+- Opening a document: **< 1 ms**; rendering an A4 page: **7–11 ms**. That
+  is far below the 500 ms budget.
+- The memory requirement matches the target surface (Scale 3 → 4× pixels →
   +13 MiB).
-- **Aber:** Poppler ist **GPL** und damit für eine MIT-App als Linkziel
-  ungeeignet (siehe §7). Die Messung belegt nur die Machbarkeit des
-  Cairo→`MemoryTexture`-Pfads, nicht die Bibliothekswahl.
+- **However:** Poppler is **GPL** and therefore unsuitable as a link target
+  for an MIT app (see §7). The measurement only proves the feasibility of
+  the Cairo→`MemoryTexture` path, not the library choice.
 
-### 4.4 Archive (libarchive)
+### 4.4 Archives (libarchive)
 
-| Fall | Einträge | Listing | `load_ms` | `first_tick_ms` | RSS |
+| Case | Entries | Listing | `load_ms` | `first_tick_ms` | RSS |
 |---|---:|---:|---:|---:|---:|
-| ZIP, 20.000 | 20.000 | 83,1 | 88,9 | 155,7 | 90,8 MiB |
-| TAR.GZ, 20.000 | 20.000 | 23,4 | 29,8 | 97,6 | 90,9 MiB |
-| 7z, 2.050 | 2.050 | 1,6 | 4,4 | 71,1 | 89,1 MiB |
+| ZIP, 20,000 | 20,000 | 83.1 | 88.9 | 155.7 | 90.8 MiB |
+| TAR.GZ, 20,000 | 20,000 | 23.4 | 29.8 | 97.6 | 90.9 MiB |
+| 7z, 2,050 | 2,050 | 1.6 | 4.4 | 71.1 | 89.1 MiB |
 
-- 20.000 ZIP-Einträge kosten **83 ms**; das ist für ein vollständiges Listing
-  akzeptabel, aber zu lang für „sofort sichtbar“. Das Produkt muss die ersten
-  Einträge streamen und den Rest nachladen.
-- TAR.GZ ist trotz Dekompression schneller als ZIP (23 ms), weil das
-  ZIP-Zentralverzeichnis zusätzlich gelesen wird.
-- 7z wird von libarchive gelesen; 2.050 Einträge inkl. 50 Verzeichnissen in
-  1,6 ms.
-- **Linkerproblem:** `libarchive2` 0.2.1 bündelt libarchive 3.8.1 per CMake und
-  referenziert `blake2sp_init/update/final`, ohne `libb2` zu linken. Der Spike
-  löst das mit `cargo:rustc-link-lib=b2` in `build.rs`. Das ist ein
-  Spike-Workaround, keine Produktlösung: Die Crate hat keine Option für
-  System-libarchive und ist damit für Distributionen/Flatpak fragil.
+- 20,000 ZIP entries cost **83 ms**; that is acceptable for a complete
+  listing, but too long for "immediately visible". The product must stream
+  the first entries and load the rest afterwards.
+- TAR.GZ is faster than ZIP (23 ms) despite decompression, because the
+  ZIP central directory is additionally read.
+- 7z is read by libarchive; 2,050 entries incl. 50 directories in
+  1.6 ms.
+- **Linker problem:** `libarchive2` 0.2.1 bundles libarchive 3.8.1 via CMake and
+  references `blake2sp_init/update/final` without linking `libb2`. The spike
+  solves this with `cargo:rustc-link-lib=b2` in `build.rs`. That is a
+  spike workaround, not a product solution: the crate has no option for
+  system libarchive and is therefore fragile for distributions/Flatpak.
 
 ### 4.5 Video (GStreamer)
 
-| Fall | Decode erster Frame | `load_ms` | `first_tick_ms` | RSS |
+| Case | Decode first frame | `load_ms` | `first_tick_ms` | RSS |
 |---|---:|---:|---:|---:|
-| H.264 1080p | 57,5 | 79,0 | 141,3 | 108,7 MiB |
+| H.264 1080p | 57.5 | 79.0 | 141.3 | 108.7 MiB |
 
-- `playbin` + `videoconvert` + `appsink` liefert den ersten Frame in **58 ms**;
-  inklusive Pipeline-Aufbau 79 ms.
-- Der Sink-Bin braucht ein Ghost-Pad, sonst bleibt die Pipeline ohne
-  Verhandlung hängen (im Spike behoben).
-- Für Standbilder/Thumbnails ist der `appsink`-Pfad ausreichend. Für echtes
-  Abspielen in M2 sollte `gtk4paintablesink` bzw. `GtkVideo` genutzt werden,
-  statt Frames manuell in Texturen zu kopieren.
+- `playbin` + `videoconvert` + `appsink` delivers the first frame in **58 ms**;
+  79 ms including pipeline setup.
+- The sink bin needs a ghost pad, otherwise the pipeline hangs without
+  negotiation (fixed in the spike).
+- For stills/thumbnails the `appsink` path is sufficient. For real
+  playback in M2, `gtk4paintablesink` or `GtkVideo` should be used,
+  instead of copying frames manually into textures.
 
-## 5. Bewertung gegen die Budgets aus PLAN §6
+## 5. Evaluation against the budgets from PLAN §6
 
-| Budget | Ziel | Ergebnis | Status |
+| Budget | Goal | Result | Status |
 |---|---|---|---|
-| Text-Preview, kleine Datei | < 50 ms | 1 MiB: 11 ms Backend-Ladezeit | erfüllt |
-| Bild-Preview, Decode | < 250 ms (typische Fotos) | JPEG: 30 ms | erfüllt |
-| Bild-Preview, Extremfall | – | PNG 48 MP: 1053 ms / 453 MiB | Risiko |
-| PDF-Seite | < 500 ms | 8–13 ms | erfüllt |
-| Archiv-Listing | – | 20k ZIP: 83 ms | teilweise |
-| Video erster Frame | – | 58 ms | erfüllt |
-| Idle-Speicher | < 150 MB | 86,6 MiB (Wayland) | erfüllt |
-| Main-Thread-Arbeit/Frame | < 8 ms | Text/Decode synchron bis 1 s | **nicht erfüllt** |
+| Text preview, small file | < 50 ms | 1 MiB: 11 ms backend load time | met |
+| Image preview, Decode | < 250 ms (typical photos) | JPEG: 30 ms | met |
+| Image preview, extreme case | – | PNG 48 MP: 1053 ms / 453 MiB | risk |
+| PDF page | < 500 ms | 8–13 ms | met |
+| Archive listing | – | 20k ZIP: 83 ms | partial |
+| Video first frame | – | 58 ms | met |
+| Idle memory | < 150 MB | 86.6 MiB (Wayland) | met |
+| Main-thread work/frame | < 8 ms | Text/Decode synchronous up to 1 s | **not met** |
 
-Die letzten beiden Zeilen sind die zentralen Architekturaussagen: Der
-GTK-Grundverbrauch ist unkritisch, aber **jeder Decode muss in den
-Preview-Worker**. Der Spike hat bewusst synchron gemessen, um die reinen
-Backend-Kosten zu isolieren.
+The last two rows are the central architecture statements: the
+GTK baseline consumption is not critical, but **every Decode has to go
+into the Preview worker**. The spike deliberately measured synchronously
+in order to isolate the pure backend costs.
 
-## 6. Backend-Entscheidungen
+## 6. Backend decisions
 
-| Typ | Entscheidung | Begründung |
+| Type | Decision | Rationale |
 |---|---|---|
-| Text | GtkSourceView 5, `max_undo_levels = 0`, Highlighting optional | Syntaxfarben, gute Performance bis ~10 MiB |
-| Bild | `GdkTexture` für normale Größen; darüber `GdkPixbuf` mit Zielgröße im Worker | 30 ms für 24 MP; Pixel-Budget schützt RAM |
-| PDF | **nicht Poppler**; Port `PdfRenderer` mit pdfium (BSD-3), Fallback `pdftoppm` | Poppler ist GPL |
-| Archiv | System-libarchive über eine schmale, eigene FFI-Schicht (Streaming) | BSD-2, Streaming, kein CMake-Bundling |
-| Video | GStreamer (LGPL) | bereits GTK-nah, einheitliche Codec-/Flatpak-Integration |
-| SVG | `resvg` (pure Rust) | kein zusätzliches C-Lib, in M1 zu messen |
-| JSON/Binär/Ordner | reine Rust-Provider | kein Backend-Risiko |
+| Text | GtkSourceView 5, `max_undo_levels = 0`, highlighting optional | Syntax colors, good performance up to ~10 MiB |
+| Image | `GdkTexture` for normal sizes; above that `GdkPixbuf` with target size in the worker | 30 ms for 24 MP; pixel budget protects RAM |
+| PDF | **not Poppler**; port `PdfRenderer` with pdfium (BSD-3), fallback `pdftoppm` | Poppler is GPL |
+| Archive | System libarchive via a thin, own FFI layer (streaming) | BSD-2, streaming, no CMake bundling |
+| Video | GStreamer (LGPL) | already close to GTK, uniform codec/Flatpak integration |
+| SVG | `resvg` (pure Rust) | no additional C lib, to be measured in M1 |
+| JSON/binary/directory | pure Rust providers | no backend risk |
 
-## 7. Lizenzprüfung (kritischer Befund)
+## 7. License check (critical finding)
 
-| Bibliothek | Lizenz (System) | Nutzung in MIT-App |
+| Library | License (system) | Use in MIT app |
 |---|---|---|
-| GTK 4 / GdkPixbuf / GtkSourceView | LGPL-2.0/2.1-or-later | **ok** (dynamisch) |
-| GStreamer | LGPL-2.1-or-later | **ok** (dynamisch) |
+| GTK 4 / GdkPixbuf / GtkSourceView | LGPL-2.0/2.1-or-later | **ok** (dynamic) |
+| GStreamer | LGPL-2.1-or-later | **ok** (dynamic) |
 | libarchive | BSD-2-Clause (+ BSD-4-Clause-UC, Apache/CC0/OpenSSL) | **ok** |
-| Poppler / Poppler-GLib | GPL-2.0-only, GPL-3.0-or-later, teils LGPL/MIT | **nicht ok** |
+| Poppler / Poppler-GLib | GPL-2.0-only, GPL-3.0-or-later, partly LGPL/MIT | **not ok** |
 | pdfium | BSD-3-Clause | **ok** |
-| MuPDF | AGPL-3.0 | **nicht ok** |
+| MuPDF | AGPL-3.0 | **not ok** |
 
-**Konsequenz:** `poppler-rs` war nur ein Machbarkeitsnachweis. Für das
-Produkt wird Poppler ausgeschlossen. Optionen für M2:
+**Consequence:** `poppler-rs` was only a feasibility proof. For the
+product, Poppler is excluded. Options for M2:
 
-1. **pdfium** in-process über `pdfium-render` + `pdfium-bundled` (BSD-3,
-   vorkompilierte Binaries). Bevorzugt, weil schnell, thread-sicher und ohne
-   externen Prozess; Bundle-Größe und Qualität werden vor M2 verifiziert.
-2. **Externer `pdftoppm`-Prozess** (poppler-utils). Lizenzrechtlich sauber,
-   weil separates Programm, aber Runtime-Abhängigkeit und Prozess-Overhead.
-3. **MuPDF** scheidet wegen AGPL aus.
+1. **pdfium** in-process via `pdfium-render` + `pdfium-bundled` (BSD-3,
+   precompiled binaries). Preferred because it is fast, thread-safe and
+   needs no external process; bundle size and quality will be verified before M2.
+2. **External `pdftoppm` process** (poppler-utils). License-clean,
+   because it is a separate program, but a runtime dependency and process overhead.
+3. **MuPDF** is ruled out because of AGPL.
 
-Die Entscheidung zwischen 1 und 2 fällt in M1/M2 anhand von
-Flatpak-Größe, Cross-Distro-Verfügbarkeit und Renderqualität. Der
-`PdfRenderer`-Port bleibt in beiden Fällen gleich.
+The decision between 1 and 2 will be made in M1/M2 based on
+Flatpak size, cross-distro availability and render quality. The
+`PdfRenderer` port stays the same in both cases.
 
-## 8. Risiken und offene Punkte
+## 8. Risks and open items
 
-1. **PDF-Lizenz** – blockiert die Poppler-Nutzung; pdfium muss vor M2
-   evaluiert werden (Bundle-Größe, Flatpak, ARM64).
-2. **libarchive-Bundling** – `libarchive2` linkt ohne `libb2` nicht und bietet
-   keinen System-Build. Für das Produkt eigene, kleine FFI-Schicht oder ein
-   gepflegtes System-Binding; Streaming und Abbruch müssen Teil der API sein.
-3. **Speicherspitzen bei Bildern** – ohne Pixel-Budget sind 453 MiB für ein
-   einzelnes PNG möglich. Budget, Downscale und harte Limits sind Pflicht.
-4. **UI-Thread** – synchrone Decodes verletzen das Frame-Budget. Der
-   Preview-Worker aus PLAN §3.8 ist nicht optional.
-5. **GStreamer-Codecs** – H.264 funktionierte mit den installierten Plugins;
-   für Flatpak muss der benötigte Plugin-Satz (good/bad/libav) mitgeliefert
-   und lizenziert werden.
-6. **Archiv-Verschlüsselung** – passwortgeschützte ZIP/7z wurden nicht
-   getestet; libarchive kann sie lesen, die UI braucht einen Passwortdialog.
-7. **Farbmanagement/HDR** – nicht untersucht; für M1 ausreichend, für M3
-   (professionelle Bildvorschau) nachzuholen.
-8. **SVG** – nicht im Spike; `resvg` ist pure Rust und unkritisch, aber
-   Renderzeit für komplexe SVGs bleibt zu messen.
+1. **PDF license** – blocks the use of Poppler; pdfium has to be
+   evaluated before M2 (bundle size, Flatpak, ARM64).
+2. **libarchive bundling** – `libarchive2` does not link without `libb2` and offers
+   no system build. For the product, an own, small FFI layer or a
+   maintained system binding; streaming and cancellation must be part of the API.
+3. **Memory spikes for images** – without a pixel budget, 453 MiB for a
+   single PNG is possible. Budget, downscaling and hard limits are mandatory.
+4. **UI thread** – synchronous Decodes violate the frame budget. The
+   Preview worker from PLAN §3.8 is not optional.
+5. **GStreamer codecs** – H.264 worked with the installed plugins;
+   for Flatpak the required plugin set (good/bad/libav) has to be
+   shipped and licensed.
+6. **Archive encryption** – password-protected ZIP/7z were not
+   tested; libarchive can read them, the UI needs a password dialog.
+7. **Color management/HDR** – not investigated; sufficient for M1, to be
+   made up in M3 (professional image preview).
+8. **SVG** – not in the spike; `resvg` is pure Rust and not critical, but
+   render time for complex SVGs remains to be measured.
 
-## 9. Empfehlung
+## 9. Recommendation
 
-1. Preview-Provider als Owner von **Worker + Budget + Cache** schneiden; die
-   GTK-Widgets bekommen nur fertige `Texture`/`Buffer`/Modell-Snapshots.
-2. Text auf **16 MiB Default-Limit** und chunked Loading auslegen; alles
-   darüber gekürzt darstellen.
-3. Bilder über ein **Pixel-Budget** (Default 40 MP) begrenzen und im Worker
-   auf Viewport × Device-Scale herunterskalieren.
-4. PDF über den `PdfRenderer`-Port abstrahieren und **pdfium** als
-   Default-Kandidat evaluieren; Poppler nicht einlinken.
-5. Archiv-Listing streamen (erste ~200 Einträge sofort, Rest nachladen) und
-   bei 100k Einträgen kappen.
-6. Video in M2 mit `gtk4paintablesink` statt manuellem Frame-Kopieren.
-7. Die Fixtures und das Messharness als Regressionstest behalten, aber vor
-   M1 durch reale Fotos/PDFs ergänzen.
+1. Cut the preview providers as owners of **Worker + Budget + Cache**; the
+   GTK widgets only receive finished `Texture`/`Buffer`/model snapshots.
+2. Text: design for a **16 MiB default limit** and chunked loading;
+   display everything above truncated.
+3. Limit images via a **pixel budget** (default 40 MP) and downscale in the worker
+   to Viewport × Device-Scale.
+4. Abstract PDF via the `PdfRenderer` port and evaluate **pdfium** as the
+   default candidate; do not link Poppler.
+5. Stream the archive listing (first ~200 entries immediately, load the rest afterwards) and
+   cut off at 100k entries.
+6. Video in M2 via `gtk4paintablesink` instead of manual frame copying.
+7. Keep the fixtures and the measurement harness as a regression test, but
+   before M1 extend them with real photos/PDFs.

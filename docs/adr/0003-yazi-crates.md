@@ -1,72 +1,72 @@
-# ADR-0003: Yazi-Crates werden nicht eingebunden (clean-room Ports)
+# ADR-0003: Yazi crates are not integrated (clean-room ports)
 
 - **Status:** Accepted
-- **Datum:** 2026-11-05
-- **Kontext:** M0-Entscheidung „Yazi-Crates wiederverwenden oder clean-room“
-- **Betroffene Dokumente:** [`PLAN.md`](../PLAN.md), [`ADR-0001`](0001-grundsatzentscheidungen.md)
+- **Date:** 2026-11-05
+- **Context:** M0 decision "reuse yazi crates or clean-room"
+- **Affected documents:** [`PLAN.md`](../PLAN.md), [`ADR-0001`](0001-fundamental-decisions.md)
 
-## Kontext
+## Context
 
-[ADR-0001](0001-grundsatzentscheidungen.md) §6 hielt fest, im M0-Spike zu
-prüfen, ob `yazi-fs`, `yazi-vfs` und `yazi-dds` als Bibliotheken nutzbar sind –
-hinter eigenen Ports, ohne Kopplung an `yazi-core`/`yazi-tui`/Ratatui.
+[ADR-0001](0001-fundamental-decisions.md) §6 stated that during the M0 spike it should be
+checked whether `yazi-fs`, `yazi-vfs`, and `yazi-dds` can be used as libraries —
+behind our own ports, without coupling to `yazi-core`/`yazi-tui`/Ratatui.
 
-Geprüft wurden die Crate-Abhängigkeiten des Tags `v26.9.1` und die
-Verfügbarkeit auf crates.io.
+Checked were the crate dependencies of tag `v26.9.1` and
+availability on crates.io.
 
-## Befund
+## Finding
 
-| Crate (v26.9.1) | Relevante Abhängigkeiten | Kopplung |
+| Crate (v26.9.1) | Relevant dependencies | Coupling |
 |---|---|---|
-| `yazi-fs` | `yazi-shared`, `yazi-binding`, `yazi-ffi`, `yazi-codegen` | `yazi-shared` → `yazi-term` → `yazi-tty` (Terminal-Events, Raw-Mode, Signal-Handling) |
+| `yazi-fs` | `yazi-shared`, `yazi-binding`, `yazi-ffi`, `yazi-codegen` | `yazi-shared` → `yazi-term` → `yazi-tty` (terminal events, raw mode, signal handling) |
 | `yazi-vfs` | `yazi-config`, `yazi-fs`, `yazi-runner`, `yazi-sftp` | `yazi-config` → `ratatui-core`, `ratatui-widgets`, `yazi-widgets` |
-| `yazi-dds` | `yazi-boot`, `yazi-fs`, `yazi-shared`, `yazi-version` | `yazi-boot` → `yazi-vfs` → `yazi-config` (also Ratatui) |
+| `yazi-dds` | `yazi-boot`, `yazi-fs`, `yazi-shared`, `yazi-version` | `yazi-boot` → `yazi-vfs` → `yazi-config` (i.e. Ratatui) |
 
-Weitere Punkte:
+Further points:
 
-- **Versionsstand:** Auf crates.io ist die Serie **26.5.6** veröffentlicht,
-  Ziel ist **26.9.1**. Ein Mischen von crates.io-Versionen und
-  v26.9.1-Daten/Verhalten erzeugt stille Semantikabweichungen (Keymap, Theme,
-  VFS-Regeln).
-- **Lizenz:** Alle Crates sind MIT – die Entscheidung ist technisch, nicht
-  lizenzrechtlich.
-- **API-Zuschnitt:** Die Crates sind auf den Yazi-Prozess zugeschnitten
-  (globale Registries, `inventory`, Event-Loop-Annahmen, Terminal-Typen).
-  Eine stabile, dokumentierte Bibliotheks-API für Dritte existiert nicht.
+- **Version state:** on crates.io the series **26.5.6** is published,
+  the target is **26.9.1**. Mixing crates.io versions with
+  v26.9.1 data/behavior produces silent semantic deviations (keymap, theme,
+  VFS rules).
+- **License:** all crates are MIT — the decision is technical, not
+  license-related.
+- **API surface:** the crates are tailored to the yazi process
+  (global registries, `inventory`, event-loop assumptions, terminal types).
+  No stable, documented library API for third parties exists.
 
-## Entscheidung
+## Decision
 
-`yzg` implementiert **eigene Ports** (`yzg-fs`, `yzg-vfs`, `yzg-dds`) und
-übernimmt von Yazi nur:
+`yzg` implements **its own ports** (`yzg-fs`, `yzg-vfs`, `yzg-dds`) and
+adopts from yazi only:
 
-1. **Daten und Formate:** Default-Keymap, Theme, Icon-/Opener-/VFS-Regeln,
-   `yazi.toml`-Schema, Lua-Plugin-Konventionen.
-2. **Verhalten als Referenz:** Sortierung, Filter, Pfadauflösung, Merge-Regeln,
-   DDS-Nachrichtenformate – verifiziert gegen den Quelltext von v26.9.1 und
-   mit Fixtures abgesichert.
-3. **Tests/Fixtures:** z. B. die Keymap-Datei mit SHA-256 und die
-   Yazi-Zählwerte als Regressionstest.
+1. **Data and formats:** default keymap, theme, icon/opener/VFS rules,
+   `yazi.toml` schema, Lua plugin conventions.
+2. **Behavior as reference:** sorting, filtering, path resolution, merge rules,
+   DDS message formats — verified against the source of v26.9.1 and
+   pinned down with fixtures.
+3. **Tests/fixtures:** e.g. the keymap file with SHA-256 and the
+   yazi counts as regression tests.
 
-Es gibt **keine Git-/Path-Abhängigkeit** auf das Yazi-Repository und **keine
-crates.io-Abhängigkeit** auf `yazi-*`.
+There is **no git/path dependency** on the yazi repository and **no
+crates.io dependency** on `yazi-*`.
 
-## Alternativen
+## Alternatives
 
-| Alternative | Verworfen, weil |
+| Alternative | Rejected because |
 |---|---|
-| `yazi-fs`/`yazi-vfs`/`yazi-dds` direkt einbinden | zieht `yazi-term`/`yazi-tty`/Ratatui und den Terminal-Event-Loop ins GTK-Binary |
-| Git-Pin auf `v26.9.1` statt crates.io | löst die TUI-Kopplung nicht, erhöht Build-/API-Risiko |
-| Nur `yazi-fs` einbinden | `yazi-shared` → `yazi-term` bleibt die Hintertür zum Terminal |
-| Fork von `yazi-fs` | Wartungsaufwand, divergierende Semantik, gleiche Kopplung |
+| Integrate `yazi-fs`/`yazi-vfs`/`yazi-dds` directly | pulls `yazi-term`/`yazi-tty`/Ratatui and the terminal event loop into the GTK binary |
+| Git pin to `v26.9.1` instead of crates.io | does not resolve the TUI coupling, increases build/API risk |
+| Integrate only `yazi-fs` | `yazi-shared` → `yazi-term` remains the back door to the terminal |
+| Fork of `yazi-fs` | maintenance effort, diverging semantics, same coupling |
 
-## Konsequenzen
+## Consequences
 
-- Mehr Eigenimplementierung in M1/M2, dafür ein sauberer, GTK-freier Kern und
-  kontrollierbare Abhängigkeiten (Tokio, `serde`, `url`, `libc`/`rustix`).
-- Yazi-Verhalten wird über Fixtures und Parity-Tests abgesichert, nicht über
-  Code-Sharing. Abweichungen werden dokumentiert (z. B. `S-`-Kanonisierung im
-  Keymap-Spike).
-- Die Yazi-Version wird in `COMPAT.md` gepinnt; bei jedem Versionssprung
-  werden Daten und Zählwerte aktualisiert.
-- Ein späteres Selektiv-Reuse einzelner, isolierter Algorithmen (z. B.
-  Sortier-/Prioritätslogik) bleibt möglich – mit Attribution und eigenem Port.
+- More own implementation in M1/M2, but in return a clean, GTK-free core and
+  controllable dependencies (Tokio, `serde`, `url`, `libc`/`rustix`).
+- Yazi behavior is secured via fixtures and parity tests, not via code
+  sharing. Deviations are documented (e.g. `S-` canonicalization in the
+  keymap spike).
+- The yazi version is pinned in `COMPAT.md`; on every version bump
+  data and counts are updated.
+- A later selective reuse of individual, isolated algorithms (e.g.
+  sort/priority logic) remains possible — with attribution and its own port.

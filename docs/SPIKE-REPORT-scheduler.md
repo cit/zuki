@@ -1,47 +1,48 @@
-# Spike-Report: Scheduler und Cancellation
+# Spike Report: Scheduler and Cancellation
 
-- **Meilenstein:** M0
-- **Datum:** 2026-11-05
-- **Status:** abgeschlossen
-- **Code:** [`spikes/scheduler/`](../spikes/scheduler/) (Wegwerf-Code)
-- **Frage:** Tragen reservierte Worker-Lanes, Prioritäten und kooperativer
-  Abbruch einen Preview-Sturm, ohne Dateioperationen zu verdrängen – und
-  welche Chunk-Größe ist für Abbruch innerhalb des Frame-Budgets nötig?
+- **Milestone:** M0
+- **Date:** 2026-11-05
+- **Status:** completed
+- **Code:** [`spikes/scheduler/`](../spikes/scheduler/) (throwaway code)
+- **Question:** Do reserved worker lanes, priorities and cooperative
+  cancellation carry a preview storm without evicting file operations – and
+  which chunk size is needed for cancellation within the frame budget?
 
-## 1. Modell
+## 1. Model
 
-Der Spike bildet die Threading-Architektur aus PLAN §3.4 nach, ohne GTK und
-ohne echte I/O:
+The spike mirrors the threading architecture from PLAN §3.4, without GTK
+and without real I/O:
 
-- **Lane** = fester Pool eigener OS-Threads mit eigener Queue.
-- **Prioritäten** innerhalb einer Lane: `User > Listing > Preview > Search >
-  Preload`; bei Gleichstand FIFO über die Submission-Reihenfolge.
-- **Reservierte Lanes** im Zielmodell: Dateioperationen (2 Worker), Listing
-  (1), Preview (2). Die Vergleichsvariante `shared` legt alle Jobs in einen
-  Pool mit 5 Workern.
-- **Abbruch:** Ein `CancelToken` ist eine `AtomicBool`. Wartende Jobs werden
-  unter dem Queue-Lock **entfernt**; laufende Jobs prüfen das Flag zwischen
-  zwei nicht-unterbrechbaren Arbeits-Chunks.
-- **Arbeit** ist eine Folge von Chunks à 4 ms (per `--chunk-ms` variierbar),
-  standardmäßig als `sleep`, optional als CPU-Spin (`--spin`).
-- **Beobachtung:** Jeder Job emittiert `Started`, `Finished{Completed|
-  Cancelled}` oder `QueuedCancelled` mit `Instant`. Daraus werden p50/p90/p99
-  und die Makespan berechnet.
+- **Lane** = fixed pool of own OS threads with its own queue.
+- **Priorities** within a lane: `User > Listing > Preview > Search >
+  Preload`; on ties, FIFO over the submission order.
+- **Reserved lanes** in the target model: file operations (2 workers),
+  listing (1), preview (2). The comparison variant `shared` puts all jobs
+  into one pool with 5 workers.
+- **Cancellation:** a `CancelToken` is an `AtomicBool`. Waiting jobs are
+  **removed** under the queue lock; running jobs check the flag between
+  two non-interruptible work chunks.
+- **Work** is a sequence of chunks of 4 ms each (variable via `--chunk-ms`),
+  by default as `sleep`, optionally as a CPU spin (`--spin`).
+- **Observation:** every job emits `Started`, `Finished{Completed|
+  Cancelled}` or `QueuedCancelled` with an `Instant`. From these, p50/p90/p99
+  and the makespan are computed.
 
-Damit misst der Spike die Scheduler-Mechanik isoliert. Reale Decode-/Copy-
-Kosten und I/O-Wartezeiten sind nicht Teil der Messung (siehe §7).
+This lets the spike measure the scheduler mechanics in isolation. Real
+decode/copy costs and I/O wait times are not part of the measurement (see §7).
 
-## 2. Messmethodik
+## 2. Measurement methodology
 
-- **Lastprofil:** 120 Hover-Anfragen im Abstand von 10 ms (100/s), je 80 ms
-  Preview-Arbeit ±20 % deterministisches Jitter. Alle 25 ms eine
-  Dateioperation (8 ms), zu Beginn ein Listing-Job (60 ms).
-- **`cancel`:** Vor jeder neuen Hover-Anfrage wird die vorherige abgebrochen.
-- **`ohne cancel`:** Übersprungene Anfragen laufen weiter (Anti-Pattern).
-- **Median aus drei Läufen** je Zelle; zusätzlich ein Lauf mit `--spin`.
-- **Umgebung:** AMD Ryzen 7 PRO 7840U (16 Threads), 29 GiB RAM, Linux 7.2.14,
-  Rust 1.95, Release-Build.
-- **Reproduktion:**
+- **Load profile:** 120 hover requests at 10 ms intervals (100/s), 80 ms
+  preview work each ±20 % deterministic jitter. One file operation (8 ms)
+  every 25 ms, and at the start one listing job (60 ms).
+- **`cancel`:** before each new hover request, the previous one is
+  cancelled.
+- **without `cancel`:** skipped requests keep running (anti-pattern).
+- **Median of three runs** per cell; additionally one run with `--spin`.
+- **Environment:** AMD Ryzen 7 PRO 7840U (16 threads), 29 GiB RAM, Linux 7.2.14,
+  Rust 1.95, release build.
+- **Reproduction:**
 
   ```bash
   cd spikes/scheduler
@@ -51,191 +52,190 @@ Kosten und I/O-Wartezeiten sind nicht Teil der Messung (siehe §7).
   cargo run --release -- storm --hovers 300 --preview-ms 120
   ```
 
-## 3. Ergebnisse
+## 3. Results
 
-### 3.1 Preview-Sturm
+### 3.1 Preview storm
 
-Werte in ms, Median aus drei Läufen. „gestartet / fertig / verworfen“ zählt
-Preview-Jobs.
+Values in ms, median of three runs. "started / finished / discarded" counts
+preview jobs.
 
-| Variante | User p50 | User p99 | User-Start p50 | gestartet | fertig | verworfen | Cancel p50 | Cancel p99 | Listing | Makespan |
+| Variant | User p50 | User p99 | User start p50 | started | finished | discarded | Cancel p50 | Cancel p99 | Listing | Makespan |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| dediziert + cancel | 8,1 | 8,3 | 0,0 | 120 | 1 | 119 | 2,1 | 2,3 | 61 | 1274 |
-| dediziert, ohne cancel | 8,1 | 8,3 | 0,0 | 120 | 120 | 0 | – | – | 61 | 4882 |
-| shared + Priorität + cancel | 8,1 | 8,2 | 0,0 | 120 | 1 | 119 | 2,1 | 2,3 | 61 | 1273 |
-| shared + Priorität, ohne cancel | 17,3 | 51,6 | 9,2 | 120 | 120 | 0 | – | – | 61 | 2062 |
-| shared + FIFO, ohne cancel | 427,4 | 807,4 | 419,3 | 120 | 120 | 0 | – | – | 61 | 2064 |
+| dedicated + cancel | 8.1 | 8.3 | 0.0 | 120 | 1 | 119 | 2.1 | 2.3 | 61 | 1274 |
+| dedicated, without cancel | 8.1 | 8.3 | 0.0 | 120 | 120 | 0 | – | – | 61 | 4882 |
+| shared + priority + cancel | 8.1 | 8.2 | 0.0 | 120 | 1 | 119 | 2.1 | 2.3 | 61 | 1273 |
+| shared + priority, without cancel | 17.3 | 51.6 | 9.2 | 120 | 120 | 0 | – | – | 61 | 2062 |
+| shared + FIFO, without cancel | 427.4 | 807.4 | 419.3 | 120 | 120 | 0 | – | – | 61 | 2064 |
 
-Beobachtungen:
+Observations:
 
-- **Reservierte Lanes isolieren vollständig.** Dateioperationen bleiben bei
-  8,1 ms p50 / 8,3 ms p99 und warten 0,0 ms, obwohl die Preview-Lane mit
-  80-ms-Jobs gesättigt ist. Das gilt auch ohne Abbruch: Der Preis ist nur eine
-  längere Makespan (4882 ms statt 1274 ms), nicht eine blockierte UI.
-- **Abbruch ist der größte Hebel.** Mit Abbruch laufen 119 von 120 Previews
-  maximal einen Chunk weit (~2 ms) und werden dann verworfen. Ohne Abbruch
-  laufen alle 120 Previews vollständig (80 ms) – auf zwei Workern summiert
-  sich das auf 4,9 s.
-- **Priorität hilft, ersetzt aber keine Lanes.** In einem geteilten Pool
-  hält sie Dateioperationen bei 17 ms p50 / 52 ms p99, während FIFO auf
-  427 ms / 807 ms einbricht (Head-of-Line-Blocking). Mit Lanes ist selbst
-  FIFO unkritisch, weil die Konkurrenz fehlt.
-- Die Kombination `shared + Priorität + cancel` erreicht hier dieselben Werte
-  wie dedizierte Lanes, weil die Queue durch das Entfernen abgebrochener Jobs
-  praktisch leer bleibt. Der Unterschied zeigt sich erst bei nicht
-  abbrechbaren Rückstaus (Zeilen 2 und 4/5).
-- Das Listing bleibt in allen Varianten bei 61 ms; die reservierte
-  Listing-Lane wird nicht von Previews verdrängt.
+- **Reserved lanes isolate completely.** File operations stay at
+  8.1 ms p50 / 8.3 ms p99 and wait 0.0 ms, although the preview lane is
+  saturated with 80 ms jobs. This also holds without cancellation: the price
+  is only a longer makespan (4882 ms instead of 1274 ms), not a blocked UI.
+- **Cancellation is the biggest lever.** With cancellation, 119 of 120 previews
+  run at most one chunk (~2 ms) and are then discarded. Without cancellation
+  all 120 previews run to completion (80 ms) – summed over two workers,
+  that adds up to 4.9 s.
+- **Priority helps, but does not replace lanes.** In a shared pool
+  it keeps file operations at 17 ms p50 / 52 ms p99, while FIFO collapses
+  to 427 ms / 807 ms (head-of-line blocking). With lanes, even
+  FIFO is not critical, because the competition is missing.
+- The combination `shared + priority + cancel` achieves the same values
+  here as dedicated lanes, because the queue stays practically empty
+  due to the removal of cancelled jobs. The difference only shows up for
+  non-cancellable backlogs (rows 2 and 4/5).
+- The listing stays at 61 ms in all variants; the reserved
+  listing lane is not evicted by previews.
 
-### 3.2 Abbruch-Latenz nach Chunk-Größe
+### 3.2 Cancellation latency by chunk size
 
-Gemessen an einem laufenden 500-ms-Job, Abbruch zu variierender Phase im
-Chunk. Werte in ms, Median aus drei Läufen (je 5 Wiederholungen).
+Measured on a running 500 ms job, cancelling at varying phases within the
+chunk. Values in ms, median of three runs (5 repetitions each).
 
 | Chunk | Ack p50 | Ack p90 | Ack p99 | max |
 |---:|---:|---:|---:|---:|
-| 1 ms | 1,0 | 1,1 | 1,1 | 1,1 |
-| 4 ms | 1,3 | 3,3 | 3,3 | 3,3 |
-| 16 ms | 7,1 | 14,1 | 14,1 | 14,1 |
-| 64 ms | 30,0 | 44,1 | 44,1 | 44,1 |
+| 1 ms | 1.0 | 1.1 | 1.1 | 1.1 |
+| 4 ms | 1.3 | 3.3 | 3.3 | 3.3 |
+| 16 ms | 7.1 | 14.1 | 14.1 | 14.1 |
+| 64 ms | 30.0 | 44.1 | 44.1 | 44.1 |
 
-- Die Latenz ist erwartungsgemäß **durch die Chunk-Größe begrenzt**; dazu
-  kommen ~1 ms Thread-/Timer-Overhead.
-- **4-ms-Chunks** liefern p99 3,3 ms und passen damit unter das 8-ms-Frame-
-  Budget. 16-ms-Chunks verletzen es bereits (p99 14,1 ms), 64-ms-Chunks sind
-  für sichtbare Vorschauen unbrauchbar (44,1 ms).
-- Empfehlung: **4–8 ms pro prüfbarem Chunk** für Preview, Such-Streaming und
-  Fortschrittsmeldungen.
+- The latency is, as expected, **bounded by the chunk size**; on top of
+  that comes ~1 ms thread/timer overhead.
+- **4 ms chunks** deliver p99 3.3 ms and thus fit under the 8 ms frame
+  budget. 16 ms chunks already violate it (p99 14.1 ms), 64 ms chunks are
+  unusable for visible previews (44.1 ms).
+- Recommendation: **4–8 ms per checkable chunk** for preview, search streaming and
+  progress reports.
 
-### 3.3 Wartender Job
+### 3.3 Waiting job
 
-Ein noch nicht gestarteter Job wird aus der Queue entfernt, während der
-einzige Worker mit einem anderen Job beschäftigt ist:
+A job that has not started yet is removed from the queue while the
+single worker is busy with another job:
 
-| Metrik | Wert |
+| Metric | Value |
 |---|---:|
-| Entfernen p50 | 0,001 ms |
-| Entfernen p99 | 0,002 ms |
-| Entfernen max | 0,002 ms |
+| Removal p50 | 0.001 ms |
+| Removal p99 | 0.002 ms |
+| Removal max | 0.002 ms |
 
-Das Entfernen ist ein reiner Mutex-geschützter `Vec`-Eingriff. Es ist damit
-rund drei Größenordnungen schneller als das Warten auf den nächsten
-Chunk-Rand. Für das Produkt heißt das: **übersprungene Jobs müssen aktiv aus
-der Queue entfernt werden**, nicht nur ein Abbruchflag erhalten.
+The removal is a pure mutex-protected `Vec` operation. It is thus
+about three orders of magnitude faster than waiting for the next
+chunk boundary. For the product that means: **skipped jobs must be actively
+removed from the queue**, not merely given a cancellation flag.
 
-### 3.4 CPU-gebundene Variante (`--spin`)
+### 3.4 CPU-bound variant (`--spin`)
 
-Mit `--spin` belegen die Worker die CPU statt zu schlafen. Auf der
-16-Thread-Maschine ändern sich die Ergebnisse kaum (dediziert + cancel:
-8,0/8,1 ms; shared + FIFO ohne cancel: 410/777 ms). Fünf beschäftigte Worker
-konkurrieren hier nicht mit der Messung. Auf Zwei- oder Vier-Kern-Systemen
-ist mit höheren Latenzen zu rechnen; die Lane-Zahl muss dann an die Kernzahl
-angepasst werden.
+With `--spin`, the workers occupy the CPU instead of sleeping. On the
+16-thread machine, the results barely change (dedicated + cancel:
+8.0/8.1 ms; shared + FIFO without cancel: 410/777 ms). Five busy workers
+do not compete with the measurement here. On two- or four-core
+systems, higher latencies are to be expected; the lane count must then be
+adapted to the core count.
 
-## 4. Bewertung gegen die Budgets aus PLAN §6
+## 4. Evaluation against the budgets from PLAN §6
 
-| Budget | Ziel | Ergebnis | Status |
+| Budget | Goal | Result | Status |
 |---|---|---|---|
-| Cancel-Latenz | < 200 ms | 4-ms-Chunk: p99 3,3 ms | erfüllt |
-| Main-Thread-Arbeit/Frame | < 8 ms | Scheduler selbst ~0 ms; Chunk 4 ms | erfüllt |
-| Dateioperation unter Preview-Last | kein Verdrängen | 8,3 ms p99 mit Lanes | erfüllt |
-| Dateioperation im geteilten FIFO-Pool | – | 807 ms p99 | **nicht erfüllt** |
-| Preview-Sturm ohne Abbruch | – | 4,9 s Makespan bei 2 Workern | Risiko |
-| Listing unter Preview-Last | unabhängig | 61 ms in allen Varianten | erfüllt |
+| Cancellation latency | < 200 ms | 4 ms chunk: p99 3.3 ms | met |
+| Main-thread work/frame | < 8 ms | scheduler itself ~0 ms; chunk 4 ms | met |
+| File operation under preview load | no eviction | 8.3 ms p99 with lanes | met |
+| File operation in the shared FIFO pool | – | 807 ms p99 | **not met** |
+| Preview storm without cancellation | – | 4.9 s makespan with 2 workers | risk |
+| Listing under preview load | independent | 61 ms in all variants | met |
 
-Die Zeile „geteilter FIFO-Pool“ ist bewusst als Gegenprobe enthalten: Sie
-zeigt, dass die Architektur nicht durch Prioritäten allein gerettet wird.
+The "shared FIFO pool" row is deliberately included as a counter-test: it
+shows that the architecture is not saved by priorities alone.
 
-## 5. Entscheidungen für das Produkt
+## 5. Decisions for the product
 
-1. **Reservierte Lanes sind Pflicht.** `yzg-scheduler` bekommt feste Pools für
-   FileOps, Listing, Preview, Search, Plugin und Process. Ein einzelner
-   Tokio-Blocking-Pool oder ein `spawn_blocking`-Pool ohne Lane-Semantik
-   erfüllt die Isolationsgarantie nicht.
-2. **Priorität gilt innerhalb der Lane**, strikt mit FIFO bei Gleichstand.
-   Priorität ist die zweite Verteidigungslinie für nicht abbrechbare Arbeit,
-   nicht der Ersatz für Lanes.
-3. **Abbruch ist kooperativ und chunked.** Laufende Jobs prüfen das Token
-   zwischen 4–8-ms-Chunks. Wartende Jobs werden sofort aus der Queue entfernt.
-4. **Preview-Controller begrenzt auf eine laufende und eine wartende
-   Anfrage pro Slot.** Neue Hover-Anfragen canceln die vorherige; zusätzlich
-   Generation/Epoch prüfen, damit kein veraltetes Ergebnis die UI erreicht.
-5. **Ereignisse werden gedrosselt.** `Started`/`Finished` je Job sind
-   unkritisch; Fortschritt wird auf ~10 Hz coalesced, bevor er den
-   Main-Context erreicht.
-6. **Queues sind begrenzt.** Preview- und Preload-Jobs werden coalesced oder
-   verworfen, statt unbegrenzt zu wachsen. Ohne Cap ist das O(n)-Entfernen
-   zwar korrekt, aber unnötig teuer.
-7. **UI-Brücke:** Ergebnisse über `async-channel`/`mpsc` und
-   `glib::MainContext::spawn_local` einspielen; der Reducer bleibt frei von
-   blockierender Arbeit.
+1. **Reserved lanes are mandatory.** `yzg-scheduler` gets fixed pools for
+   FileOps, Listing, Preview, Search, Plugin and Process. A single
+   Tokio blocking pool or a `spawn_blocking` pool without lane semantics
+   does not fulfill the isolation guarantee.
+2. **Priority applies within the lane**, strictly FIFO on ties.
+   Priority is the second line of defense for non-cancellable work,
+   not a replacement for lanes.
+3. **Cancellation is cooperative and chunked.** Running jobs check the token
+   between 4–8 ms chunks. Waiting jobs are removed from the queue immediately.
+4. **Preview controller limited to one running and one waiting
+   request per slot.** New hover requests cancel the previous one; additionally
+   check generation/epoch so that no stale result reaches the UI.
+5. **Events are throttled.** `Started`/`Finished` per job are
+   not critical; progress is coalesced to ~10 Hz before it reaches the
+   main context.
+6. **Queues are bounded.** Preview and preload jobs are coalesced or
+   discarded, instead of growing unbounded. Without a cap, the O(n) removal
+   is correct, but unnecessarily expensive.
+7. **UI bridge:** feed results via `async-channel`/`mpsc` and
+   `glib::MainContext::spawn_local`; the reducer stays free of
+   blocking work.
 
-## 6. Tests im Spike
+## 6. Tests in the spike
 
-`cargo test` prüft zehn Fälle, davon acht Integrationstests:
+`cargo test` checks ten cases, eight of them integration tests:
 
-| Test | Aussage |
+| Test | Statement |
 |---|---|
-| `higher_priority_wins_within_a_lane` | User-Job überholt wartende Previews |
-| `fifo_is_preserved_without_priorities` | Ohne Priorität gilt Submission-Reihenfolge |
-| `queued_job_is_removed_and_never_runs` | Abbruch vor Start erzeugt kein `Started` |
-| `running_job_stops_at_the_next_chunk_boundary` | Laufender Job endet als `Cancelled` innerhalb der Chunk-Grenze |
-| `dedicated_lanes_isolate_user_operations_from_a_preview_storm` | User-Job bleibt unter 150 ms trotz gesättigter Preview-Lane |
-| `storm_with_cancellation_reports_all_jobs` | Jeder Job hat genau ein Endereignis; verworfene Jobs werden gezählt |
-| `cancel_granularity_grows_with_chunk_size` | Größere Chunks erhöhen die Abbruch-Latenz |
-| `queued_cancel_is_immediate` | Queue-Entfernung unter 50 ms |
-| `percentiles_use_nearest_rank`, `empty_values_have_no_summary` | Statistik-Helfer |
+| `higher_priority_wins_within_a_lane` | User job overtakes waiting previews |
+| `fifo_is_preserved_without_priorities` | Without priority, submission order applies |
+| `queued_job_is_removed_and_never_runs` | Cancellation before start produces no `Started` |
+| `running_job_stops_at_the_next_chunk_boundary` | Running job ends as `Cancelled` within the chunk boundary |
+| `dedicated_lanes_isolate_user_operations_from_a_preview_storm` | User job stays under 150 ms despite a saturated preview lane |
+| `storm_with_cancellation_reports_all_jobs` | Every job has exactly one end event; discarded jobs are counted |
+| `cancel_granularity_grows_with_chunk_size` | Larger chunks increase the cancellation latency |
+| `queued_cancel_is_immediate` | Queue removal under 50 ms |
+| `percentiles_use_nearest_rank`, `empty_values_have_no_summary` | Statistics helpers |
 
-## 7. Grenzen
+## 7. Limitations
 
-- **Synthetische Arbeit.** Die Chunks sind `sleep` oder Spin, keine echten
-  Syscalls, kein Disk-I/O, kein Page-Cache. Die Werte messen Scheduler- und
-  Abbruchmechanik, nicht Copy-Durchsatz.
-- **Kein Backend-Verhalten.** Ob ein Backend überhaupt in Chunks zerlegbar
-  ist, sagt der Spike nicht; das ist die zentrale offene Frage aus §8.
-- **Ein Rechner, drei Läufe.** Keine CI-/Kernzahl-Varianz, kein NUMA, keine
-  Cgroup-Limits.
-- **`sleep`-Granularität.** 1-ms-Chunks werden vom OS-Timer auf ~1 ms
-  aufgerundet; die absoluten Werte sind deshalb eher Obergrenzen.
-- **`SeqCst`** ist für das Abbruchflag stärker als nötig; im Produkt genügen
-  `Release`/`Acquire` (oder `Relaxed` mit sauberer Synchronisation).
+- **Synthetic work.** The chunks are `sleep` or spin, no real
+  syscalls, no disk I/O, no page cache. The values measure scheduler and
+  cancellation mechanics, not copy throughput.
+- **No backend behavior.** Whether a backend is decomposable into chunks at all
+  is not answered by the spike; that is the central open question from §8.
+- **One machine, three runs.** No CI/core-count variance, no NUMA, no
+  cgroup limits.
+- **`sleep` granularity.** 1 ms chunks are rounded up to ~1 ms
+  by the OS timer; the absolute values are therefore rather upper bounds.
+- **`SeqCst`** is stronger than necessary for the cancellation flag; in the
+  product, `Release`/`Acquire` (or `Relaxed` with clean synchronization) suffice.
 
-## 8. Risiken und offene Punkte
+## 8. Risks and open items
 
-1. **Monolithische Backends sind nicht abbrechbar.** `GdkPixbuf` dekodiert
-   ein 48-MP-PNG in ~1 s am Stück; `GtkSourceView::set_text` blockiert für
-   10 MiB ~87 ms. Beides ist ein einziger, unteilbarer Chunk. Gegenmaßnahmen:
-   Pixel-/Byte-Budget **vor** dem Decode, formatabhängig skaliertes Decode
-   (JPEG), Chunking des Textladens, und für pathologische Fälle ein
-   killbarer Subprozess. Die 4-ms-Garantie gilt nur für Arbeit, die der
-   Provider selbst chunked.
-2. **PDF/Video/Archiv:** Eine PDF-Seite (~8–13 ms), ein Video-Frame (~58 ms)
-   und ein Archiv-Eintrag sind natürliche Chunks. Der Video-Frame reißt das
-   8-ms-Budget; er zählt als ein Chunk und bleibt als Standbild asynchron.
-   Archiv-Listing wird pro Eintrag prüfbar.
-3. **Prioritäts-Inversion.** Ein großer High-Priority-Job (z. B. Copy einer
-   100-GB-Datei) blockiert die FileOps-Lane. Copy muss intern in
-   Datei-/Block-Chunks zerlegt werden, damit Abbruch und Fairness wirken.
-4. **Queue-Cap fehlt im Spike.** Ohne Cap kann ein Producer die Queue fluten;
-   im Produkt: pro Slot max. 1 wartender Preview-Job, harte Obergrenzen und
-   Verwerfen nach Alter.
-5. **Kein Test mit echten Latenzspitzen.** Kurze freezes (GC, Scheduler-
-   Descheduling, I/O-Stall) wurden nicht injiziert; die p99-Werte sind
-   optimistisch.
-6. **Tokio-Integration** ist nicht Teil des Spikes. Die Produktvariante muss
-   entweder einen eigenen Lane-Pool für blockierende Arbeit nutzen oder
-   Tokios Blocking-Pool pro Lane mit Semaphoren begrenzen; Letzteres ist
-   fehleranfällig und muss separat getestet werden.
+1. **Monolithic backends are not cancellable.** `GdkPixbuf` decodes
+   a 48 MP PNG in ~1 s in one go; `GtkSourceView::set_text` blocks for
+   10 MiB ~87 ms. Both are a single, indivisible chunk. Countermeasures:
+   pixel/byte budget **before** the decode, format-dependent scaled decode
+   (JPEG), chunking of the text loading, and for pathological cases a
+   killable subprocess. The 4 ms guarantee only holds for work that the
+   provider itself chunks.
+2. **PDF/video/archive:** A PDF page (~8–13 ms), a video frame (~58 ms)
+   and an archive entry are natural chunks. The video frame breaks the
+   8 ms budget; it counts as one chunk and remains asynchronous as a still.
+   Archive listing becomes checkable per entry.
+3. **Priority inversion.** A large high-priority job (e.g. copying a
+   100 GB file) blocks the FileOps lane. Copying must be split internally
+   into file/block chunks so that cancellation and fairness work.
+4. **Queue cap missing in the spike.** Without a cap, a producer can flood
+   the queue; in the product: max. 1 waiting preview job per slot, hard upper
+   bounds and discarding by age.
+5. **No test with real latency spikes.** Short freezes (GC, scheduler
+   descheduling, I/O stall) were not injected; the p99 values are
+   optimistic.
+6. **Tokio integration** is not part of the spike. The product variant must
+   either use an own lane pool for blocking work or
+   bound Tokio's blocking pool per lane with semaphores; the latter is
+   error-prone and must be tested separately.
 
-## 9. Fazit
+## 9. Conclusion
 
-Die Architektur aus PLAN §3.4 trägt. Reservierte Lanes verhindern
-Head-of-Line-Blocking zuverlässig; Prioritäten sind der notwendige Schutz für
-nicht abbrechbare Arbeit; kooperativer Abbruch mit 4–8-ms-Chunks hält die
-Latenz im Frame-Budget. Die wichtigste Einschränkung ist nicht der Scheduler,
-sondern die **Chunkbarkeit der Backends**: Wo ein Backend nur einen
-monolithischen Aufruf anbietet, muss das Produkt über Budgets und
-gegebenenfalls Prozessisolation absichern.
+The architecture from PLAN §3.4 holds. Reserved lanes prevent
+head-of-line blocking reliably; priorities are the necessary protection for
+non-cancellable work; cooperative cancellation with 4–8 ms chunks keeps the
+latency within the frame budget. The most important limitation is not the
+scheduler, but the **chunkability of the backends**: where a backend only
+offers a monolithic call, the product must safeguard via budgets and,
+where necessary, process isolation.
 
-Die Entscheidung ist in [ADR-0004](adr/0004-scheduler-cancellation.md)
-festgehalten.
+The decision is recorded in [ADR-0004](adr/0004-scheduler-cancellation.md).

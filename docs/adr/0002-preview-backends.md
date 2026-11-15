@@ -1,109 +1,109 @@
-# ADR-0002: Preview-Backends und Lizenzgrenzen
+# ADR-0002: Preview Backends and License Boundaries
 
 - **Status:** Accepted
-- **Datum:** 2026-11-05
-- **Kontext:** M0-Preview-Spike ([SPIKE-REPORT-preview.md](../SPIKE-REPORT-preview.md))
-- **Betroffene Dokumente:** [`PLAN.md`](../PLAN.md), [`ADR-0001`](0001-grundsatzentscheidungen.md)
+- **Date:** 2026-11-05
+- **Context:** M0 preview spike ([SPIKE-REPORT-preview.md](../SPIKE-REPORT-preview.md))
+- **Affected documents:** [`PLAN.md`](../PLAN.md), [`ADR-0001`](0001-fundamental-decisions.md)
 
-## Kontext
+## Context
 
-Der Preview-Spike hat fünf Backends unter Wayland und X11 gemessen. Zwei
-Ergebnisse ändern die Planung: Poppler ist als Linkziel mit der MIT-Lizenz
-unvereinbar, und die gemessenen Speicherspitzen bei großen Bildern und
-Textdateien verlangen harte Budgets. Außerdem zeigte sich, dass der
-`libarchive2`-Crate für Distributionen ungeeignet ist.
+The preview spike measured five backends under Wayland and X11. Two
+results change the planning: Poppler is incompatible with the MIT license
+as a link target, and the measured memory spikes for large images and
+text files demand hard budgets. Furthermore, it turned out that the
+`libarchive2` crate is unsuitable for distributions.
 
-## Entscheidungen
+## Decisions
 
-### 1. Preview-Arbeit läuft immer im Worker
+### 1. Preview work always runs in the worker
 
-Kein Backend decodiert im UI-Thread. Der UI-Thread erhält fertige
-`GdkTexture`-/`GtkSourceBuffer`-/Modell-Snapshots. Das gilt auch für kleine
-Dateien, damit es keinen zweiten Codepfad gibt.
+No backend decodes in the UI thread. The UI thread receives finished
+`GdkTexture`/`GtkSourceBuffer`/model snapshots. This also applies to small
+files, so that there is no second code path.
 
-**Begründung:** 10 MiB Text kosten 87 ms, ein 48-MP-PNG 1053 ms im UI-Thread.
-Beides verletzt das 8-ms-Frame-Budget aus PLAN §6.
+**Rationale:** 10 MiB of text take 87 ms, a 48-MP PNG 1053 ms in the UI thread.
+Both violate the 8-ms frame budget from PLAN §6.
 
-### 2. Text: GtkSourceView mit Dateigrößenlimit
+### 2. Text: GtkSourceView with file size limit
 
-GtkSourceView 5 bleibt das Text-Backend. Default-Limit: 16 MiB; darüber wird
-gekürzt geladen und sichtbar markiert. Laden in Chunks mit Idle-Priorität,
-`max_undo_levels = 0`, Highlighting nur innerhalb des Limits.
+GtkSourceView 5 remains the text backend. Default limit: 16 MiB; above it is
+loaded truncated and visibly marked. Loading in chunks with idle priority,
+`max_undo_levels = 0`, highlighting only within the limit.
 
-**Begründung:** ~8,5 ms/MiB Ladezeit und ~2,7–2,9× Dateigröße RSS. Kleine
-Dateien (< 1 MiB) liegen mit 11 ms weit unter dem Budget.
+**Rationale:** ~8,5 ms/MiB load time and ~2,7–2,9× file size RSS. Small
+files (< 1 MiB) lie at 11 ms well below the budget.
 
-### 3. Bilder: Pixel-Budget und formatabhängiger Decode
+### 3. Images: pixel budget and format-dependent decoding
 
-`GdkTexture` für normale Größen, `GdkPixbuf` mit Zielgröße oberhalb des
-Budgets. Default-Budget: 40 MP, danach auf Viewport × Device-Scale
-herunterskalieren. Die Downscale-Strategie wird pro Format gemessen.
+`GdkTexture` for normal sizes, `GdkPixbuf` with a target size above the
+budget. Default budget: 40 MP, afterwards downscale to viewport × device
+scale. The downscale strategy is measured per format.
 
-**Begründung:** JPEG 6000×4000: 30 ms. PNG 8000×6000: 1053 ms und 453 MiB
-RSS; skaliert 775 ms und 103 MiB. Ein pauschaler Pixbuf-Pfad ist für JPEG
-sogar langsamer (194 ms).
+**Rationale:** JPEG 6000×4000: 30 ms. PNG 8000×6000: 1053 ms and 453 MiB
+RSS; scaled 775 ms and 103 MiB. A blanket Pixbuf path is for JPEG
+even slower (194 ms).
 
-### 4. PDF: Poppler wird ausgeschlossen
+### 4. PDF: Poppler is excluded
 
-Der `PdfRenderer`-Port wird mit **pdfium** (BSD-3, `pdfium-render` +
-`pdfium-bundled`) implementiert. Fallback für Umgebungen ohne pdfium ist ein
-externer `pdftoppm`-Prozess. Poppler und MuPDF werden nicht gelinkt.
+The `PdfRenderer` port is implemented with **pdfium** (BSD-3, `pdfium-render` +
+`pdfium-bundled`). The fallback for environments without pdfium is an
+external `pdftoppm` process. Poppler and MuPDF are not linked.
 
-**Begründung:** Poppler ist GPL-2.0/GPL-3.0 (mit Teilen unter LGPL/MIT), MuPDF
-ist AGPL-3.0. Eine MIT-App darf beide nicht einbinden. pdfium ist BSD-3 und
-damit die lizenzkompatible In-Process-Alternative; Renderqualität und
-Bundle-Größe werden vor M2 verifiziert.
+**Rationale:** Poppler is GPL-2.0/GPL-3.0 (with parts under LGPL/MIT), MuPDF
+is AGPL-3.0. An MIT app may not embed either. pdfium is BSD-3 and
+therefore the license-compatible in-process alternative; render quality and
+bundle size will be verified before M2.
 
-**Offen:** Bundle-Größe, ARM64 und Flatpak-Integration von pdfium werden vor
-M2 geprüft. Der Port bleibt unabhängig von der konkreten Bibliothek.
+**Open:** The bundle size, ARM64, and Flatpak integration of pdfium will be
+checked before M2. The port remains independent of the specific library.
 
-### 5. Archiv: System-libarchive mit eigener Streaming-FFI
+### 5. Archive: system libarchive with own streaming FFI
 
-Archiv-Listen laufen über eine schmale eigene FFI-Schicht auf
-System-libarchive (`archive_read_*`). Einträge werden gestreamt: erste ~200
-sofort, Rest inkrementell; harte Kappung bei 100k Einträgen. `libarchive2`
-wird nicht verwendet.
+Archive listings run through a thin own FFI layer on
+system libarchive (`archive_read_*`). Entries are streamed: the first ~200
+immediately, the rest incrementally; hard cap at 100k entries. `libarchive2`
+is not used.
 
-**Begründung:** libarchive ist BSD-2 und auf allen Ziel-Distributionen
-vorhanden. `libarchive2` bündelt libarchive per CMake, linkt ohne `libb2`
-nicht und bietet keinen System-Build. `compress-tools` liefert keine
-Streaming-API.
+**Rationale:** libarchive is BSD-2 and present on all target distributions.
+`libarchive2` bundles libarchive via CMake, does not link without `libb2`
+and offers no system build. `compress-tools` provides no
+streaming API.
 
-### 6. Video: GStreamer, Playback über `gtk4paintablesink`
+### 6. Video: GStreamer, playback via `gtk4paintablesink`
 
-Standbilder/Thumbnails über `playbin` + `appsink` (58 ms für 1080p). Für
-Wiedergabe in M2 `gtk4paintablesink` bzw. `GtkVideo` statt manuellem
-Frame-Kopieren.
+Still frames/thumbnails via `playbin` + `appsink` (58 ms for 1080p). For
+playback in M2 `gtk4paintablesink` or `GtkVideo` instead of manual
+frame copying.
 
-**Begründung:** GStreamer ist LGPL-2.1-or-later, GTK-nah und in Flatpak
-beherrschbar. ffmpeg wird nicht gelinkt.
+**Rationale:** GStreamer is LGPL-2.1-or-later, GTK-adjacent and controllable
+in Flatpak. ffmpeg is not linked.
 
-## Alternativen
+## Alternatives
 
-| Thema | Verworfen | Grund |
+| Topic | Rejected | Reason |
 |---|---|---|
-| PDF | Poppler einlinken | GPL, unvereinbar mit MIT |
+| PDF | Linking in Poppler | GPL, incompatible with MIT |
 | PDF | MuPDF | AGPL-3.0 |
-| PDF | nur `pdftoppm` | Prozess-Overhead; bleibt Fallback |
-| Archiv | `libarchive2` | CMake-Bundling, Linkerfehler, keine Systemwahl |
-| Archiv | `compress-tools` | keine Streaming-/Abbruch-API |
-| Bild | nur `GdkTexture` | 453 MiB Spitze bei 48 MP |
-| Video | ffmpeg/libav einlinken | zusätzliche ABI-/Lizenzfläche, GStreamer reicht |
+| PDF | `pdftoppm` only | process overhead; remains fallback |
+| Archive | `libarchive2` | CMake bundling, linker errors, no system choice |
+| Archive | `compress-tools` | no streaming/cancellation API |
+| Image | `GdkTexture` only | 453 MiB spike at 48 MP |
+| Video | Linking in ffmpeg/libav | additional ABI/license surface, GStreamer suffices |
 
-## Konsequenzen
+## Consequences
 
-- `yzg-preview` bekommt die Ports `PdfRenderer`, `ArchiveReader` und
-  `ImageDecoder`; die Backends sind austauschbar und einzeln testbar.
-- Die CI prüft die Preview-Budgets (Text-Limit, Pixel-Budget, Archiv-Kappung)
-  als Regressionstests.
-- Die Lizenzprüfung wird Teil des Release-Checklists: keine GPL-/AGPL-Links,
-  LGPL nur dynamisch.
-- Das Messharness aus `spikes/preview-backend/` wandert als Benchmark-Harness
-  in den Workspace, nicht der Spike-Code selbst.
+- `yzg-preview` gets the ports `PdfRenderer`, `ArchiveReader` and
+  `ImageDecoder`; the backends are swappable and individually testable.
+- CI checks the preview budgets (text limit, pixel budget, archive cap)
+  as regression tests.
+- The license check becomes part of the release checklist: no GPL/AGPL links,
+  LGPL only dynamically.
+- The measurement harness from `spikes/preview-backend/` moves into the
+  workspace as a benchmark harness, not the spike code itself.
 
-## Verbleibende Detailentscheidungen
+## Remaining detail decisions
 
-- pdfium-Bundle vs. `pdftoppm`-Fallback als Default,
-- exakte Pixel-/Byte-Budgets pro Dateityp,
-- GStreamer-Plugin-Satz für Flatpak,
-- Passwortdialog und Timeouts für verschlüsselte Archive.
+- pdfium bundle vs. `pdftoppm` fallback as default,
+- exact pixel/byte budgets per file type,
+- GStreamer plugin set for Flatpak,
+- password dialog and timeouts for encrypted archives.

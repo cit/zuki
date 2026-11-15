@@ -1,17 +1,17 @@
 # Spikes (M0)
 
-Wegwerf-Code für technische Machbarkeitsprüfungen. **Nicht Teil des Produkts**
-und nicht Teil des späteren Cargo-Workspaces. Jeder Spike hat ein eigenes
-`[workspace]` in seiner `Cargo.toml`, damit er unabhängig bleibt.
+Throwaway code for technical feasibility checks. **Not part of the product**
+and not part of the later Cargo workspace. Each spike has its own
+`[workspace]` in its `Cargo.toml` so that it stays independent.
 
-| Spike | Frage | Status | Bericht |
+| Spike | Question | Status | Report |
 |---|---|---|---|
-| [`listview-perf`](listview-perf/) | Skaliert `GtkListView` auf 10k/100k/500k Einträge? | abgeschlossen | [`docs/SPIKE-REPORT-listview.md`](../docs/SPIKE-REPORT-listview.md) |
-| [`keymap-parser`](keymap-parser/) | Lassen sich Yazi-Keymaps inkl. Sequenzen, Merge und Which-Key abbilden? | abgeschlossen | [`docs/SPIKE-REPORT-keymap.md`](../docs/SPIKE-REPORT-keymap.md) |
-| [`preview-backend`](preview-backend/) | Tragen GtkSourceView, Bild-Decode, PDF, libarchive und GStreamer die Preview-Budgets? | abgeschlossen | [`docs/SPIKE-REPORT-preview.md`](../docs/SPIKE-REPORT-preview.md) |
-| [`scheduler`](scheduler/) | Verhindern reservierte Lanes, Prioritäten und Abbruch die Verdrängung durch Preview-Stürme? | abgeschlossen | [`docs/SPIKE-REPORT-scheduler.md`](../docs/SPIKE-REPORT-scheduler.md) |
+| [`listview-perf`](listview-perf/) | Does `GtkListView` scale to 10k/100k/500k entries? | done | [`docs/SPIKE-REPORT-listview.md`](../docs/SPIKE-REPORT-listview.md) |
+| [`keymap-parser`](keymap-parser/) | Can Yazi keymaps incl. sequences, merge and Which-Key be replicated? | done | [`docs/SPIKE-REPORT-keymap.md`](../docs/SPIKE-REPORT-keymap.md) |
+| [`preview-backend`](preview-backend/) | Do GtkSourceView, image decode, PDF, libarchive and GStreamer meet the preview budgets? | done | [`docs/SPIKE-REPORT-preview.md`](../docs/SPIKE-REPORT-preview.md) |
+| [`scheduler`](scheduler/) | Do reserved lanes, priorities and cancellation prevent evictions by preview storms? | done | [`docs/SPIKE-REPORT-scheduler.md`](../docs/SPIKE-REPORT-scheduler.md) |
 
-## Ausführen
+## Running
 
 ```bash
 cd spikes/listview-perf
@@ -25,7 +25,7 @@ xvfb-run -a env GDK_BACKEND=x11 \
   cargo run --release -- --items 100000 --duration-ms 3000
 ```
 
-Keymap-Parser:
+Keymap parser:
 
 ```bash
 cd spikes/keymap-parser
@@ -36,7 +36,7 @@ cargo run -- --user fixtures/user-example.toml
 cargo run --release -- --bench-load 5000
 ```
 
-Preview-Backends (Fixtures zuerst erzeugen):
+Preview backends (create the fixtures first):
 
 ```bash
 cd spikes/preview-backend
@@ -48,7 +48,7 @@ cargo run --release -- --kind archive --file fixtures/generated/archive-20000.zi
 cargo run --release -- --kind video --file fixtures/generated/video-1080p.mp4
 ```
 
-Komplette Messmatrix (Wayland + Xvfb, Median aus 3 Läufen):
+Full measurement matrix (Wayland + Xvfb, median of 3 runs):
 
 ```bash
 python3 measure.py
@@ -72,17 +72,17 @@ xvfb-run -a env GDK_BACKEND=x11 \
   target/release/preview-spike --kind pdf --file fixtures/generated/document-120p.pdf
 ```
 
-Hinweise:
+Notes:
 
-- Fixtures landen unter `fixtures/generated/` und sind gitignored.
-- `libarchive2` linkt ohne `libb2` nicht; der Spike ergänzt
-  `cargo:rustc-link-lib=b2` in `build.rs`. Das ist ein Spike-Workaround,
-  keine Produktlösung (siehe [ADR-0002](../docs/adr/0002-preview-backends.md)).
-- Poppler dient im Spike nur als Machbarkeitsnachweis; für das Produkt ist es
-  wegen GPL ausgeschlossen.
+- Fixtures land in `fixtures/generated/` and are gitignored.
+- `libarchive2` does not link without `libb2`; the spike adds
+  `cargo:rustc-link-lib=b2` in `build.rs`. This is a spike workaround,
+  not a product solution (see [ADR-0002](../docs/adr/0002-preview-backends.md)).
+- Poppler is used in the spike only as a feasibility proof; it is excluded
+  from the product because of the GPL.
 
-## Regeln
+## Rules
 
-- Spikes dürfen hässlich sein, aber müssen reproduzierbar sein.
-- Messwerte und Schlussfolgerungen gehören in einen Bericht unter `docs/`.
-- Produktcode entsteht erst im Workspace, nicht hier.
+- Spikes may be ugly, but they must be reproducible.
+- Measurements and conclusions belong in a report under `docs/`.
+- Product code is created in the workspace, not here.
