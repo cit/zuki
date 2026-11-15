@@ -25,6 +25,10 @@ pub(crate) enum PromptKind {
     /// führt es via `sh -c` im cwd aus. Kein Live-Update — erst
     /// Enter committet.
     Shell,
+    /// `ca`: Archiv-Namen-Prompt. Vorbefüllt mit dem Cursor-Name ohne
+    /// Extension (vorselektiert, damit man überschreiben kann). Kein
+    /// Live-Update — erst Enter committet (`Action::Compress`).
+    Compress,
 }
 
 impl PromptKind {
@@ -35,6 +39,7 @@ impl PromptKind {
             PromptKind::Filter => "F",
             PromptKind::TabRename => "T",
             PromptKind::Shell => "$",
+            PromptKind::Compress => "C",
         }
     }
 
@@ -44,6 +49,7 @@ impl PromptKind {
             PromptKind::Filter => "Filter pattern …",
             PromptKind::TabRename => "Tab name (empty = auto) …",
             PromptKind::Shell => "shell command (empty = cancel) …",
+            PromptKind::Compress => "archive name (empty = cancel) …",
         }
     }
 }

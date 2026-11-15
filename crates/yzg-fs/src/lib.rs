@@ -3,6 +3,8 @@
 //! Dieser Layer macht synchrones I/O und läuft ausschließlich in der
 //! Listing-/FileOps-Lane des Schedulers, nie auf dem GTK-Hauptthread.
 
+pub mod archive;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

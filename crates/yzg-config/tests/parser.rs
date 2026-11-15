@@ -64,13 +64,13 @@ fn actions_are_tokenized_with_quotes() {
 fn preset_contains_all_contexts_and_bindings() {
     let map = preset();
     assert_eq!(map.bindings.len(), 8);
-    assert_eq!(map.total_bindings(), 256);
-    assert_eq!(map.total_sequences(), 35);
-    assert_eq!(map.action_counts().len(), 59);
+    assert_eq!(map.total_bindings(), 258);
+    assert_eq!(map.total_sequences(), 37);
+    assert_eq!(map.action_counts().len(), 61);
     assert!(map.duplicates().is_empty(), "{:?}", map.duplicates());
 
     let expected = [
-        (Context::Mgr, 118),
+        (Context::Mgr, 120),
         (Context::Tasks, 12),
         (Context::Spot, 15),
         (Context::Pick, 10),
@@ -150,7 +150,7 @@ fn which_key_lists_continuations() {
         .iter()
         .map(|continuation| continuation.next.to_string())
         .collect::<Vec<_>>();
-    assert_eq!(next, ["c", "C", "d", "D", "f", "n"]);
+    assert_eq!(next, ["a", "x", "c", "C", "d", "D", "f", "n"]);
 }
 
 #[test]
@@ -188,7 +188,7 @@ append_keymap = [
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let bindings = map.context_bindings(Context::Mgr);
-    assert_eq!(bindings.len(), 120); // 118 Default + 2 User
+    assert_eq!(bindings.len(), 122); // 120 Default + 2 User
     assert_eq!(bindings[0].source, BindingSource::Prepend);
     assert_eq!(bindings.last().unwrap().source, BindingSource::Append);
 
@@ -203,8 +203,8 @@ append_keymap = [
     macos.apply_user_str(user, TargetOs::Macos).unwrap();
     assert_eq!(
         macos.context_bindings(Context::Mgr).len(),
-        119,
-        "for = linux must be skipped on macOS (118 Defaults + 1 macOS-User-Key)"
+        121,
+        "for = linux must be skipped on macOS (120 Defaults + 1 macOS-User-Key)"
     );
 }
 
@@ -225,8 +225,8 @@ append_keymap = [
     let bindings = linux.context_bindings(Context::Mgr);
     assert_eq!(
         bindings.len(),
-        120,
-        "F6/F8 are skipped; F7 matches unix and F9 matches all (118 Defaults + 2 User)"
+        122,
+        "F6/F8 are skipped; F7 matches unix and F9 matches all (120 Defaults + 2 User)"
     );
     assert_eq!(bindings.last().unwrap().chord_string(), "<F9>");
 }
@@ -282,7 +282,7 @@ prepend_keymap = [{ on = "j", run = "plugin custom", desc = "Override" }]
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     // Der Preset-Slot 'j' wird ersetzt, nicht dupliziert.
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 118);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 120);
 
     let resolution = map.resolve(Context::Mgr, &[key("j")]);
     assert_eq!(resolution.exact.unwrap().actions[0].name, "plugin");
@@ -298,7 +298,7 @@ append_keymap = [{ on = "j", run = "plugin custom" }]
     let mut map = preset();
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 118);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 120);
 
     let resolution = map.resolve(Context::Mgr, &[key("j")]);
     assert_eq!(resolution.exact.unwrap().actions[0].name, "arrow");
@@ -314,7 +314,7 @@ prepend_keymap = [{ on = "j", run = "noop" }]
     let mut map = preset();
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 117);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 119);
     assert!(map.resolve(Context::Mgr, &[key("j")]).is_empty());
     assert!(
         !map.action_counts().contains_key("noop"),
@@ -337,7 +337,7 @@ prepend_keymap = [{ on = "<Foo>", run = "quit" }]
             .any(|diagnostic| diagnostic.message.contains("skipped binding")),
         "{diagnostics:?}"
     );
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 118);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 120);
 }
 
 #[test]
@@ -355,5 +355,5 @@ keymap = [{ on = "x", run = "quit" }]
             .any(|diagnostic| diagnostic.message.contains("unknown context")),
         "{diagnostics:?}"
     );
-    assert_eq!(map.total_bindings(), 256);
+    assert_eq!(map.total_bindings(), 258);
 }

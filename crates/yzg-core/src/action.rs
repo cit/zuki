@@ -153,6 +153,23 @@ pub enum Action {
     /// beim Enter als `Action::Shell` mit `command = eingegebener Text`
     /// ausgeführt.
     ShellPrompt,
+    /// `ca`: Archiv-Namen-Prompt öffnen (vorbefüllt: Cursor-Name ohne
+    /// Extension). Enter committet den Namen als `Action::Compress`.
+    /// (Aktuelles yazi hat kein Compress-Binding; `ca` ist yzg's
+    /// Chord in der freien `c`-Familie.)
+    CompressPrompt,
+    /// Auswahl (Marks/Visual/Cursor — `focused_paths`) in EINEM Archiv
+    /// im cwd komprimieren. `archive` ist ein Name relativ zum cwd oder
+    /// ein absoluter Pfad; das Format kommt aus der Extension
+    /// (`.zip`, `.7z`, `.tar.xz`, …), ohne Extension wird `.zip`
+    /// angehängt.
+    Compress {
+        archive: PathBuf,
+    },
+    /// `cx` bzw. Enter auf einem Archiv (yazi-Parität: die Open-Table
+    /// macht aus Enter auf Archiv ein Extract): den Eintrag unter dem
+    /// Cursor in seinem Elternverzeichnis (== cwd) entpacken.
+    Extract,
     Quit,
 }
 
@@ -242,6 +259,28 @@ pub enum Effect {
     /// Prompt) zu öffnen. Enter übernimmt den eingegebenen Text als
     /// `Action::Shell` (yazi `;` / `shell --interactive`).
     ShellPrompt,
+    /// Aufforderung an die UI, das Archiv-Namen-Prompt (`?`-Inline-Prompt
+    /// bzw. Kompress-Prefix) vorbefüllt mit dem Cursor-Namen ohne
+    /// Extension zu öffnen. Enter dispatcht `Action::Compress`.
+    CompressPrompt {
+        default_name: String,
+    },
+    /// Auswahl in EINEM Archiv im `dst` (== cwd) komprimieren. `archive`
+    /// ist das Ziel-Archiv als `PathBuf` (absolut oder relativ zu `dst`);
+    /// das Format leitet die UI aus der Extension ab.
+    Compress {
+        sources: Vec<PathBuf>,
+        dst: PathBuf,
+        archive: PathBuf,
+    },
+    /// `src` (ein Archiv im cwd) in sein Elternverzeichnis (== cwd)
+    /// entpacken. Die UI legt — wie yazi — erst einen Temp-Ordner an und
+    /// „tidyt" das Ergebnis (einzelner Eintrag → rename, mehrere →
+    /// Ordner `<trim_ext(name)>/`).
+    Extract {
+        src: PathBuf,
+        dst: PathBuf,
+    },
     Quit,
 }
 
@@ -435,6 +474,11 @@ pub(crate) fn map_action(
             Some("zoxide") => Some(Action::ZoxideQuery),
             _ => None,
         },
+        // Archiv-Operationen: `compress` öffnet den Namen-Prompt,
+        // `extract` entpackt den Cursor-Eintrag (yazi `task create
+        // --compress` / `--extract`).
+        "compress" => Some(Action::CompressPrompt),
+        "extract" => Some(Action::Extract),
         _ => None,
     }
 }
@@ -562,6 +606,20 @@ mod tests {
             [Action::Shell {
                 command: r#"sh -c 'echo "$PWD"'"#.to_string()
             }]
+        );
+    }
+
+    #[test]
+    fn maps_compress_and_extract_actions() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        assert_eq!(
+            actions_from_binding(&binding(&[("compress", &[])]), cwd, Some(home)),
+            [Action::CompressPrompt]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("extract", &[])]), cwd, Some(home)),
+            [Action::Extract]
         );
     }
 
