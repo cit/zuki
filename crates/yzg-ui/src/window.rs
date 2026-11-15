@@ -94,6 +94,13 @@ enum WorkerMsg {
     TaskFinished {
         task_id: u64,
     },
+    /// Datei-Infos (aus der FileOps-Lane) sind bereit. `paths` muss zu
+/// dem offenen Dialog passen (der kann inzwischen geschlossen
+/// worden sein, wenn der Nutzer schnell weitergemacht hat).
+    FileInfo {
+        paths: Vec<PathBuf>,
+        rows: Result<Vec<(String, String)>, String>,
+    },
 }
 
 /// Laufende oder kürzlich gelaufene Datei-Op im Task-Manager.
@@ -178,6 +185,12 @@ struct Controller {
     /// Tests das Schließen per Esc-Injection und (später) Tippen ins
     /// Query-Entry ohne echtes Gdk-Fokus-System.
     active_search: Option<SearchDialogHandles>,
+    /// Datei-Infos-Dialog (`i`): Dialog + Grid-Container (Zeilen werden
+    /// asynchron via WorkerMsg::FileInfo eingefügt) + zugehöriger Pfad
+    /// (Race-Guard: verspätete Infos für einen anderen Pfad werden
+    /// verworfen) + MIME-Label (wird via gio in der FileOps-Lane
+    /// nachgeliefert).
+    active_fileinfo: Option<FileInfoDialogHandles>,
     /// zoxide-Prompt-Zustand: Zähler für die laufende Query (Race-Schutz)
     /// und Verweise auf die UI-Elemente des offenen Dialogs.
     zoxide_query_id: Rc<Cell<u64>>,
@@ -230,6 +243,16 @@ struct SearchDialogHandles {
     entry: gtk::Entry,
     list: gtk::ListBox,
     hits: Rc<RefCell<Vec<yzg_search::SearchHit>>>,
+}
+
+/// Handles des offenen Datei-Infos-Dialogs (`i`). `rows_box` ist der
+/// Box, in den die Zeilen asynchron eingefügt werden; `paths` dient
+/// als Race-Guard (verschoben/geschlossener Dialog wird übersprungen).
+#[derive(Clone)]
+struct FileInfoDialogHandles {
+    dialog: adw::Dialog,
+    rows_box: gtk::Box,
+    paths: Vec<PathBuf>,
 }
 
 /// Baut das Fenster; die zurückgegebene Referenz gehört der Anwendung.
@@ -798,6 +821,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         drag_press_pos: None,
         open_dialogs: 0,
         active_search: None,
+        active_fileinfo: None,
         inline_prompt,
         inline_prompt_kind: PromptKind::FindForward,
         active_remove: None,
@@ -1258,12 +1282,46 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.active_search.is_some())
                 .unwrap_or(false);
+            // Datei-Infos-Dialog (`i`) offen? Dann schliessen Esc/Enter/w
+            // den Dialog. Vor der allgemeinen "dialog_open + Enter"-Regel
+            // abfangen, sonst würde `confirm_active_take_and_choose_default`
+            // das Enter frisst (die Remove-Confirm-Handles sind dann None,
+            // es passierte einfach nichts sichtbares — Dialog bliebe offen).
+            let fileinfo_active = controller_lock
+                .try_borrow()
+                .map(|c| c.active_fileinfo.is_some())
+                .unwrap_or(false);
+            if fileinfo_active
+                && (keyval == gdk::Key::Escape
+                    || keyval == gdk::Key::Return
+                    || keyval == gdk::Key::KP_Enter
+                    || keyval == gdk::Key::ISO_Enter
+                    || keyval == gdk::Key::w)
+            {
+                // Kein borrow_mut halten: close feuert synchron `closed`,
+                // dessen Cleanup braucht try_borrow_mut auf denselben RefCell.
+                let handles = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.active_fileinfo.clone());
+                if let Some(handles) = handles {
+                    let dialog = handles.dialog.clone();
+                    glib::idle_add_local_once(move || {
+                        dialog.close();
+                    });
+                }
+                return;
+            }
             // Modal-Dialog (Remove/Confirm/etc.) offen + Enter? Dann ist die
             // Default-Response gemeint — Smoke injiziert nicht ins echte
             // Input-System, darum route' ich Enter direkt auf den Dialog.
             let dialog_open = controller_lock
                 .try_borrow()
-                .map(|c| c.open_dialogs > 0 && c.active_search.is_none())
+                .map(|c| {
+                    c.open_dialogs > 0
+                        && c.active_search.is_none()
+                        && c.active_fileinfo.is_none()
+                })
                 .unwrap_or(false);
             if dialog_open
                 && (keyval == gdk::Key::Return
@@ -1503,6 +1561,29 @@ impl Controller {
         let parent_cursor = self
             .parent_selected_name()
             .unwrap_or_else(|| "<none>".into());
+        // Datei-Infos-Dialog (`i`): welche Einträge sind offen (Name
+        // bei Einzel, „N entries" bei mehreren) + wie viele Zeilen
+        // sind gefüllt (Platzhalter zählt als 1 Zeile „…").
+        let (fileinfo, fileinfo_rows) = match &self.active_fileinfo {
+            Some(h) => {
+                let mut n = 0u32;
+                let mut child = h.rows_box.first_child();
+                while let Some(c) = child {
+                    n += 1;
+                    child = c.next_sibling();
+                }
+                let name = if h.paths.len() == 1 {
+                    h.paths[0]
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| h.paths[0].display().to_string())
+                } else {
+                    format!("{} entries", h.paths.len())
+                };
+                (name, n)
+            }
+            None => ("<none>".into(), 0u32),
+        };
         let columns = format!(
             "{}/{}/{}",
             self.parent_view
@@ -1517,7 +1598,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1563,6 +1644,8 @@ impl Controller {
             self.tasks_overlay.is_open(),
             self.tasks.len(),
             self.tasks.iter().filter(|t| t.running).count(),
+            fileinfo,
+            fileinfo_rows,
             self.open_dialogs,
         );
     }
@@ -2205,6 +2288,11 @@ impl Controller {
                 archive,
             } => self.run_compress(sources, dst, archive),
             Effect::Extract { src, dst } => self.run_extract(src, dst),
+            // `i`: Datei-Infos-Dialog für `focused_paths` (Marks > Visual
+            // > Cursor). Einzel-Eintrag = Details, mehrere = gemeinsame
+            // Infos; die Fakten kommen asynchron (FileOps-Lane) per
+            // WorkerMsg::FileInfo.
+            Effect::FileInfo { paths } => self.open_fileinfo(paths),
             Effect::TasksOverlay => {
                 self.tasks_overlay.open();
                 self.render_tasks();
@@ -2485,6 +2573,165 @@ impl Controller {
             seq: task_id,
         });
         self.render_tasks();
+    }
+
+    /// Datei-Infos (`i`): modaler Dialog für `focused_paths`
+    /// (Marks > Visual > Cursor). Einzel-Pfad zeigt die Details
+    /// (`yzg_fs::fileinfo::query` + MIME via gio), mehrere zeigen die
+    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
+    /// `yzg_fs::fileinfo::common_rows`). Beides läuft in der FileOps-Lane;
+    /// das Ergebnis kommt per `WorkerMsg::FileInfo` zurück.
+    fn open_fileinfo(&mut self, paths: Vec<PathBuf>) {
+        // Nur ein Dialog gleichzeitig — neuen ersetzen.
+        if let Some(old) = self.active_fileinfo.take() {
+            old.dialog.close();
+        }
+        let title = match paths.len() {
+            1 => format!(
+                "Datei-Infos — {}",
+                paths[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| paths[0].display().to_string())
+            ),
+            n => format!("Datei-Infos — {n} Einträge"),
+        };
+        let dialog = adw::Dialog::builder()
+            .title(title)
+            .content_width(520)
+            .content_height(480)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        dialog.set_child(Some(&toolbar));
+
+        // Zeilen-Container: `(Feld, Wert)` als zwei Labels pro Zeile,
+        // Werte brechen nicht (Path-Zeile ist lang → Selectable-Label).
+        let rows_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        rows_box.set_margin_top(8);
+        rows_box.set_margin_bottom(8);
+        rows_box.set_margin_start(12);
+        rows_box.set_margin_end(12);
+        // Platzhalter, bis die Worker-Antwort da ist.
+        let loading_label = gtk::Label::builder()
+            .label("…")
+            .xalign(0.0)
+            .build();
+        rows_box.append(&loading_label);
+        let scroller = gtk::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .child(&rows_box)
+            .build();
+        toolbar.set_content(Some(&scroller));
+
+        // Tastatur: Esc/Enter/w schließt (Capture-Phase, damit es auch
+        // ohne echten Fokus funktioniert — Smoke-injiziert).
+        {
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let dialog_weak = dialog.downgrade();
+            key.connect_key_pressed(move |_, keyval, _, _| {
+                let close_keys = [
+                    gdk::Key::Escape,
+                    gdk::Key::Return,
+                    gdk::Key::KP_Enter,
+                    gdk::Key::ISO_Enter,
+                    gdk::Key::w,
+                ];
+                if close_keys.contains(&keyval)
+                    && let Some(dialog) = dialog_weak.upgrade()
+                {
+                    dialog.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            dialog.add_controller(key);
+        }
+
+        // Worker: Einzel-Pfad → Details + MIME, mehrere → gemeinsame
+        // Infos. Beides in einer Lane-Call (stat-level, µs-schnell).
+        let tx = self.tx.clone();
+        let paths_worker = paths.clone();
+        let single = paths_worker.len() == 1;
+        self.scheduler.submit(Lane::FileOps, Priority::User, move |token| {
+            let rows = if single {
+                let path = &paths_worker[0];
+                let display_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let mut rows = yzg_fs::fileinfo::query(path, &display_name)
+                    .map(|r| r.rows)
+                    .map_err(|e| e.to_string());
+                // MIME an zweiter Stelle (nach Type) einhängen — nur
+                // wenn query erfolgreich war und ein Typ ermittelt.
+                if let Ok(row_list) = &mut rows
+                    && let Some(mime) = Self::mime_type_of(path)
+                {
+                    let pos = row_list
+                        .iter()
+                        .position(|(k, _)| k == "Type")
+                        .map(|p| p + 1)
+                        .unwrap_or(0);
+                    row_list.insert(pos, ("MIME".into(), mime));
+                }
+                rows
+            } else {
+                Ok(yzg_fs::fileinfo::common_rows(&paths_worker))
+            };
+            let _ = tx.send(WorkerMsg::FileInfo {
+                paths: paths_worker,
+                rows,
+            });
+            !token.is_cancelled()
+        });
+
+        self.open_dialogs += 1;
+        let myself_guard = self.myself_weak();
+        let paths_for_close = paths.clone();
+        dialog.connect_closed(move |_| {
+            let myself = myself_guard.clone();
+            let paths = paths_for_close.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    if this
+                        .active_fileinfo
+                        .as_ref()
+                        .is_some_and(|h| h.paths == paths)
+                    {
+                        this.active_fileinfo = None;
+                    }
+                }
+            });
+        });
+
+        self.active_fileinfo = Some(FileInfoDialogHandles {
+            dialog: dialog.clone(),
+            rows_box: rows_box.clone(),
+            paths: paths.clone(),
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// MIME-Typ via gio (läuft in der FileOps-Lane; kein GApplication
+    /// nötig für `query_info` auf einer einfachen Datei).
+    fn mime_type_of(path: &Path) -> Option<String> {
+        let file = gio::File::for_path(path);
+        let info = file
+            .query_info(
+                gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+                gio::FileQueryInfoFlags::NONE,
+                None::<&gio::Cancellable>,
+            )
+            .ok()?;
+        info.attribute_string(gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE)
+            .map(|s| s.to_string())
     }
 
     /// Archiv entpacken (`cx`/Enter): `src` in `dst` (== cwd) nach
@@ -4390,6 +4637,59 @@ impl Controller {
                     task.done = task.total.or(task.done);
                 }
                 self.render_tasks();
+            }
+            WorkerMsg::FileInfo { paths, rows } => {
+                // Race-Guard: der Dialog kann inzwischen geschlossen oder
+                // durch einen neuen ersetzt worden sein (Pfad-Guard).
+                let Some(active) = self.active_fileinfo.clone() else {
+                    return;
+                };
+                if active.paths != paths {
+                    return;
+                }
+                // Platzhalter („…") und evtl. alte Kinder entfernen.
+                let mut child = active.rows_box.first_child();
+                while let Some(c) = child {
+                    let next = c.next_sibling();
+                    active.rows_box.remove(&c);
+                    child = next;
+                }
+                match rows {
+                    Ok(rows) => {
+                        for (key, value) in rows {
+                            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                            let key_label = gtk::Label::new(Some(&key));
+                            key_label.add_css_class("dim-label");
+                            key_label.set_xalign(0.0);
+                            key_label.set_width_chars(12);
+                            let value_label = gtk::Label::builder()
+                                .label(&value)
+                                .xalign(0.0)
+                                .hexpand(true)
+                                .build();
+                            if value.len() > 60 {
+                                // Lange Werte (v. a. Path) sind per Mouse
+                                // kopierbar und brechen statt zu laufen.
+                                value_label.set_selectable(true);
+                                value_label.set_wrap(true);
+                                value_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+                            }
+                            row.append(&key_label);
+                            row.append(&value_label);
+                            active.rows_box.append(&row);
+                        }
+                    }
+                    Err(message) => {
+                        let label = gtk::Label::builder()
+                            .label(format!(
+                                "Info konnte nicht geladen werden: {message}"
+                            ))
+                            .xalign(0.0)
+                            .build();
+                        label.add_css_class("error");
+                        active.rows_box.append(&label);
+                    }
+                }
             }
         }
     }

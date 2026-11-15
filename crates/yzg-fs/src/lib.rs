@@ -4,6 +4,7 @@
 //! Listing-/FileOps-Lane des Schedulers, nie auf dem GTK-Hauptthread.
 
 pub mod archive;
+pub mod fileinfo;
 
 use std::fs;
 use std::path::{Path, PathBuf};

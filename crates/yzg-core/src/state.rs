@@ -617,6 +617,28 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info(format!("Extracting {} …", entry.name));
             vec![Effect::Extract { src, dst }]
         }
+        Action::FileInfo => {
+            // `i`: Datei-Infos für `focused_paths` — dieselbe
+            // Marks > Visual > Cursor-Semantik wie Compress/Remove.
+            // Einzel-Eintrag → Details, mehrere → gemeinsame Infos
+            // (Anzahl + Gesamtgröße, yazi-Parität).
+            let paths = state.focused_paths();
+            if paths.is_empty() {
+                return Vec::new();
+            }
+            let status = match paths.len() {
+                1 => {
+                    let name = paths[0]
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| paths[0].display().to_string());
+                    format!("Info: {name}")
+                }
+                n => format!("Info: {n} entries"),
+            };
+            state.status = Status::Info(status);
+            vec![Effect::FileInfo { paths }]
+        }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
             // Beim Verlassen (h) soll im Elternverzeichnis genau der Ordner
@@ -2547,6 +2569,74 @@ mod tests {
         loaded(&mut state, "/work", vec![entry("a.md", false)]);
         assert_eq!(reduce(&mut state, Action::Extract), Vec::<Effect>::new());
         assert!(state.status.text().contains("Nothing to extract"));
+    }
+
+    #[test]
+    fn fileinfo_action_single_cursor_entry() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false), entry("dir", true)]);
+        state.select(0);
+        assert_eq!(
+            reduce(&mut state, Action::FileInfo),
+            [Effect::FileInfo {
+                paths: vec![PathBuf::from("/work/a.txt")]
+            }]
+        );
+        assert!(state.status.text().contains("Info: a.txt"));
+    }
+
+    #[test]
+    fn fileinfo_action_works_for_directories_too() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("dir", true)]);
+        assert_eq!(
+            reduce(&mut state, Action::FileInfo),
+            [Effect::FileInfo {
+                paths: vec![PathBuf::from("/work/dir")]
+            }]
+        );
+    }
+
+    #[test]
+    fn fileinfo_action_collects_marked_entries() {
+        // Marks (<space>) vor Visual — wie Compress/Remove.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("a", false),
+                entry("b", false),
+                entry("c", false),
+                entry("d", false),
+            ],
+        );
+        state.select(0);
+        reduce(&mut state, Action::ToggleSelection);
+        state.select(2);
+        reduce(&mut state, Action::ToggleSelection);
+
+        let effects = reduce(&mut state, Action::FileInfo);
+        assert_eq!(
+            effects,
+            [Effect::FileInfo {
+                paths: vec![
+                    PathBuf::from("/work/a"),
+                    PathBuf::from("/work/c")
+                ]
+            }]
+        );
+        assert!(
+            state.status.text().contains("Info: 2 entries"),
+            "status: {:?}",
+            state.status.text()
+        );
+    }
+
+    #[test]
+    fn fileinfo_action_without_entry_is_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(reduce(&mut state, Action::FileInfo), Vec::<Effect>::new());
     }
 
     #[test]

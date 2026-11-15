@@ -7,6 +7,7 @@
 pub mod action;
 pub mod archive;
 pub mod entry;
+pub mod fileinfo;
 pub mod state;
 
 pub use action::{Action, Effect, actions_from_binding};

@@ -170,6 +170,11 @@ pub enum Action {
     /// macht aus Enter auf Archiv ein Extract): den Eintrag unter dem
     /// Cursor in seinem Elternverzeichnis (== cwd) entpacken.
     Extract,
+    /// `i`: Datei-Infos-Dialog für den Eintrag unter dem Cursor öffnen
+    /// (Modus, Owner/Gruppe, Zeitstempel, Inode, Symlink-Ziel, …).
+    /// Die UI sammelt die Fakten asynchron (FileOps-Lane) und zeigt sie
+    /// in einem modalen Dialog.
+    FileInfo,
     Quit,
 }
 
@@ -280,6 +285,16 @@ pub enum Effect {
     Extract {
         src: PathBuf,
         dst: PathBuf,
+    },
+    /// Datei-Infos anzeigen (`i`). `paths` = `focused_paths`
+    /// (Marks > Visual > Cursor), mindestens ein Eintrag. Einzel-Pfad
+    /// zeigt die Details (`yzg_fs::fileinfo::query`), mehrere zeigen die
+    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
+    /// `yzg_fs::fileinfo::common_rows`). Die UI sammelt die Fakten
+    /// asynchron (FileOps-Lane) und zeigt sie in einem modalen
+    /// `adw::Dialog`.
+    FileInfo {
+        paths: Vec<PathBuf>,
     },
     Quit,
 }
@@ -479,6 +494,9 @@ pub(crate) fn map_action(
         // --compress` / `--extract`).
         "compress" => Some(Action::CompressPrompt),
         "extract" => Some(Action::Extract),
+        // Datei-Infos: `fileinfo` öffnet den Inspector für den
+        // Cursor-Eintrag (yzg-eigen, yazi hat nur mediainfo für Medien).
+        "fileinfo" => Some(Action::FileInfo),
         _ => None,
     }
 }
@@ -620,6 +638,10 @@ mod tests {
         assert_eq!(
             actions_from_binding(&binding(&[("extract", &[])]), cwd, Some(home)),
             [Action::Extract]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("fileinfo", &[])]), cwd, Some(home)),
+            [Action::FileInfo]
         );
     }
 
