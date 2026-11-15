@@ -9,7 +9,7 @@ sollten.
 
 ```bash
 cargo build              # dev-Binary
-cargo test --workspace   # ~148 Tests sind der Gate
+cargo test --workspace   # ~173 Tests sind der Gate
 cargo clippy --workspace
 ./target/debug/yzg --path /irgendwo
 
@@ -68,6 +68,23 @@ setzt Auto-Titel zurück.
   `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` werden gefiltert,
   v1 alles detached; bloßes `shell`/`--interactive` → `$`-Inline-Prompt
   (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
+- **Compress/Extract (`ca`/`cx`):** Yazi-Parität: **Enter auf einem
+  Archiv** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — Erkennung
+  per `yzg_core::ArchiveKind::detect`) macht `Effect::Extract`, nicht `Open`
+  (Open-Table-Verhalten von yazi 26.x). `cx` löst dieselbe Aktion explizit
+  aus; `ca` öffnet das Compress-Name-Prompt (`PromptKind::Compress`, Prefix
+  `C`, Default = Cursor-Datei-Name **ohne** Extension via
+  `default_compress_name`, vorselektiert). Compress-Quellen = `focused_paths`
+  (Marks > Visual > Cursor) → **ein** Archiv im cwd, Format aus der
+  Extension, ohne Extension wird `.zip` angehängt (`ensure_archive_ext`).
+  Reine Dateikompression (`gz`/`xz`/`zst`/`bz2`) nur mit genau einer Datei,
+  Verzeichnis wird verweigert. Extract nach yazi-`tidy`: erst in Temp-Ordner
+  `.yzg-extract-<pid>`, einzelner Eintrag → rename (Kollision → `-1`, `-2`, …
+  mit Extension), mehrere → Ordner `trim_archive_ext(archivname)`,
+  verachtelte tar-Kompression (`a.tar.gz` → `a.tar`) rekursiv (max 8).
+  Beide laufen als FileOps-Task (`run_compress`/`run_extract`), Reload via
+  FS-Watcher + `ReloadDirectory`. Keymap-Aktionen: `compress` →
+  `Action::CompressPrompt`, `extract` → `Action::Extract`.
 - **FS-Auto-Reload:** `gio::FileMonitor::monitor_directory` auf das aktive cwd,
   installiert in `load_directory` (RAII: alter Monitor droppt bei Tab/Nav-Wechsel).
   Events → `WorkerMsg::WatchEvent` → 150ms Debounce via `watch_generation`
@@ -82,7 +99,8 @@ setzt Auto-Titel zurück.
   `gtk::ListView` ein zusaetzlicher qdata-Tag-speicher gesetzt (PAGE_TAG_KEY "0"/"1").
 - **Smoke-Report**: `yzg-smoke: cwd=…` am Ende des Runs auf stderr. Sämtliche Keys, die
   UI-Verhalten ändern, sollten sich im Report bemerkbar machen — sonst kann man sie nicht
-  smoketesten.
+  smoketesten. Zeigt u. a. `status=`, `tasks=`/`tasks_running=` und für Inline-Prompts
+  `prompt=` (Art) + `prompt_text=` (Inhalt).
 - **Smoke-Injector-Layout**: Wenn ein Dialog modale Eingabe braucht, muss der Injector
   die Taste direkt in den Dialog-Handles route (`active_search`, `active_remove` …). Das
   kombinierte `dialog_open && keyval==Enter`-Pattern funktioniert nur beim Remove-Confirm-
@@ -125,4 +143,4 @@ Jede Änderung MIT Unit-Tests. UI-Verhalten **immer** zusätzlich durch einen Sm
 auf stderr verifizieren (`yzg-smoke:`-Zeile). Smoke nur unter `xvfb-run`, keine fremden
 yzg-Prozesse des Users killen.
 
-Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 148).
+Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 173).
