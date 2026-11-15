@@ -19,6 +19,8 @@ use yzg_config::{
 use yzg_core::{
     Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, reduce,
 };
+use yzg_core::ensure_archive_ext;
+use yzg_fs::archive::{compress, extract};
 use yzg_fs::{
     FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
     read_directory_incremental, remove_entry, rename_entry,
@@ -989,6 +991,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 // Shell-Prompt hat ebenfalls kein Live-Update — erst
                 // Enter führt das eingegebene Kommando aus.
                 PromptKind::Shell => {}
+                // Compress-Prompt: kein Live-Update — erst Enter
+                // committet den Namen.
+                PromptKind::Compress => {}
             }
         });
 
@@ -1013,6 +1018,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 let command = entry.text().to_string();
                 if !command.trim().is_empty() {
                     this.dispatch_noteless(Action::Shell { command });
+                }
+            }
+            // Enter im Compress-Prompt: Namen committen (leer = cancel).
+            if this.inline_prompt_kind == PromptKind::Compress {
+                let name = entry.text().to_string();
+                if !name.trim().is_empty() {
+                    let archive = PathBuf::from(name.trim());
+                    this.dispatch_noteless(Action::Compress { archive });
                 }
             }
             this.inline_prompt.close();
@@ -1052,6 +1065,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 PromptKind::TabRename => {}
                 // Shell-Cancel (Esc): nichts ausführen, nur schließen.
                 PromptKind::Shell => {}
+                // Compress-Cancel (Esc): nichts ausführen, nur schließen.
+                PromptKind::Compress => {}
             }
             this.list_pages[this.active_page].view.grab_focus();
             glib::Propagation::Stop
@@ -1381,6 +1396,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         PromptKind::TabRename => {}
                         // Shell-Cancel im Smoke: nichts ausführen.
                         PromptKind::Shell => {}
+                        // Compress-Cancel im Smoke: nichts ausführen.
+                        PromptKind::Compress => {}
                     }
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
@@ -1402,6 +1419,13 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         let command = entry.text().to_string();
                         if !command.trim().is_empty() {
                             ctl.dispatch_noteless(Action::Shell { command });
+                        }
+                    }
+                    if ctl.inline_prompt_kind == PromptKind::Compress {
+                        let name = entry.text().to_string();
+                        if !name.trim().is_empty() {
+                            let archive = PathBuf::from(name.trim());
+                            ctl.dispatch_noteless(Action::Compress { archive });
                         }
                     }
                     ctl.inline_prompt.close();
@@ -1493,7 +1517,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} dialogs_open={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1512,6 +1536,23 @@ impl Controller {
             self.state.status.text(),
             self.which_key.is_shown(),
             self.which_key.entry_count(),
+            if self.inline_prompt.is_open() {
+                match self.inline_prompt_kind {
+                    PromptKind::FindForward => "find-fwd",
+                    PromptKind::FindPrevious => "find-prev",
+                    PromptKind::Filter => "filter",
+                    PromptKind::TabRename => "tab-rename",
+                    PromptKind::Shell => "shell",
+                    PromptKind::Compress => "compress",
+                }
+            } else {
+                "<none>"
+            },
+            if self.inline_prompt.is_open() {
+                self.inline_prompt.entry().text().to_string()
+            } else {
+                String::new()
+            },
             preview_title.as_str(),
             preview_subtitle.as_str(),
             self.preview_stack.visible_child_name().as_deref(),
@@ -2152,6 +2193,18 @@ impl Controller {
                 self.inline_prompt_kind = PromptKind::Shell;
                 self.inline_prompt.open(PromptKind::Shell);
             }
+            Effect::CompressPrompt { default_name } => {
+                // `ca`: Archiv-Namen-Prompt mit dem Cursor-Namen ohne
+                // Extension vorbefüllen (vorselektiert → überschreiben).
+                self.inline_prompt_kind = PromptKind::Compress;
+                self.inline_prompt.open_with_initial(PromptKind::Compress, &default_name);
+            }
+            Effect::Compress {
+                sources,
+                dst,
+                archive,
+            } => self.run_compress(sources, dst, archive),
+            Effect::Extract { src, dst } => self.run_extract(src, dst),
             Effect::TasksOverlay => {
                 self.tasks_overlay.open();
                 self.render_tasks();
@@ -2342,6 +2395,119 @@ impl Controller {
                         false,
                     ),
                     Err(error) => (format!("Cannot create {}: {}", path.display(), error), true),
+                };
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
+                !token.is_cancelled()
+            });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: None,
+            total: Some(1),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
+    }
+
+    /// Archiv erstellen (`ca`): Auswahl → EIN Archiv im cwd. Format kommt
+    /// aus der Extension des Namens (`.zip` Default, ohne Extension wird
+    /// `.zip` angehängt). Einstufiger Task.
+    fn run_compress(&mut self, sources: Vec<PathBuf>, dst: PathBuf, archive: PathBuf) {
+        if sources.is_empty() {
+            self.set_status("Nothing to compress");
+            return;
+        }
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        // Extension sicherstellen (Default `.zip`). Der Reducer übergibt
+        // schon absolute Pfade; die Extension wird unabhängig davon am
+        // Basenamen nachgezogen, dann der Pfad neu zusammengesetzt.
+        let archive_name = ensure_archive_ext(
+            archive
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .as_str(),
+        );
+        let parent = archive
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let archive_path = parent.join(&archive_name);
+        let label = format!(
+            "Compress {} item{} → {}",
+            sources.len(),
+            if sources.len() == 1 { "" } else { "s" },
+            glib::markup_escape_text(&archive_name),
+        );
+        let handle = self
+            .scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let (message, error) = match compress(&sources, &dst, &archive_path) {
+                    Ok(target) => {
+                        let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                        (
+                            format!("Created {} ({})", target.display(), format_size(size)),
+                            false,
+                        )
+                    }
+                    Err(error) => (
+                        format!("Cannot compress: {error}"),
+                        true,
+                    ),
+                };
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
+                !token.is_cancelled()
+            });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: None,
+            total: Some(1),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
+    }
+
+    /// Archiv entpacken (`cx`/Enter): `src` in `dst` (== cwd) nach
+    /// yazi-`tidy`-Regeln. Einstufiger Task.
+    fn run_extract(&mut self, src: PathBuf, dst: PathBuf) {
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let label = format!(
+            "Extract {}",
+            glib::markup_escape_text(
+                src.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("?"),
+            ),
+        );
+        let handle = self
+            .scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let (message, error) = match extract(&src, &dst) {
+                    Ok(target) => (format!("Extracted to {}", target.display()), false),
+                    Err(error) => (format!("Cannot extract {}: {error}", src.display()), true),
                 };
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,

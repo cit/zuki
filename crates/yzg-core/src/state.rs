@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::action::{Action, Effect};
+use crate::archive::{ArchiveKind, default_compress_name};
 use crate::entry::FileEntry;
 
 /// Wie eine Navigation in die History eingehängt wird.
@@ -504,6 +505,16 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             let path = entry.path.clone();
             if entry.is_dir() {
                 state.navigate(path, NavigationKind::Push)
+            } else if ArchiveKind::detect(&name).is_extractable() {
+                // Yazi-Parität: Die Open-Table macht aus „Enter auf
+                // Archiv" ein Extract (extract → Elternverzeichnis).
+                // `cx` löst dieselbe Aktion explizit aus.
+                let cwd = state.cwd.clone();
+                state.status = Status::Info(format!("Extracting {name} …"));
+                vec![Effect::Extract {
+                    src: path,
+                    dst: cwd,
+                }]
             } else {
                 state.status = Status::Info(format!("Opening {name} …"));
                 vec![Effect::Open { path }]
@@ -551,6 +562,60 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // als `Action::Shell` (siehe UI-Effect).
             state.status = Status::Info("shell".to_string());
             vec![Effect::ShellPrompt]
+        }
+        Action::CompressPrompt => {
+            // `ca`: Archiv-Namen-Prompt. Default = Cursor-Datei-Name
+            // ohne Extension (`a.txt` → `a`; die UI hängt ohne Extension
+            // `.zip` an). Ohne Cursor-Datei → leer.
+            let default_name = state
+                .current()
+                .filter(|e| !e.is_dir())
+                .map(|e| default_compress_name(&e.name))
+                .unwrap_or_default();
+            state.status = Status::Info("Compress".to_string());
+            vec![Effect::CompressPrompt { default_name }]
+        }
+        Action::Compress { archive } => {
+            // Auswahl → EINES Archivs im cwd. sources = focused_paths
+            // (Marks > Visual > Cursor). `archive` relativ → absolut
+            // gegen cwd; das Format kommt aus der Extension (UI).
+            let sources = state.focused_paths();
+            if sources.is_empty() {
+                return Vec::new();
+            }
+            let dst = state.cwd.clone();
+            let archive_path = if archive.is_absolute() {
+                archive.clone()
+            } else {
+                dst.join(&archive)
+            };
+            state.status = Status::Info(format!(
+                "Compressing {} item{} → {}",
+                sources.len(),
+                if sources.len() == 1 { "" } else { "s" },
+                archive_path.display()
+            ));
+            vec![Effect::Compress {
+                sources,
+                dst,
+                archive: archive_path,
+            }]
+        }
+        Action::Extract => {
+            // `cx` bzw. Enter auf Archiv: Cursor-Eintrag in seinem
+            // Elternverzeichnis (== cwd) entpacken. Wie Enter-Arm —
+            // hier ohne „Open“-Alternativen.
+            let Some(entry) = state.current() else {
+                return Vec::new();
+            };
+            if entry.is_dir() || !ArchiveKind::detect(&entry.name).is_extractable() {
+                state.status = Status::Info("Nothing to extract".into());
+                return Vec::new();
+            }
+            let src = entry.path.clone();
+            let dst = state.cwd.clone();
+            state.status = Status::Info(format!("Extracting {} …", entry.name));
+            vec![Effect::Extract { src, dst }]
         }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
@@ -2432,6 +2497,108 @@ mod tests {
             }]
         );
         assert!(state.status.text().contains("Opening"));
+    }
+
+    #[test]
+    fn enter_on_archive_emits_extract_effect() {
+        // Yazi-Parität: Enter auf einem Archiv (Open-Table → extract)
+        // entpackt statt „mit App öffnen“.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.zip", false), entry("b.md", false)]);
+        assert_eq!(
+            reduce(&mut state, Action::Enter),
+            [Effect::Extract {
+                src: PathBuf::from("/work/a.zip"),
+                dst: PathBuf::from("/work"),
+            }]
+        );
+        assert!(state.status.text().contains("Extracting"));
+    }
+
+    #[test]
+    fn enter_on_plain_tar_double_ext_emits_extract() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("stuff.tar.xz", false)]);
+        assert_eq!(
+            reduce(&mut state, Action::Enter),
+            [Effect::Extract {
+                src: PathBuf::from("/work/stuff.tar.xz"),
+                dst: PathBuf::from("/work"),
+            }]
+        );
+    }
+
+    #[test]
+    fn extract_action_emits_extract_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.tar.gz", false)]);
+        assert_eq!(
+            reduce(&mut state, Action::Extract),
+            [Effect::Extract {
+                src: PathBuf::from("/work/a.tar.gz"),
+                dst: PathBuf::from("/work"),
+            }]
+        );
+    }
+
+    #[test]
+    fn extract_action_on_non_archive_is_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.md", false)]);
+        assert_eq!(reduce(&mut state, Action::Extract), Vec::<Effect>::new());
+        assert!(state.status.text().contains("Nothing to extract"));
+    }
+
+    #[test]
+    fn compress_prompt_default_name_trims_archive_ext() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("photos.tar.gz", false)]);
+        assert_eq!(
+            reduce(&mut state, Action::CompressPrompt),
+            [Effect::CompressPrompt {
+                default_name: "photos".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn compress_action_resolves_relative_archive_against_cwd() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false), entry("b.txt", false)]);
+        state.select(0);
+        assert_eq!(
+            reduce(&mut state, Action::Compress { archive: "out.zip".into() }),
+            [Effect::Compress {
+                sources: vec![PathBuf::from("/work/a.txt")],
+                dst: PathBuf::from("/work"),
+                archive: PathBuf::from("/work/out.zip"),
+            }]
+        );
+    }
+
+    #[test]
+    fn compress_action_keeps_absolute_archive() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        state.select(0);
+        assert_eq!(
+            reduce(&mut state, Action::Compress { archive: "/tmp/out.zip".into() }),
+            [Effect::Compress {
+                sources: vec![PathBuf::from("/work/a.txt")],
+                dst: PathBuf::from("/work"),
+                archive: PathBuf::from("/tmp/out.zip"),
+            }]
+        );
+    }
+
+    #[test]
+    fn compress_action_with_no_selection_is_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        // Keine Einträge → focused_paths leer → kein Effect.
+        assert_eq!(
+            reduce(&mut state, Action::Compress { archive: "out.zip".into() }),
+            Vec::<Effect>::new()
+        );
     }
 
     #[test]
