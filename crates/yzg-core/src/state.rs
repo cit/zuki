@@ -617,6 +617,16 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info(format!("Extracting {} …", entry.name));
             vec![Effect::Extract { src, dst }]
         }
+        Action::FileInfo => {
+            // `i`: Datei-Infos für den Eintrag unter dem Cursor (Datei
+            // ODER Verzeichnis — das ist der ganze Sinn der Anzeige).
+            let Some(entry) = state.current() else {
+                return Vec::new();
+            };
+            let path = entry.path.clone();
+            state.status = Status::Info(format!("Info: {}", entry.name));
+            vec![Effect::FileInfo { path }]
+        }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
             // Beim Verlassen (h) soll im Elternverzeichnis genau der Ordner
@@ -2547,6 +2557,38 @@ mod tests {
         loaded(&mut state, "/work", vec![entry("a.md", false)]);
         assert_eq!(reduce(&mut state, Action::Extract), Vec::<Effect>::new());
         assert!(state.status.text().contains("Nothing to extract"));
+    }
+
+    #[test]
+    fn fileinfo_action_emits_fileinfo_effect_for_file() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false), entry("dir", true)]);
+        state.select(0);
+        assert_eq!(
+            reduce(&mut state, Action::FileInfo),
+            [Effect::FileInfo {
+                path: PathBuf::from("/work/a.txt")
+            }]
+        );
+        assert!(state.status.text().contains("Info: a.txt"));
+    }
+
+    #[test]
+    fn fileinfo_action_works_for_directories_too() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("dir", true)]);
+        assert_eq!(
+            reduce(&mut state, Action::FileInfo),
+            [Effect::FileInfo {
+                path: PathBuf::from("/work/dir")
+            }]
+        );
+    }
+
+    #[test]
+    fn fileinfo_action_without_entry_is_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(reduce(&mut state, Action::FileInfo), Vec::<Effect>::new());
     }
 
     #[test]

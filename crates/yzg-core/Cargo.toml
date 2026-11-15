@@ -7,4 +7,5 @@ license.workspace = true
 description = "Zustand, Actions und Reducer ohne GTK"
 
 [dependencies]
+time.workspace = true
 yzg-config.workspace = true
