@@ -1,20 +1,20 @@
-# Herkunft und Lizenzen übernommener Daten
+# Origin and Licenses of Adopted Data
 
-## Yazi-Default-Keymap
+## Yazi Default Keymap
 
-`data/keymap-default.toml` ist die unveränderte Default-Keymap aus dem
-Yazi-Repository:
+`data/keymap-default.toml` is the unmodified default keymap from the
+Yazi repository:
 
-- Quelle: <https://github.com/sxyazi/yazi/blob/v26.9.1/yazi-config/preset/keymap-default.toml>
-- Abruf: 2026-11-05
+- Source: <https://github.com/sxyazi/yazi/blob/v26.9.1/yazi-config/preset/keymap-default.toml>
+- Retrieved: 2026-11-05
 - SHA-256: `6308baf2eafe16f1d3f7c641e95a3bafe3951ec328dd530121d4895adb2f6b46`
-- Lizenz: MIT, Copyright (c) Yazi contributors
+- License: MIT, Copyright (c) Yazi contributors
 
-Die Datei wird zur Laufzeit als eingebettete Default-Keymap geladen. Sie ist
-kein Bestandteil der MIT-Lizenz dieses Projekts, sondern steht unter der
-oben genannten MIT-Lizenz der Yazi-Autoren.
+The file is loaded at runtime as the embedded default keymap. It is not
+part of this project's MIT license but is under the MIT license of the
+Yazi authors named above.
 
-## Später übernommene Daten
+## Later Adopted Data
 
-Theme-, Icon- und Opener-Regeln aus Yazi werden vor der Übernahme ebenfalls
-mit Quelle, Version, Hash und Lizenzhinweis in dieser Datei dokumentiert.
+Theme, icon, and opener rules from Yazi are likewise documented in this
+file with source, version, hash, and license notice before adoption.
