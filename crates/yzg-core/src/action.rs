@@ -286,11 +286,15 @@ pub enum Effect {
         src: PathBuf,
         dst: PathBuf,
     },
-    /// Datei-Infos für den Cursor-Eintrag anzeigen (`i`). Die UI sammelt
-    /// die Fakten asynchron (FileOps-Lane, `yzg_fs::fileinfo::query`)
-    /// und zeigt sie in einem modalen `adw::Dialog`.
+    /// Datei-Infos anzeigen (`i`). `paths` = `focused_paths`
+    /// (Marks > Visual > Cursor), mindestens ein Eintrag. Einzel-Pfad
+    /// zeigt die Details (`yzg_fs::fileinfo::query`), mehrere zeigen die
+    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
+    /// `yzg_fs::fileinfo::common_rows`). Die UI sammelt die Fakten
+    /// asynchron (FileOps-Lane) und zeigt sie in einem modalen
+    /// `adw::Dialog`.
     FileInfo {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
     },
     Quit,
 }

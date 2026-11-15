@@ -618,14 +618,26 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::Extract { src, dst }]
         }
         Action::FileInfo => {
-            // `i`: Datei-Infos für den Eintrag unter dem Cursor (Datei
-            // ODER Verzeichnis — das ist der ganze Sinn der Anzeige).
-            let Some(entry) = state.current() else {
+            // `i`: Datei-Infos für `focused_paths` — dieselbe
+            // Marks > Visual > Cursor-Semantik wie Compress/Remove.
+            // Einzel-Eintrag → Details, mehrere → gemeinsame Infos
+            // (Anzahl + Gesamtgröße, yazi-Parität).
+            let paths = state.focused_paths();
+            if paths.is_empty() {
                 return Vec::new();
+            }
+            let status = match paths.len() {
+                1 => {
+                    let name = paths[0]
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| paths[0].display().to_string());
+                    format!("Info: {name}")
+                }
+                n => format!("Info: {n} entries"),
             };
-            let path = entry.path.clone();
-            state.status = Status::Info(format!("Info: {}", entry.name));
-            vec![Effect::FileInfo { path }]
+            state.status = Status::Info(status);
+            vec![Effect::FileInfo { paths }]
         }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
@@ -2560,14 +2572,14 @@ mod tests {
     }
 
     #[test]
-    fn fileinfo_action_emits_fileinfo_effect_for_file() {
+    fn fileinfo_action_single_cursor_entry() {
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false), entry("dir", true)]);
         state.select(0);
         assert_eq!(
             reduce(&mut state, Action::FileInfo),
             [Effect::FileInfo {
-                path: PathBuf::from("/work/a.txt")
+                paths: vec![PathBuf::from("/work/a.txt")]
             }]
         );
         assert!(state.status.text().contains("Info: a.txt"));
@@ -2580,8 +2592,44 @@ mod tests {
         assert_eq!(
             reduce(&mut state, Action::FileInfo),
             [Effect::FileInfo {
-                path: PathBuf::from("/work/dir")
+                paths: vec![PathBuf::from("/work/dir")]
             }]
+        );
+    }
+
+    #[test]
+    fn fileinfo_action_collects_marked_entries() {
+        // Marks (<space>) vor Visual — wie Compress/Remove.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("a", false),
+                entry("b", false),
+                entry("c", false),
+                entry("d", false),
+            ],
+        );
+        state.select(0);
+        reduce(&mut state, Action::ToggleSelection);
+        state.select(2);
+        reduce(&mut state, Action::ToggleSelection);
+
+        let effects = reduce(&mut state, Action::FileInfo);
+        assert_eq!(
+            effects,
+            [Effect::FileInfo {
+                paths: vec![
+                    PathBuf::from("/work/a"),
+                    PathBuf::from("/work/c")
+                ]
+            }]
+        );
+        assert!(
+            state.status.text().contains("Info: 2 entries"),
+            "status: {:?}",
+            state.status.text()
         );
     }
 

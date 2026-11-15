@@ -9,7 +9,7 @@
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use yzg_core::fileinfo::{format_mode, format_unix_time};
@@ -114,6 +114,62 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
     rows.push(("Path".into(), path.display().to_string()));
 
     Ok(FileInfoRows { rows })
+}
+
+/// Gemeinsame Infos für mehrere markierte Einträge (yazi-Parität:
+/// Anzahl + Gesamtgröße). Je Pfad nur `symlink_metadata` (kein
+/// Owner-Parse, keine Eintragszählung — bei 500 Markierungen zu
+/// teuer). Gesamtgröße zählt nur reguläre Dateien.
+pub fn common_rows(paths: &[PathBuf]) -> Vec<(String, String)> {
+    let mut files = 0usize;
+    let mut dirs = 0usize;
+    let mut symlinks = 0usize;
+    let mut others = 0usize;
+    let mut missing = 0usize;
+    let mut total_size: u64 = 0;
+
+    for path in paths {
+        match fs::symlink_metadata(path) {
+            Ok(meta) => match classify(&meta) {
+                EntryKind::File => {
+                    files += 1;
+                    total_size = total_size.saturating_add(meta.size());
+                }
+                EntryKind::Directory => dirs += 1,
+                EntryKind::Symlink => symlinks += 1,
+                EntryKind::Other => others += 1,
+            },
+            Err(_) => missing += 1,
+        }
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    if files > 0 {
+        parts.push(if files == 1 { "1 file".into() } else { format!("{files} files") });
+    }
+    if dirs > 0 {
+        parts.push(if dirs == 1 { "1 directory".into() } else { format!("{dirs} directories") });
+    }
+    if symlinks > 0 {
+        parts.push(if symlinks == 1 { "1 symlink".into() } else { format!("{symlinks} symlinks") });
+    }
+    if others > 0 {
+        parts.push(if others == 1 { "1 other".into() } else { format!("{others} others") });
+    }
+
+    let mut rows: Vec<(String, String)> = Vec::new();
+    rows.push((
+        "Entries".into(),
+        if paths.len() == 1 { "1 entry".into() } else { format!("{} entries", paths.len()) },
+    ));
+    rows.push(("Of which".into(), parts.join(", ")));
+    if files > 0 {
+        rows.push(("Total size".into(), format_size(total_size).to_string()));
+    }
+    if missing > 0 {
+        rows.push(("Unreadable".into(), format!("{missing} missing")));
+    }
+    rows
 }
 
 fn kind_label_of(is_symlink: bool, is_dir: bool, is_file: bool) -> &'static str {
@@ -309,5 +365,60 @@ mod tests {
         // Fehlende uid → numerisch.
         assert_eq!(name_or_id(&table, 4242), "4242");
         assert_eq!(name_or_id(&table, 0), "root");
+    }
+
+    #[test]
+    fn common_rows_aggregates_count_and_size() {
+        let dir = std::env::temp_dir().join(format!("yzg-fs-fi-common-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let f1 = dir.join("a.txt");
+        let f2 = dir.join("b.txt");
+        fs::write(&f1, "12345").unwrap();
+        fs::write(&f2, "12345678").unwrap();
+        fs::create_dir_all(dir.join("d")).unwrap();
+        std::os::unix::fs::symlink(&f1, dir.join("l")).unwrap();
+
+        let rows = common_rows(&[f1, f2, dir.join("d"), dir.join("l")]);
+        let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert!(map.contains(&("Entries", "4 entries")), "{map:?}");
+        assert!(
+            map.contains(&("Of which", "2 files, 1 directory, 1 symlink")),
+            "{map:?}"
+        );
+        // Gesamtgröße nur reguläre Dateien: 5 + 8 = 13.
+        assert!(
+            map.contains(&("Total size", format_size(13).as_str())),
+            "{map:?}"
+        );
+        assert!(!map.iter().any(|(k, _)| *k == "Unreadable"), "{map:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn common_rows_handles_single_and_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("yzg-fs-fi-common1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("only.bin");
+        fs::write(&f, "0123456789").unwrap();
+
+        // Einzelner Eintrag: Plural sauber.
+        let rows = common_rows(&[f.clone()]);
+        let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert!(map.contains(&("Entries", "1 entry")), "{map:?}");
+        assert!(map.contains(&("Of which", "1 file")), "{map:?}");
+        assert!(
+            map.contains(&("Total size", format_size(10).as_str())),
+            "{map:?}"
+        );
+
+        // Fehlender Pfad → Unreadable-Zeile, kein Panic.
+        let rows = common_rows(&[f, PathBuf::from("/nonexistent/yzg-fi-x")]);
+        let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert!(map.contains(&("Entries", "2 entries")), "{map:?}");
+        assert!(map.contains(&("Unreadable", "1 missing")), "{map:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

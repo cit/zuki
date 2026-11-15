@@ -94,11 +94,11 @@ enum WorkerMsg {
     TaskFinished {
         task_id: u64,
     },
-    /// Datei-Infos (aus der FileOps-Lane) sind bereit. `path` muss zu
-    /// dem offenen Dialog passen (der kann inzwischen geschlossen
-    /// worden sein, wenn der Nutzer schnell weitergemacht hat).
+    /// Datei-Infos (aus der FileOps-Lane) sind bereit. `paths` muss zu
+/// dem offenen Dialog passen (der kann inzwischen geschlossen
+/// worden sein, wenn der Nutzer schnell weitergemacht hat).
     FileInfo {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
         rows: Result<Vec<(String, String)>, String>,
     },
 }
@@ -246,13 +246,13 @@ struct SearchDialogHandles {
 }
 
 /// Handles des offenen Datei-Infos-Dialogs (`i`). `rows_box` ist der
-/// Box, in den die Zeilen asynchron eingefügt werden; `path` dient als
-/// Race-Guard (verschoben/geschlossener Dialog wird übersprungen).
+/// Box, in den die Zeilen asynchron eingefügt werden; `paths` dient
+/// als Race-Guard (verschoben/geschlossener Dialog wird übersprungen).
 #[derive(Clone)]
 struct FileInfoDialogHandles {
     dialog: adw::Dialog,
     rows_box: gtk::Box,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
 }
 
 /// Baut das Fenster; die zurückgegebene Referenz gehört der Anwendung.
@@ -1561,8 +1561,9 @@ impl Controller {
         let parent_cursor = self
             .parent_selected_name()
             .unwrap_or_else(|| "<none>".into());
-        // Datei-Infos-Dialog (`i`): welcher Eintrag ist offen + wie viele
-        // Zeilen sind gefüllt (Platzhalter zählt als 1 Zeile „…").
+        // Datei-Infos-Dialog (`i`): welche Einträge sind offen (Name
+        // bei Einzel, „N entries" bei mehreren) + wie viele Zeilen
+        // sind gefüllt (Platzhalter zählt als 1 Zeile „…").
         let (fileinfo, fileinfo_rows) = match &self.active_fileinfo {
             Some(h) => {
                 let mut n = 0u32;
@@ -1571,13 +1572,15 @@ impl Controller {
                     n += 1;
                     child = c.next_sibling();
                 }
-                (
-                    h.path
+                let name = if h.paths.len() == 1 {
+                    h.paths[0]
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| h.path.display().to_string()),
-                    n,
-                )
+                        .unwrap_or_else(|| h.paths[0].display().to_string())
+                } else {
+                    format!("{} entries", h.paths.len())
+                };
+                (name, n)
             }
             None => ("<none>".into(), 0u32),
         };
@@ -2285,9 +2288,11 @@ impl Controller {
                 archive,
             } => self.run_compress(sources, dst, archive),
             Effect::Extract { src, dst } => self.run_extract(src, dst),
-            // `i`: Datei-Infos-Dialog für den Cursor-Eintrag. Die Fakten
-            // kommen asynchron (FileOps-Lane) per WorkerMsg::FileInfo.
-            Effect::FileInfo { path } => self.open_fileinfo(path),
+            // `i`: Datei-Infos-Dialog für `focused_paths` (Marks > Visual
+            // > Cursor). Einzel-Eintrag = Details, mehrere = gemeinsame
+            // Infos; die Fakten kommen asynchron (FileOps-Lane) per
+            // WorkerMsg::FileInfo.
+            Effect::FileInfo { paths } => self.open_fileinfo(paths),
             Effect::TasksOverlay => {
                 self.tasks_overlay.open();
                 self.render_tasks();
@@ -2570,23 +2575,29 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Datei-Infos (`i`): modaler Dialog für den Cursor-Eintrag. Die
-    /// Fakten sammelt `yzg_fs::fileinfo::query` in der FileOps-Lane
-    /// (stat-level, µs-schnell); das Ergebnis kommt per
-    /// `WorkerMsg::FileInfo` zurück und wird in das Grid eingefügt.
-    /// MIME-Typ kommt via gio im selben Worker-Call.
-    fn open_fileinfo(&mut self, path: PathBuf) {
+    /// Datei-Infos (`i`): modaler Dialog für `focused_paths`
+    /// (Marks > Visual > Cursor). Einzel-Pfad zeigt die Details
+    /// (`yzg_fs::fileinfo::query` + MIME via gio), mehrere zeigen die
+    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
+    /// `yzg_fs::fileinfo::common_rows`). Beides läuft in der FileOps-Lane;
+    /// das Ergebnis kommt per `WorkerMsg::FileInfo` zurück.
+    fn open_fileinfo(&mut self, paths: Vec<PathBuf>) {
         // Nur ein Dialog gleichzeitig — neuen ersetzen.
         if let Some(old) = self.active_fileinfo.take() {
             old.dialog.close();
         }
-        let display_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
-
+        let title = match paths.len() {
+            1 => format!(
+                "Datei-Infos — {}",
+                paths[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| paths[0].display().to_string())
+            ),
+            n => format!("Datei-Infos — {n} Einträge"),
+        };
         let dialog = adw::Dialog::builder()
-            .title(format!("Datei-Infos — {display_name}"))
+            .title(title)
             .content_width(520)
             .content_height(480)
             .build();
@@ -2614,7 +2625,7 @@ impl Controller {
             .build();
         toolbar.set_content(Some(&scroller));
 
-        // Tastatur: Esc/Enter schließt (Capture-Phase, damit es auch
+        // Tastatur: Esc/Enter/w schließt (Capture-Phase, damit es auch
         // ohne echten Fokus funktioniert — Smoke-injiziert).
         {
             let key = gtk::EventControllerKey::new();
@@ -2640,27 +2651,39 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Worker: Facts + MIME in einer Lane-Call (beides schnell).
+        // Worker: Einzel-Pfad → Details + MIME, mehrere → gemeinsame
+        // Infos. Beides in einer Lane-Call (stat-level, µs-schnell).
         let tx = self.tx.clone();
-        let path_worker = path.clone();
+        let paths_worker = paths.clone();
+        let single = paths_worker.len() == 1;
         self.scheduler.submit(Lane::FileOps, Priority::User, move |token| {
-            let mut rows = yzg_fs::fileinfo::query(&path_worker, &display_name)
-                .map(|r| r.rows)
-                .map_err(|e| e.to_string());
-            // MIME an zweiter Stelle (nach Type) einhängen — nur wenn
-            // query erfolgreich war und ein MIME-Typ ermittelt wurde.
-            if let Ok(row_list) = &mut rows
-                && let Some(mime) = Self::mime_type_of(&path_worker)
-            {
-                let pos = row_list
-                    .iter()
-                    .position(|(k, _)| k == "Type")
-                    .map(|p| p + 1)
-                    .unwrap_or(0);
-                row_list.insert(pos, ("MIME".into(), mime));
-            }
+            let rows = if single {
+                let path = &paths_worker[0];
+                let display_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let mut rows = yzg_fs::fileinfo::query(path, &display_name)
+                    .map(|r| r.rows)
+                    .map_err(|e| e.to_string());
+                // MIME an zweiter Stelle (nach Type) einhängen — nur
+                // wenn query erfolgreich war und ein Typ ermittelt.
+                if let Ok(row_list) = &mut rows
+                    && let Some(mime) = Self::mime_type_of(path)
+                {
+                    let pos = row_list
+                        .iter()
+                        .position(|(k, _)| k == "Type")
+                        .map(|p| p + 1)
+                        .unwrap_or(0);
+                    row_list.insert(pos, ("MIME".into(), mime));
+                }
+                rows
+            } else {
+                Ok(yzg_fs::fileinfo::common_rows(&paths_worker))
+            };
             let _ = tx.send(WorkerMsg::FileInfo {
-                path: path_worker.clone(),
+                paths: paths_worker,
                 rows,
             });
             !token.is_cancelled()
@@ -2668,10 +2691,10 @@ impl Controller {
 
         self.open_dialogs += 1;
         let myself_guard = self.myself_weak();
-        let path_for_close = path.clone();
+        let paths_for_close = paths.clone();
         dialog.connect_closed(move |_| {
             let myself = myself_guard.clone();
-            let path = path_for_close.clone();
+            let paths = paths_for_close.clone();
             glib::idle_add_local_once(move || {
                 if let Some(lock) = myself.upgrade()
                     && let Ok(mut this) = lock.try_borrow_mut()
@@ -2680,7 +2703,7 @@ impl Controller {
                     if this
                         .active_fileinfo
                         .as_ref()
-                        .is_some_and(|h| h.path == path)
+                        .is_some_and(|h| h.paths == paths)
                     {
                         this.active_fileinfo = None;
                     }
@@ -2691,7 +2714,7 @@ impl Controller {
         self.active_fileinfo = Some(FileInfoDialogHandles {
             dialog: dialog.clone(),
             rows_box: rows_box.clone(),
-            path: path.clone(),
+            paths: paths.clone(),
         });
         dialog.present(Some(&self.window));
     }
@@ -4615,13 +4638,13 @@ impl Controller {
                 }
                 self.render_tasks();
             }
-            WorkerMsg::FileInfo { path, rows } => {
+            WorkerMsg::FileInfo { paths, rows } => {
                 // Race-Guard: der Dialog kann inzwischen geschlossen oder
                 // durch einen neuen ersetzt worden sein (Pfad-Guard).
                 let Some(active) = self.active_fileinfo.clone() else {
                     return;
                 };
-                if active.path != path {
+                if active.paths != paths {
                     return;
                 }
                 // Platzhalter („…") und evtl. alte Kinder entfernen.
