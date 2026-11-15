@@ -150,7 +150,7 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 - Commits with the identity flag: `git -c user.name="yzg-dev" -c user.email="dev@localhost" commit …`
   (the real identity comes later).
 - No `git push`, `git reset --hard`, `git rebase` without an explicit user request.
-- Commit messages in German (the project language is German), format: `type: kurz\n\nBody`.
+- Commit messages in English, format: `type: short summary\n\nBody`.
 
 ## Tests
 
