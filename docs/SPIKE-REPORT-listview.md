@@ -1,118 +1,118 @@
-# Spike-Report: `GtkListView`-Skalierung
+# Spike Report: `GtkListView` Scaling
 
-- **Meilenstein:** M0
-- **Datum:** 2026-11-05
-- **Status:** abgeschlossen
-- **Code:** [`spikes/listview-perf/`](../spikes/listview-perf/) (Wegwerf-Code)
-- **Frage:** Trägt `GtkListView` einen Dateimanager mit 10k/100k/500k Einträgen,
-  oder braucht es ein eigenes virtualisiertes Widget?
+- **Milestone:** M0
+- **Date:** 2026-11-05
+- **Status:** completed
+- **Code:** [`spikes/listview-perf/`](../spikes/listview-perf/) (throwaway code)
+- **Question:** Can `GtkListView` carry a file manager with 10k/100k/500k entries,
+  or is a custom virtualized widget needed?
 
-## 1. Aufbau
+## 1. Setup
 
-Der Spike baut ein `GtkListView` mit `GtkStringList` als Modell und
-`GtkSignalListItemFactory` mit einfachen `GtkLabel`-Zeilen (eine Zeile pro
-Datei, Ellipsize am Ende). Kein Icon, keine MIME-Erkennung, keine
-Mehrfachauswahl-Darstellung, keine Asynchronität – bewusst die günstigste
-realistische Zeile, um die Obergrenze des Widgets zu messen.
+The spike builds a `GtkListView` with `GtkStringList` as the model and
+a `GtkSignalListItemFactory` with simple `GtkLabel` rows (one row per
+file, ellipsize at the end). No icon, no MIME detection, no
+multi-selection display, no asynchrony — deliberately the cheapest
+realistic row, in order to measure the upper limit of the widget.
 
-Gemessen wird:
+What is measured:
 
-| Metrik | Erhebung |
+| Metric | Collection |
 |---|---|
-| `first_tick_ms` | Prozessstart bis zum ersten `GtkWidget::add_tick_callback`-Tick (näherungsweise First Paint) |
-| `model_build_ms` | Aufbau der `GString`-Liste und `GtkStringList` |
-| `rss` | `VmRSS` aus `/proc/self/status` am Ende |
-| `fps` | Tick-Callbacks während 3 s programmatischem Scrollen / 3 s |
-| Frame-Lücken | p95/p99 und Anzahl > 16,7 ms bzw. > 33,3 ms |
+| `first_tick_ms` | Process start until the first `GtkWidget::add_tick_callback` tick (approximate first paint) |
+| `model_build_ms` | Building the `GString` list and `GtkStringList` |
+| `rss` | `VmRSS` from `/proc/self/status` at the end |
+| `fps` | Tick callbacks during 3 s of programmatic scrolling / 3 s |
+| Frame gaps | p95/p99 and count > 16.7 ms and > 33.3 ms respectively |
 
-Der Tick-Callback wird nach dem First Paint entfernt und erst zum Scrollen
-wieder registriert, damit die App im Leerlauf keine Frames anfordert.
+The tick callback is removed after first paint and only re-registered
+for scrolling, so the app does not request frames while idle.
 
-## 2. Umgebung
+## 2. Environment
 
-| Komponente | Wert |
+| Component | Value |
 |---|---|
 | System | Arch Linux, Kernel 7.2.14, AMD Ryzen 7 PRO 7840U, 30 GiB RAM |
-| Session | Sway (Wayland), 60-Hz-Ausgabe, Radeon 780M |
+| Session | Sway (Wayland), 60 Hz output, Radeon 780M |
 | GTK | 4.24.1 |
 | Rust | 1.95.0 |
 | Crates | gtk4 0.11.5, glib 0.22.10 |
 | Build | `cargo build --release`, `debug = 1` |
-| Fenster | 1000 × 700 |
-| Vergleich | Xvfb 1280×1024, `GDK_BACKEND=x11`, Software-Rendering (Mesa llvmpipe) |
+| Window | 1000 × 700 |
+| Comparison | Xvfb 1280×1024, `GDK_BACKEND=x11`, software rendering (Mesa llvmpipe) |
 
-Jede Konfiguration wurde einmal gemessen; die Werte sind Größenordnungen, keine
-statistisch belastbaren Benchmarks.
+Each configuration was measured once; the values are orders of magnitude, not
+statistically robust benchmarks.
 
-## 3. Ergebnisse – Wayland (GPU)
+## 3. Results – Wayland (GPU)
 
-| Einträge | Modellaufbau | First Paint | RSS First Paint | RSS Ende | FPS | p95-Lücke | p99-Lücke | Lücken > 33,3 ms |
+| Entries | Model build | First paint | RSS at first paint | RSS at end | FPS | p95 gap | p99 gap | Gaps > 33.3 ms |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 10.000 | 2,2 ms | **97 ms** | 83,1 MiB | 116,0 MiB | 60,3 | 17,1 ms | 17,3 ms | 1 |
-| 100.000 | 30,1 ms | **123 ms** | 90,7 MiB | 124,2 MiB | 60,0 | 17,0 ms | 17,2 ms | 0 |
-| 500.000 | 128,7 ms | **227 ms** | 147,7 MiB | 170,3 MiB | 60,7 | 17,1 ms | 17,4 ms | 0 |
+| 10,000 | 2.2 ms | **97 ms** | 83.1 MiB | 116.0 MiB | 60.3 | 17.1 ms | 17.3 ms | 1 |
+| 100,000 | 30.1 ms | **123 ms** | 90.7 MiB | 124.2 MiB | 60.0 | 17.0 ms | 17.2 ms | 0 |
+| 500,000 | 128.7 ms | **227 ms** | 147.7 MiB | 170.3 MiB | 60.7 | 17.1 ms | 17.4 ms | 0 |
 
-Die p95-Lücken von ~17 ms entsprechen dem 60-Hz-Raster (16,7 ms nominal plus
-Scheduling). Ein Wert über 33,3 ms bedeutet einen ausgelassenen Frame; das trat
-nur einmal bei 10k auf (vermutlich Startphase).
+The p95 gaps of ~17 ms correspond to the 60 Hz grid (16.7 ms nominal plus
+scheduling). A value above 33.3 ms means a dropped frame; that occurred
+only once at 10k (presumably the startup phase).
 
-## 4. Ergebnisse – Xvfb (Software-Rendering)
+## 4. Results – Xvfb (software rendering)
 
-| Einträge | Modellaufbau | First Paint | RSS First Paint | RSS Ende | FPS | p95-Lücke | Lücken > 33,3 ms |
+| Entries | Model build | First paint | RSS at first paint | RSS at end | FPS | p95 gap | Gaps > 33.3 ms |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 (Baseline) | 0,03 ms | 98 ms | 96,2 MiB | 98,0 MiB | – | – | – |
-| 10.000 | 2,8 ms | 120 ms | 103,4 MiB | 155,9 MiB | 59,0 | – | – |
-| 100.000 | 28,4 ms | 147 ms | 113,3 MiB | 158,4 MiB | 60,3 | – | – |
-| 500.000 | 129,8 ms | 248 ms | 163,1 MiB | 206,2 MiB | 60,3 | – | – |
+| 0 (Baseline) | 0.03 ms | 98 ms | 96.2 MiB | 98.0 MiB | – | – | – |
+| 10,000 | 2.8 ms | 120 ms | 103.4 MiB | 155.9 MiB | 59.0 | – | – |
+| 100,000 | 28.4 ms | 147 ms | 113.3 MiB | 158.4 MiB | 60.3 | – | – |
+| 500,000 | 129.8 ms | 248 ms | 163.1 MiB | 206.2 MiB | 60.3 | – | – |
 
-Die Baseline zeigt: Der Großteil des Speichers ist GTK-/Mesa-Grundlast, nicht
-das Modell. Unter Software-Rendering liegt der Speicher erwartbar höher.
+The baseline shows: most of the memory is GTK/Mesa baseline load, not
+the model. Under software rendering, memory is expected to be higher.
 
-## 5. Bewertung gegen die Budgets
+## 5. Evaluation against the budgets
 
-| Budget | Ziel | Ergebnis | Bewertung |
+| Budget | Goal | Result | Rating |
 |---|---|---|---|
-| 10k bis First Paint | < 100 ms | 97 ms | **erreicht** (knapp) |
-| 100k bis First Paint | < 400 ms | 123 ms | **erreicht** |
-| 500k bis First Paint | nicht spezifiziert | 227 ms | **unkritisch** |
-| Scrollen bei 100k | 60 fps, keine Ruckler > 16 ms | 60 fps, p99 17,2 ms | **erreicht** (60-Hz-Raster) |
-| 500k scrollen | – | 60,7 fps, 0 Lücken > 33 ms | **erreicht** |
-| Idle-Speicher | < 150 MB | 116 MiB bei 10k | **erreicht** |
-| Speicher bei 100k | < 300 MB | 124 MiB | **erreicht** |
+| 10k to first paint | < 100 ms | 97 ms | **met** (barely) |
+| 100k to first paint | < 400 ms | 123 ms | **met** |
+| 500k to first paint | not specified | 227 ms | **not critical** |
+| Scrolling at 100k | 60 fps, no stutters > 16 ms | 60 fps, p99 17.2 ms | **met** (60 Hz grid) |
+| Scrolling 500k | – | 60.7 fps, 0 gaps > 33 ms | **met** |
+| Idle memory | < 150 MB | 116 MiB at 10k | **met** |
+| Memory at 100k | < 300 MB | 124 MiB | **met** |
 
 ## 6. Interpretation
 
-1. **`GtkListView` reicht für M1.** Auch 500k Einträge bleiben mit einfachen
-   Zeilen bei 60 fps; ein eigenes virtualisiertes Widget ist vorerst nicht
-   nötig. Der im Plan genannte Fallback bleibt optional.
-2. **First Paint ist unkritisch**, solange das Modell nicht komplett vor dem
-   ersten Frame aufgebaut wird. Der Spike baut das Modell synchron auf; 129 ms
-   bei 500k sind für den Spike akzeptabel, für das Produkt aber ein Verstoß
-   gegen „inkrementelles Listing“. Die echte Dateiliste muss streamen.
-3. **Speicher ist unauffällig.** Die Differenz zwischen 0 und 500k Einträgen
-   liegt bei ~72 MiB (Wayland). Der Löwenanteil ist GTK-Grundlast.
-4. **Software-Rendering kostet ~20–40 ms First Paint und ~40 MiB RSS**, bleibt
-   aber innerhalb der Budgets. Xvfb ist als CI-Fallback brauchbar, aber nicht
-   für FPS-Aussagen.
-5. **Die Zeile war absichtlich billig.** Icons, MIME, Git-Status, Selektion und
-   zweizeilige Darstellung erhöhen Render- und Speicherkosten. Das muss mit
-   dem echten `FileEntry`-Renderer erneut gemessen werden.
+1. **`GtkListView` is sufficient for M1.** Even 500k entries stay at 60 fps with
+   simple rows; a custom virtualized widget is not needed for now.
+   The fallback mentioned in the plan remains optional.
+2. **First paint is not critical**, as long as the model is not completely
+   built before the first frame. The spike builds the model synchronously;
+   129 ms at 500k is acceptable for the spike, but for the product it is a
+   violation of "incremental listing". The real file list must stream.
+3. **Memory is unremarkable.** The difference between 0 and 500k entries
+   is ~72 MiB (Wayland). The lion's share is GTK baseline load.
+4. **Software rendering costs ~20–40 ms of first paint and ~40 MiB of RSS**,
+   but stays within the budgets. Xvfb is usable as a CI fallback, but not
+   for FPS claims.
+5. **The row was intentionally cheap.** Icons, MIME, git status, selection,
+   and two-line display increase render and memory costs. This must be
+   re-measured with the real `FileEntry` renderer.
 
-## 7. Risiken und nächste Schritte
+## 7. Risks and next steps
 
-| Risiko | Gegenmaßnahme |
+| Risk | Mitigation |
 |---|---|
-| Aufwändigere Zeilen (Icons, MIME, Git) drücken FPS/Speicher | M1-Benchmark mit echtem Renderer; Icon-Lookup cachen; keine Stat-Serien pro Frame |
-| Synchroner Modellaufbau blockiert First Paint | Listing streamt in Batches; Sortierung/Filter im Worker; UI zeigt Teilliste |
-| 500k + Vorschau + Preload gleichzeitig | Getrennte Worker-Pools, Prioritäten, Cancel; erneute Messung in M1 |
-| 60-Hz-Raster verdeckt Jank | Frame-Gap-p99 und > 33 ms als CI-Metrik, nicht nur FPS |
-| Xvfb weicht von realer GPU ab | Wayland-Messung als Referenz, Xvfb nur als Smoke-Test |
+| More expensive rows (icons, MIME, git) push down FPS/memory | M1 benchmark with the real renderer; cache icon lookups; no stat series per frame |
+| Synchronous model build blocks first paint | Listing streams in batches; sorting/filtering in the worker; UI shows a partial list |
+| 500k + preview + preload simultaneously | Separate worker pools, priorities, cancellation; re-measure in M1 |
+| 60 Hz grid masks jank | Frame-gap p99 and > 33 ms as a CI metric, not just FPS |
+| Xvfb deviates from a real GPU | Wayland measurement as reference, Xvfb only as smoke test |
 
-**Empfehlung:** `GtkListView` beibehalten, Fallback verwerfen (bis Gegenbeweis).
-Als Nächstes im M0: Keymap-Parser-Spike und Preview-Backend-Spike; danach
-Cargo-Workspace und die vertikale Scheibe.
+**Recommendation:** Keep `GtkListView`, drop the fallback (until proven
+otherwise). Next in M0: keymap parser spike and preview backend spike; then
+the Cargo workspace and the vertical slice.
 
-## 8. Reproduktion
+## 8. Reproduction
 
 ```bash
 cd yazi-gtk/spikes/listview-perf
@@ -126,4 +126,4 @@ xvfb-run -a env GDK_BACKEND=x11 \
   ./target/release/spike-listview-perf --items 100000 --duration-ms 3000
 ```
 
-Optionen: `--items N`, `--no-scroll`, `--settle-ms N`, `--duration-ms N`.
+Options: `--items N`, `--no-scroll`, `--settle-ms N`, `--duration-ms N`.

@@ -1,114 +1,114 @@
-# ADR-0004: Scheduler, reservierte Lanes und kooperativer Abbruch
+# ADR-0004: Scheduler, reserved lanes and cooperative cancellation
 
 - **Status:** Accepted
-- **Datum:** 2026-11-05
-- **Kontext:** M0-Scheduler-Spike
+- **Date:** 2026-11-05
+- **Context:** M0 scheduler spike
   ([SPIKE-REPORT-scheduler.md](../SPIKE-REPORT-scheduler.md))
-- **Betroffene Dokumente:** [`PLAN.md`](../PLAN.md),
+- **Affected documents:** [`PLAN.md`](../PLAN.md),
   [`ADR-0002`](0002-preview-backends.md)
 
-## Kontext
+## Context
 
-PLAN §3.4 sah Pools und Prioritäten vor, ließ aber offen, wie blockierende
-Arbeit tatsächlich isoliert wird und wie schnell ein Abbruch greift. Der Spike
-hat fünf Varianten unter Preview-Sturm verglichen und die Abbruch-Latenz in
-Abhängigkeit von der Chunk-Größe gemessen.
+PLAN §3.4 provided for pools and priorities but left open how blocking
+work is actually isolated and how quickly a cancellation takes effect. The
+spike compared five variants under preview storm and measured cancellation
+latency as a function of chunk size.
 
-Zentrale Befunde:
+Key findings:
 
-- In einem geteilten Pool mit FIFO warten Dateioperationen bis zu **807 ms**
-  (p99), obwohl sie höchste Priorität haben.
-- Mit reservierten Lanes bleiben sie bei **8,3 ms** p99 – auch ohne Abbruch.
-- Ein laufender Job ist mit 4-ms-Chunks in **3,3 ms** p99 abgebrochen, mit
-  64-ms-Chunks erst in **44,1 ms**.
-- Ein wartender Job ist in **~2 µs** aus der Queue entfernt.
+- In a shared pool with FIFO, file operations wait up to **807 ms**
+  (p99) despite having the highest priority.
+- With reserved lanes they stay at **8,3 ms** p99 — even without cancellation.
+- A running job is cancelled in **3,3 ms** p99 with 4 ms chunks, but not
+  until **44,1 ms** with 64 ms chunks.
+- A waiting job is removed from the queue in **~2 µs**.
 
-## Entscheidungen
+## Decisions
 
-### 1. Feste Lanes statt eines gemeinsamen Blocking-Pools
+### 1. Fixed lanes instead of a shared blocking pool
 
-`yzg-scheduler` betreibt getrennte Pools mit eigenen Threads:
+`yzg-scheduler` runs separate pools with their own threads:
 
-| Lane | Default-Worker | Inhalt |
+| Lane | Default workers | Contents |
 |---|---:|---|
 | FileOps | 4–8 | Copy, Move, Delete, Trash, Extract |
 | Listing | 2–4 | `read_dir`, Stat, MIME, Watcher |
-| Preview | 2–4 | Decode, PDF, Archiv-Listing, Video-Frame |
-| Search | 1–2 | `fd`/`rg`-Prozesse und Parser |
-| Plugin | 2–4 | Lua-Tasks, Custom Previewer |
-| Process | 2 | Shell, Opener, externe Werkzeuge |
+| Preview | 2–4 | Decode, PDF, archive listing, video frame |
+| Search | 1–2 | `fd`/`rg` processes and parsers |
+| Plugin | 2–4 | Lua tasks, Custom Previewer |
+| Process | 2 | Shell, opener, external tools |
 
-Blockierende CPU-Arbeit läuft **nie** auf dem Main-Thread und **nie** in einem
-ungegliederten Tokio-Blocking-Pool. Tokio bleibt für asynchrone I/O und
-Subprozesse zuständig.
+Blocking CPU work runs **never** on the main thread and **never** in an
+unstructured Tokio blocking pool. Tokio remains responsible for asynchronous I/O
+and subprocesses.
 
-**Begründung:** Ein gemeinsamer Pool kann die UI nur über Prioritäten
-schützen; bei FIFO bricht die Latenz ein. Lanes liefern die Isolationsgarantie
-unabhängig von der Queue-Lage.
+**Rationale:** a shared pool can only protect the UI through priorities;
+with FIFO, latency collapses. Lanes provide the isolation guarantee
+regardless of queue state.
 
-### 2. Strikte Priorität innerhalb der Lane, FIFO bei Gleichstand
+### 2. Strict priority within the lane, FIFO on ties
 
-Reihenfolge: User > Listing > Preview > Search > Preload. Die Priorität ist
-die zweite Verteidigungslinie für nicht abbrechbare Arbeit, kein Ersatz für
-Lanes.
+Order: User > Listing > Preview > Search > Preload. The priority is
+the second line of defense for non-cancellable work, not a replacement for
+lanes.
 
-**Begründung:** Im geteilten Pool senkt Priorität p99 von 807 ms auf 52 ms –
-besser, aber schlechter als dedizierte Lanes (8,3 ms).
+**Rationale:** in the shared pool, priority reduces p99 from 807 ms to 52 ms —
+better, but worse than dedicated lanes (8,3 ms).
 
-### 3. Kooperativer Abbruch mit 4–8-ms-Chunks
+### 3. Cooperative cancellation with 4–8 ms chunks
 
-Jeder Job erhält ein `CancellationToken`. Laufende Arbeit prüft es zwischen
-zwei Chunks; ein Chunk ist die kleinste nicht-unterbrechbare Einheit.
+Every job receives a `CancellationToken`. Running work checks it between
+two chunks; a chunk is the smallest non-interruptible unit.
 
-- Preview/Text/Suche: 4–8 ms.
-- PDF-Seite, Archiv-Eintrag: natürlich chunked (8–13 ms bzw. pro Eintrag).
-- Video-Frame: ein Chunk (~58 ms); nur asynchron, nicht im Frame-Budget.
-- Copy: pro Datei/Block, nicht pro Gesamtoperation.
+- Preview/text/search: 4–8 ms.
+- PDF page, archive entry: naturally chunked (8–13 ms or per entry).
+- Video frame: one chunk (~58 ms); asynchronous only, not in the frame budget.
+- Copy: per file/block, not per overall operation.
 
-Monolithische Backend-Aufrufe (z. B. `GdkPixbuf`-Decode eines 48-MP-PNG)
-lassen sich nicht unterbrechen. Dafür gelten Budgets **vor** dem Aufruf und
-gegebenenfalls Prozessisolation (ADR-0002).
+Monolithic backend calls (e.g. `GdkPixbuf` decode of a 48 MP PNG)
+cannot be interrupted. For those, budgets apply **before** the call and,
+where applicable, process isolation (ADR-0002).
 
-### 4. Wartende Jobs werden entfernt, nicht nur markiert
+### 4. Waiting jobs are removed, not just marked
 
-`cancel()` entfernt den Job unter dem Queue-Lock und emittiert
-`QueuedCancelled`. Das Flag allein genügt nicht, weil der Job sonst erst beim
-Pop freigegeben würde.
+`cancel()` removes the job under the queue lock and emits
+`QueuedCancelled`. The flag alone is not sufficient, because otherwise the job would only
+be released on the pop.
 
-**Begründung:** Entfernen kostet ~2 µs; das Warten auf den Chunk-Rand oder
-den nächsten Pop kostet Millisekunden bis Sekunden.
+**Rationale:** removal costs ~2 µs; waiting for the chunk edge or
+the next pop costs milliseconds to seconds.
 
-### 5. Begrenzte Queues und Coalescing
+### 5. Bounded queues and coalescing
 
-- Pro Preview-Slot höchstens ein laufender und ein wartender Job.
-- Neue Anfrage cancelt die vorherige und trägt eine Generation/Epoch.
-- Harte Obergrenzen pro Lane; Preview-/Preload-Jobs werden nach Alter
-  verworfen statt unbegrenzt gepuffert.
-- Fortschritt wird auf ~10 Hz coalesced; `Started`/`Finished` je Job bleiben
-  erhalten.
+- Per preview slot, at most one running and one waiting job.
+- A new request cancels the previous one and carries a generation/epoch.
+- Hard upper limits per lane; preview/preload jobs are dropped by age
+  instead of being buffered unboundedly.
+- Progress is coalesced at ~10 Hz; `Started`/`Finished` per job remain
+  intact.
 
-## Alternativen
+## Alternatives
 
-| Alternative | Verworfen, weil |
+| Alternative | Rejected because |
 |---|---|
-| Ein Tokio-Blocking-Pool + Prioritäten | keine Isolation; FIFO p99 807 ms |
-| Nur Prioritäten, keine Lanes | schützt nicht bei nicht abbrechbaren Rückstaus |
-| Nur Lanes, keine Prioritäten | funktioniert im Test, lässt aber innerhalb einer Lane keinen Vorrang zu |
-| Abbruch nur per Flag | wartende Jobs belegen Queue-Platz und verzögern den Pop |
-| Große Chunks (64 ms) | Abbruch p99 44 ms, sichtbar träge |
-| `spawn_blocking` pro Job ohne Lane-Semaphore | Tokio garantiert keine Pool-Isolation |
+| One Tokio blocking pool + priorities | no isolation; FIFO p99 807 ms |
+| Only priorities, no lanes | does not protect against non-cancellable backlogs |
+| Only lanes, no priorities | works in the test, but allows no precedence within a lane |
+| Cancellation via flag only | waiting jobs occupy queue slots and delay the pop |
+| Large chunks (64 ms) | cancellation p99 44 ms, perceptibly sluggish |
+| `spawn_blocking` per job without a lane semaphore | Tokio provides no pool isolation |
 
-## Konsequenzen
+## Consequences
 
-- `yzg-scheduler` wird eine eigene Crate mit Lane-Konfiguration,
-  `JobHandle`, `CancelToken` und einem Event-Strom zum Main-Context.
-- Die UI-Schicht kennt keine Threads: Sie sendet Jobs und erhält fertige
-  Snapshots über `glib::MainContext::spawn_local`.
-- Preview-, Such- und Copy-Provider müssen ihre Arbeit in prüfbare Chunks
-  zerlegen; das wird Teil ihres Interface-Vertrags.
-- Benchmarks/CI prüfen: Abbruch p99 < 16 ms bei 4-ms-Chunks, User-p99 unter
-  Preview-Sturm < 50 ms, kein `Started` nach queued `cancel`.
-- Worker-Zahlen bleiben konfigurierbar; Defaults werden an die Kernzahl
-  angepasst (kleine Systeme: weniger Preview-/FileOps-Worker).
-- Die `SeqCst`-Marke des Spikes wird im Produkt auf `Acquire`/`Release`
-  reduziert.
+- `yzg-scheduler` becomes its own crate with lane configuration,
+  `JobHandle`, `CancelToken` and an event stream to the main context.
+- The UI layer knows no threads: it sends jobs and receives finished
+  snapshots via `glib::MainContext::spawn_local`.
+- Preview, search and copy providers must break their work into checkable chunks;
+  this becomes part of their interface contract.
+- Benchmarks/CI check: cancellation p99 < 16 ms with 4 ms chunks, user p99 under
+  preview storm < 50 ms, no `Started` after a queued `cancel`.
+- Worker counts remain configurable; defaults adapt to the core count
+  (small systems: fewer preview/fileops workers).
+- The `SeqCst` marker from the spike is reduced to `Acquire`/`Release`
+  in the product.

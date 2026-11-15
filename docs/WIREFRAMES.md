@@ -1,68 +1,68 @@
-# Wireframes und UX-Flows
+# Wireframes and UX Flows
 
-- **Status:** Entwurf für M0/M1
-- **Datum:** 2026-11-05
-- **Bezug:** [`PLAN.md`](PLAN.md) §3.6–3.8, [`REQUIREMENTS.md`](REQUIREMENTS.md),
-  [`ADR-0001`](adr/0001-grundsatzentscheidungen.md)
+- **Status:** Draft for M0/M1
+- **Date:** 2026-11-05
+- **References:** [`PLAN.md`](PLAN.md) §3.6–3.8, [`REQUIREMENTS.md`](REQUIREMENTS.md),
+  [`ADR-0001`](adr/0001-fundamental-decisions.md)
 
-## 1. Grundsätze
+## 1. Principles
 
-1. **Tastatur-first, Maus gleichwertig.** Jede Aktion ist per Tastatur
-   erreichbar; jede per Maus erreichbare Aktion hat ein sichtbares Gegenstück
-   in Kontextmenü, Toolbar oder Command Palette.
-2. **Ein aktiver Fokus.** Es gibt immer genau eine aktive Fläche: Eltern-,
-   aktuelles Panel, Vorschau, ein Dialog oder ein Overlay. Die Statusleiste
-   zeigt den Modus, der Fokusring ist deutlich sichtbar.
-3. **Keine unsichtbaren Modi.** Jeder Zustand (Visual, Find, Search, Task,
-   Which-Key) hat eine sichtbare Anzeige und eine definierte Esc-Stufe.
-4. **Yazi-Semantik bleibt erhalten.** Tasten, Sequenzen, Kontexte und
-   Aktionen folgen der Yazi-Keymap (siehe
-   [`SPIKE-REPORT-keymap.md`](SPIKE-REPORT-keymap.md)). GTK-übliche Shortcuts
-   kommen nur dort hinzu, wo Yazi keine Entsprechung hat.
-5. **Sofortiges Feedback.** Jede Eingabe erzeugt innerhalb eines Frames eine
-   sichtbare Reaktion: Cursor bewegen, Auswahl markieren, Spinner erst nach
-   150 ms, Fehler als Banner/Toast statt stillem Nichtstun.
-6. **Nichts blockiert.** Listing, Preview, Suche und Dateioperationen laufen
-   außerhalb des UI-Threads und sind abbrechbar.
+1. **Keyboard-first, mouse on equal footing.** Every action is reachable via
+   the keyboard; every action reachable with the mouse has a visible
+   counterpart in the context menu, the toolbar, or the command palette.
+2. **One active focus.** There is always exactly one active area: the parent,
+   the current panel, the preview, a dialog, or an overlay. The status line
+   shows the mode, and the focus ring is clearly visible.
+3. **No invisible modes.** Every state (Visual, Find, Search, Task,
+   Which-Key) has a visible indicator and a defined Esc level.
+4. **Yazi semantics are preserved.** Keys, sequences, contexts, and actions
+   follow the Yazi keymap (see
+   [`SPIKE-REPORT-keymap.md`](SPIKE-REPORT-keymap.md)). GTK-typical shortcuts
+   are only added where Yazi has no equivalent.
+5. **Immediate feedback.** Every input produces a visible reaction within one
+   frame: moving the cursor, marking a selection, a spinner only after
+   150 ms, errors as banner/toast instead of silent inaction.
+6. **Nothing blocks.** Listing, preview, search, and file operations run
+   outside the UI thread and are cancellable.
 
-## 2. Fensterregionen
+## 2. Window Regions
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ A  Tabs: [yazi-gtk ×] [Downloads ×] [+]           B  Pfad / Suche  C  ⋮  │
+│ A  Tabs: [yazi-gtk ×] [Downloads ×] [+]           B  Path / Search C  ⋮  │
 ├──────────────────┬──────────────────────────────────┬──────────────────────┤
-│ D  Eltern         │ E  Aktuelles Verzeichnis         │ F  Vorschau          │
+│ D  Parent         │ E  Current directory             │ F  Preview           │
 │                   │                                  │                      │
 │  📁 src/          │  📁 src/                         │  ┌────────────────┐  │
-│  📄 Cargo.toml    │  📄 Cargo.toml                   │  │ Code / Bild /  │  │
-│▸ 📁 docs/         │▸ 📄 README.md                   │  │ PDF / Archiv / │  │
-│  📄 README.md     │  📄 LICENSE                      │  │ Video / Ordner │  │
+│  📄 Cargo.toml    │  📄 Cargo.toml                   │  │ Code / Image / │  │
+│▸ 📁 docs/         │▸ 📄 README.md                   │  │ PDF / Archive /│  │
+│  📄 README.md     │  📄 LICENSE                      │  │ Video / Folder │  │
 │                   │  …                               │  └────────────────┘  │
-│                   │                                  │  Metadaten           │
+│                   │                                  │  Metadata            │
 ├──────────────────┴──────────────────────────────────┴──────────────────────┤
-│ G  NORMAL  3/42  ausgewählt 2  kopiert 1  │ ⠋ Kopieren 42 % 12,3 MB/s │ 644 │
+│ G  NORMAL  3/42  selected 2  copied 1     │ ⠋ Copying 42 % 12,3 MB/s  │ 644 │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│ H  (optional) Which-Key-Popover, Banner, Filterzeile, Suchtreffer            │
+│ H  (optional) Which-Key-Popover, Banner, filter row, search hits             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Region | Inhalt | GTK-Komponente |
+| Region | Content | GTK component |
 |---|---|---|
-| A | Tabs, neuer Tab, Tab-Übersicht | `AdwTabView` + `AdwTabBar` |
-| B | Breadcrumb, umschaltbar zur Pfadeingabe, Suchfeld | `GtkBox` + `GtkEntry`, `GtkSearchEntry` |
-| C | Hauptmenü, Ansicht, Einstellungen | `GtkMenuButton` + `GMenu` |
-| D | Elternverzeichnis, aktueller Ordner hervorgehoben; Klick springt in ein Verzeichnis | `GtkListView` + `SingleSelection` |
-| E | Aktuelles Verzeichnis (Cursor, Auswahl, Visual) | `GtkListView` |
-| F | Vorschau + Metadaten + Aktionen | `GtkStack`, `GtkScrolledWindow`, `GtkPicture`, `GtkSourceView` |
-| G | Modus, Position, Auswahl, Yank, Task, Rechte | `GtkBox` + `GtkLabel` + `GtkProgressBar` |
-| H | Kontextabhängige Overlays | `GtkPopover`, `AdwBanner`, `AdwToastOverlay` |
+| A | Tabs, new tab, tab overview | `AdwTabView` + `AdwTabBar` |
+| B | Breadcrumb, switchable to path input, search field | `GtkBox` + `GtkEntry`, `GtkSearchEntry` |
+| C | Main menu, view, settings | `GtkMenuButton` + `GMenu` |
+| D | Parent directory, current folder highlighted; a click jumps into a directory | `GtkListView` + `SingleSelection` |
+| E | Current directory (cursor, selection, visual) | `GtkListView` |
+| F | Preview + metadata + actions | `GtkStack`, `GtkScrolledWindow`, `GtkPicture`, `GtkSourceView` |
+| G | Mode, position, selection, yank, task, permissions | `GtkBox` + `GtkLabel` + `GtkProgressBar` |
+| H | Context-dependent overlays | `GtkPopover`, `AdwBanner`, `AdwToastOverlay` |
 
-**Fokusreihenfolge:** D → E → F → B → A → G. `Tab`/`Shift+Tab` wechselt nur
-zwischen Panels, wenn keine Sequenz aktiv ist; in Yazi-Kontexten bleibt `Tab`
-für `spot` reserviert. Panels werden primär mit `h`/`l` und den
-Panel-Aktionen gewechselt.
+**Focus order:** D → E → F → B → A → G. `Tab`/`Shift+Tab` only switches
+between panels when no sequence is active; in Yazi contexts `Tab` remains
+reserved for `spot`. Panels are switched primarily with `h`/`l` and the
+panel actions.
 
-## 3. Wireframe: Hauptfenster (breit, ≥ 1200 px)
+## 3. Wireframe: Main Window (wide, ≥ 1200 px)
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
@@ -72,68 +72,68 @@ Panel-Aktionen gewechselt.
 │                  │                                  │ ──────────────────── │
 │  📁 Standard…    │  📁 .github/                     │ # Yazi GTK           │
 │  📁 docs/        │  📁 docs/                        │                      │
-│  📁 yazi-gtk   ▸ │  📁 spikes/                      │ Ein nativer GTK4-    │
-│  📁 zola         │  📄 .gitignore                   │ Dateimanager …       │
+│  📁 yazi-gtk   ▸ │  📁 spikes/                      │ A native GTK4-       │
+│  📁 zola         │  📄 .gitignore                   │ file manager …       │
 │                  │▸ 📄 Cargo.toml                   │                      │
 │                  │  📄 README.md                    │ ──────────────────── │
 │                  │  📄 LICENSE                      │ 4,2 KiB · 2026-11-05 │
 │                  │                                  │ Text · UTF-8 · LF   │
 ├──────────────────┴──────────────────────────────────┴──────────────────────┤
-│ NORMAL  8/42  ausgewählt 0  kopiert 0                    │ 644  cit users   │
+│ NORMAL  8/42  selected 0  copied 0                       │ 644  cit users   │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Visuelle Semantik**
+**Visual semantics**
 
-| Zustand | Darstellung |
+| State | Rendering |
 |---|---|
-| Cursor | gefüllte Zeile in Akzentfarbe, Text kontrastreich |
-| Auswahl | zusätzliche Checkbox/Fläche + Zähler in der Statusleiste |
-| Hover | dezente Hintergrundaufhellung, kein Cursor-Sprung |
-| Fokus | 2-px-Ring um das aktive Panel, nie nur Farbe allein |
-| Verzeichnis | Icon + Name, Größe als „–“, Zähler optional |
-| Symlink | Name + `→ Ziel`, broken link rot |
-| Fehlende Rechte | Schloss-Icon, Aktionen im Kontextmenü deaktiviert |
+| Cursor | filled row in accent color, high-contrast text |
+| Selection | additional checkbox/area + counter in the status line |
+| Hover | subtle background lightening, no cursor jump |
+| Focus | 2-px ring around the active panel, never color alone |
+| Directory | icon + name, size as "–", counter optional |
+| Symlink | name + `→ target`, broken link in red |
+| Missing permissions | lock icon, actions disabled in the context menu |
 
-**Live-Verhalten:** Hover über einer Zeile setzt den Preview-Kandidaten nach
-40 ms Debounce; Cursor-Bewegung per Tastatur lädt sofort (kein Debounce).
-Veraltete Ergebnisse werden verworfen, sobald der Cursor weiterwandert.
+**Live behavior:** Hovering over a row sets the preview candidate after a
+40 ms debounce; cursor movement via the keyboard loads immediately (no
+debounce). Stale results are discarded as soon as the cursor moves on.
 
-## 4. Wireframe: schmale Fenster
+## 4. Wireframe: Narrow Windows
 
-**800–1199 px:** Eltern-Panel wird eingeklappt; ein Breadcrumb zeigt den
-Elternpfad. `H`/`L` wechselt weiterhin logisch, die Animation entfällt.
+**800–1199 px:** The parent panel is collapsed; a breadcrumb shows the
+parent path. `H`/`L` still switches logically, the animation is omitted.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ [yazi-gtk ×] [+]                        ~/Projekte/…     🔍 ⋮ │
 ├──────────────────────────────┬───────────────────────────────┤
-│ AKTUELL                      │ VORSCHAU                      │
+│ CURRENT                      │ PREVIEW                       │
 │  📁 .github/                 │  README.md                    │
 │  📁 docs/                    │  # Yazi GTK                   │
-│▸ 📁 spikes/                  │  Ein nativer GTK4-…           │
+│▸ 📁 spikes/                  │  A native GTK4-…              │
 │  📄 Cargo.toml               │                               │
 ├──────────────────────────────┴───────────────────────────────┤
-│ NORMAL  3/42  ausgewählt 0                     │ 644  cit users │
+│ NORMAL  3/42  selected 0                       │ 644  cit users │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**< 800 px:** Vorschau wird zum Overlay (`F` oder `Tab`-Aktion „Vorschau“).
-Das Overlay schließt mit `Esc`, `F` oder Klick außerhalb. Die Dateiliste
-behält den Fokus; das Overlay ist nicht modal für Tastatur-Navigation.
+**< 800 px:** The preview becomes an overlay (`F` or the `Tab` action
+"Preview"). The overlay is closed with `Esc`, `F`, or a click outside. The
+file list keeps the focus; the overlay is not modal for keyboard
+navigation.
 
 ## 5. Wireframe: Which-Key
 
-Nach der ersten Taste einer Sequenz klappt am unteren Fensterrand eine Karte
-auf (460 px breit, `GtkRevealer`, `SlideUp`, 140 ms). Sie liegt über der
-Statusleiste, blockiert keine Eingabe und verschwindet bei Timeout
-(M1: 3 s) oder `Esc`.
-Dieselbe Fläche wird später von Command Palette und Kontextaktionen genutzt.
+After the first key of a sequence, a card unfolds at the bottom edge of the
+window (460 px wide, `GtkRevealer`, `SlideUp`, 140 ms). It sits above the
+status line, blocks no input, and disappears on timeout (M1: 3 s) or `Esc`.
+The same area is later used by the command palette and context actions.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                                                              │
-│  Dateiliste                                                  │
+│  File list                                                   │
 │                                                              │
 │              ┌────────────────────────────┐                  │
 │              │ g                          │                  │
@@ -150,402 +150,396 @@ Dieselbe Fläche wird später von Command Palette und Kontextaktionen genutzt.
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- Quelle der Einträge: `Keymap::resolve()` aus dem Keymap-Spike, in
-  Bindungsreihenfolge (erster Treffer gewinnt); die eigene
-  `~/.config/yazi/keymap.toml` ist bereits eingemischt.
-- Anzeige: nächste Taste und Beschreibung (`desc`, sonst die Aktion).
-  Mehrzeilige Sequenzen werden in M1 auf die jeweils nächste Taste reduziert.
-- Bei mehr als ca. 8 Fortsetzungen scrollt die Liste (max. 300 px hoch).
-- `noop`-Slots erscheinen nicht; bei exakter Bindung oder Fehleingabe wird
-  die Karte sofort ausgeblendet.
+- Source of the entries: `Keymap::resolve()` from the keymap spike, in
+  binding order (first hit wins); your own `~/.config/yazi/keymap.toml` is
+  already merged in.
+- Display: the next key and the description (`desc`, otherwise the action).
+  Multi-key sequences are reduced to the respective next key in M1.
+- With more than approx. 8 continuations, the list scrolls (max. 300 px high).
+- `noop` slots do not appear; with an exact binding or a mistyped input, the
+  card is hidden immediately.
 
 ## 6. Wireframe: Command Palette
 
-Aufruf: `Ctrl+K` (GTK-Ebene, in allen Kontexten frei) oder Menü „Befehl
-ausführen“. Die Palette durchsucht Aktionen, Konfigurationseinträge,
-Verzeichnisse und Tabs; sie ersetzt keine Yazi-Aktionen, sondern macht sie
-auffindbar.
+Invocation: `Ctrl+K` (GTK level, free in all contexts) or the menu "Run
+command". The palette searches actions, configuration entries, directories,
+and tabs; it does not replace Yazi actions, but makes them discoverable.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  > _                                                         │
 │  ─────────────────────────────────────────────────────────── │
-│  Aktionen                                                    │
-│  ⇥ Neuen Tab öffnen                              Ctrl+T      │
-│  ⇥ Verzeichnis wechseln…                         Ctrl+L      │
-│  ⇥ Vorschau ein-/ausblenden                      F            │
-│  ⇥ Task-Manager öffnen                           Ctrl+Shift+T │
-│  Orte                                                        │
+│  Actions                                                     │
+│  ⇥ Open new tab                                  Ctrl+T      │
+│  ⇥ Change directory…                             Ctrl+L      │
+│  ⇥ Toggle preview                                F            │
+│  ⇥ Open task manager                             Ctrl+Shift+T │
+│  Places                                                      │
 │  ⇥ ~/Downloads                                               │
 │  ⇥ ~/Projekte/yazi-gtk                                       │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- Fuzzy-Suche über Titel, Aliase und Tastenbelegung; Tastenkürzel werden
-  rechts angezeigt.
-- `Enter` führt aus, `Shift+Enter` führt aus und schließt nicht (für
-  wiederholte Aktionen), `Esc` schließt.
-- Nicht verfügbare Aktionen (fehlende Rechte, kein Plugin, TUI-only) werden
-  ausgegraut mit Grund im Tooltip angezeigt.
-- Die Palette listet auch deaktivierte/überschriebene Yazi-Bindings mit
-  Herkunft, damit Konfigurationsfehler sichtbar werden.
+- Fuzzy search over titles, aliases, and key bindings; key shortcuts are
+  shown on the right.
+- `Enter` runs, `Shift+Enter` runs and does not close (for repeated
+  actions), `Esc` closes.
+- Unavailable actions (missing permissions, no plugin, TUI-only) are shown
+  grayed out with the reason in a tooltip.
+- The palette also lists disabled/overridden Yazi bindings with their origin,
+  so that configuration errors become visible.
 
-## 7. Wireframe: Task-Manager
+## 7. Wireframe: Task Manager
 
-Aufruf: `Ctrl+Shift+T`, Klick auf die Task-Anzeige in der Statusleiste oder
-Menü. Nicht modal für das Hauptfenster; Dateioperationen laufen weiter.
+Invocation: `Ctrl+Shift+T`, a click on the task display in the status line,
+or the menu. Not modal for the main window; file operations continue
+running.
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│  Aufgaben                                                    [×]  │
+│  Tasks                                                       [×]  │
 │  ──────────────────────────────────────────────────────────────── │
-│  ⠋ Kopieren  42 %   12,3 MB/s   0:07 verbleibend      [Abbrechen] │
-│     ~/Downloads/… → ~/Projekte/… (1.234 Dateien)                   │
-│  ⠋ Suchen   „foo“   3.412 Treffer                     [Abbrechen] │
-│  ✓ Entpacken   archive.zip → ~/tmp        vor 2 Min.   [Details]  │
-│  ✗ Löschen  3 Dateien                     Fehler       [Details]  │
+│  ⠋ Copying   42 %   12,3 MB/s   0:07 remaining        [Cancel]    │
+│     ~/Downloads/… → ~/Projekte/… (1.234 files)                     │
+│  ⠋ Search   „foo“   3.412 hits                        [Cancel]    │
+│  ✓ Extract     archive.zip → ~/tmp        2 min ago    [Details]  │
+│  ✗ Delete   3 files                       Error        [Details]  │
 ├────────────────────────────────────────────────────────────────────┤
-│  [Alle abbrechen]                         [Abgeschlossene leeren] │
+│  [Cancel all]                             [Clear finished]        │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
-- Gruppierung: laufend, wartend, abgeschlossen, fehlgeschlagen.
-- Fortschritt mit determinate/indeterminate `GtkProgressBar`; Text nennt
-  Quelle, Ziel und Anzahl.
-- Abbrechen ist kooperativ: laufende Datei wird zu Ende geschrieben, dann
-  sauber gestoppt; Teilergebnisse werden berichtet.
-- Fehler öffnen einen Detaildialog mit Pfad, Fehlercode und „Im Terminal
-  öffnen“/„Erneut versuchen“.
-- Task-Einträge verschwinden nicht sofort, damit Fehler lesbar bleiben.
+- Grouping: running, pending, finished, failed.
+- Progress with a determinate/indeterminate `GtkProgressBar`; the text names
+  source, target, and count.
+- Cancel is cooperative: the running file is written to the end, then stopped
+  cleanly; partial results are reported.
+- Errors open a detail dialog with the path, the error code, and "Open in
+  terminal"/"Retry".
+- Task entries do not disappear immediately, so that errors remain readable.
 
-## 8. Dialoge
+## 8. Dialogs
 
-### 8.1 Umbenennen / Erstellen / Suchen
+### 8.1 Rename / Create / Search
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│  Umbenennen                                          │
+│  Rename                                              │
 │  ──────────────────────────────────────────────────  │
-│  Neuer Name:                                         │
+│  New name:                                           │
 │  ┌────────────────────────────────────────────────┐  │
 │  │ README.md                                     │  │
 │  └────────────────────────────────────────────────┘  │
-│  ⚠ Der Name ist bereits vergeben.                    │
+│  ⚠ The name is already taken.                        │
 │                                                      │
-│                          [Abbrechen]  [Umbenennen]  │
+│                          [Cancel]     [Rename]      │
 └──────────────────────────────────────────────────────┘
 ```
 
-- Eingabefeld startet mit markiertem Basisnamen ohne Endung.
-- Live-Validierung: leer, ungültige Zeichen, Namenskonflikt, zu langer Name.
-- `Enter` bestätigt, `Esc` bricht ab; Fehler verschieben den Fokus nicht.
-- Bulk-Rename nutzt einen eigenen Editor mit Vorschau (M2).
+- The input field starts with the base name selected, without the extension.
+- Live validation: empty, invalid characters, name conflict, name too long.
+- `Enter` confirms, `Esc` aborts; errors do not move the focus.
+- Bulk rename uses its own editor with preview (M2).
 
-### 8.2 Löschen / Überschreiben
+### 8.2 Delete / Overwrite
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│  3 Dateien in den Papierkorb verschieben?            │
+│  Move 3 files to the trash?                          │
 │  ──────────────────────────────────────────────────  │
 │  • report.pdf                                        │
 │  • bild.png                                          │
-│  • und 1 weiteres Element                            │
+│  • and 1 more item                                   │
 │                                                      │
-│  ☐ Endgültig löschen (nicht wiederherstellbar)       │
+│  ☐ Delete permanently (cannot be restored)           │
 │                                                      │
-│                            [Abbrechen]  [Löschen]    │
+│                            [Cancel]     [Delete]     │
 └──────────────────────────────────────────────────────┘
 ```
 
-- Standard ist Papierkorb; endgültiges Löschen erfordert eine zusätzliche
-  Bestätigung (Checkbox + Button-Text „Endgültig löschen“).
-- Bei Konflikten (Copy/Move): „Überschreiben“, „Überspringen“, „Umbenennen“,
-  „Für alle“, „Abbrechen“. Standardfokus liegt auf „Abbrechen“.
-- Gefährliche Aktionen sind nie der Default-Button.
+- The default is the trash; permanent deletion requires an additional
+  confirmation (checkbox + button text "Delete permanently").
+- On conflicts (copy/move): "Overwrite", "Skip", "Rename", "For all",
+  "Cancel". The default focus is on "Cancel".
+- Dangerous actions are never the default button.
 
-### 8.3 Passwortgeschütztes Archiv
+### 8.3 Password-protected Archive
 
-- Dialog nennt Archivname und Anzahl verschlüsselter Einträge.
-- Passwortfeld mit „Anzeigen“-Toggle; Passwort wird nie geloggt.
-- Falsches Passwort: Fehler im Dialog, erneuter Versuch ohne Verlust der
-  Eingabe.
+- The dialog names the archive and the number of encrypted entries.
+- Password field with a "Show" toggle; the password is never logged.
+- Wrong password: error in the dialog, retry without losing the input.
 
-### 8.4 Konfigurationsdiagnose
+### 8.4 Configuration Diagnostics
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│  Konfiguration geladen – 2 Warnungen                        [×]  │
+│  Configuration loaded – 2 warnings                          [×]  │
 │  ─────────────────────────────────────────────────────────────── │
-│  ⚠ keymap.toml: unbekannte Aktion „shell --blok“        [Öffnen] │
-│  ⚠ theme.toml: Farbe „fg.activ“ unbekannt              [Öffnen] │
+│  ⚠ keymap.toml: unknown action    „shell --blok“        [Open]   │
+│  ⚠ theme.toml: color „fg.activ“ unknown                [Open]   │
 │                                                                  │
-│  Die App läuft mit den übrigen Einstellungen weiter.             │
-│                                            [Diagnose kopieren]   │
+│  The app continues with the remaining settings.                  │
+│                                            [Copy diagnostics]    │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-- Warnungen erscheinen als `AdwBanner` über der Dateiliste, nicht als
-  blockierender Dialog; Details im Dialog.
-- Fehler beim Hot-Reload lassen die alte Konfiguration aktiv.
+- Warnings appear as an `AdwBanner` above the file list, not as a blocking
+  dialog; details in the dialog.
+- Errors during hot reload keep the old configuration active.
 
-## 9. Kontextmenü
+## 9. Context Menu
 
-Rechtsklick auf eine Datei:
+Right-click on a file:
 
 ```
 ┌──────────────────────────────┐
-│ Öffnen                  Enter│
-│ Öffnen mit…                  │
+│ Open                    Enter│
+│ Open with…                   │
 │ ──────────────────────────── │
-│ Ausschneiden             x   │
-│ Kopieren                 y   │
-│ Einfügen                 p   │
-│ Verknüpfung erstellen    -   │
+│ Cut                      x   │
+│ Copy                     y   │
+│ Paste                    p   │
+│ Create symlink           -   │
 │ ──────────────────────────── │
-│ Umbenennen               r   │
-│ In den Papierkorb        d   │
+│ Rename                   r   │
+│ Move to trash            d   │
 │ ──────────────────────────── │
-│ Pfad kopieren            c p │
-│ Im Terminal öffnen       t   │
-│ Eigenschaften            :   │
+│ Copy path                c p │
+│ Open in terminal         t   │
+│ Properties               :   │
 └──────────────────────────────┘
 ```
 
-- Einträge sind deaktiviert, wenn die Aktion nicht anwendbar ist, mit Grund
-  im Tooltip.
-- Das Menü zeigt dieselben Tastenkürzel wie die Keymap; Änderungen an der
-  Keymap aktualisieren das Menü.
-- Rechtsklick auf einen nicht ausgewählten Eintrag setzt zuerst Cursor und
-  Auswahl auf diesen Eintrag.
+- Entries are disabled when the action is not applicable, with the reason in
+  a tooltip.
+- The menu shows the same key shortcuts as the keymap; changes to the keymap
+  update the menu.
+- Right-clicking a non-selected entry first sets the cursor and selection to
+  that entry.
 
-## 10. UX-Flows
+## 10. UX Flows
 
-### F1 – Navigation mit Live-Vorschau
+### F1 – Navigation with Live Preview
 
-1. Nutzer startet in `~/`; die Liste zeigt das Verzeichnis, Cursor auf dem
-   ersten Eintrag. Die linke Spalte zeigt den Inhalt des Elternverzeichnisses
-   mit `~/` hervorgehoben.
-2. `j`/`k` oder Pfeiltasten bewegen den Cursor; die Vorschau wird nach
-   40 ms Debounce aktualisiert.
-3. `l`/`Enter` betritt ein Verzeichnis, `h` geht zum Elternverzeichnis.
-   History wird pro Tab geführt; `H`/`L` springt in der History.
-4. Während des Ladens zeigt die Vorschau einen Platzhalter mit Dateiname und
-   Abbrechen-Hinweis; nach 150 ms erscheint ein Spinner.
-5. Ein schneller Wechsel verwirft alte Ergebnisse; es gibt kein Flackern und
-   keinen falschen Dateiinhalt.
+1. The user starts in `~/`; the list shows the directory, cursor on the
+   first entry. The left column shows the content of the parent directory
+   with `~/` highlighted.
+2. `j`/`k` or the arrow keys move the cursor; the preview is updated after a
+   40 ms debounce.
+3. `l`/`Enter` enters a directory, `h` goes to the parent directory.
+   History is kept per tab; `H`/`L` jumps in the history.
+4. While loading, the preview shows a placeholder with the file name and an
+   abort hint; after 150 ms a spinner appears.
+5. A quick change discards old results; there is no flickering and no wrong
+   file content.
 
-**Fehler:** Nicht lesbares Verzeichnis → Zeile mit Schloss + Banner
-„Keine Berechtigung“; Vorschau zeigt Metadaten statt leerer Fläche.
+**Error:** Unreadable directory → row with lock + banner "No permission";
+the preview shows metadata instead of an empty area.
 
-### F2 – Kopieren und Einfügen mit Konflikt
+### F2 – Copy and Paste with Conflict
 
-1. `Space` markiert Dateien (Auswahl bleibt beim Scrollen erhalten).
-2. `y` kopiert, `x` schneidet aus; die Statusleiste zeigt „kopiert 2“.
-3. Zielverzeichnis öffnen, `p` fügt ein.
-4. Existiert der Zielname, erscheint der Konfliktdialog mit „Überschreiben /
-   Überspringen / Umbenennen / Für alle / Abbrechen“.
-5. Der Task erscheint in der Statusleiste; der Task-Manager ist per
-   `Ctrl+Shift+T` erreichbar.
-6. Nach Abschluss: Toast „3 Dateien kopiert“ mit „Rückgängig“ (nur wenn
-   sicher) und „Im Ziel anzeigen“.
+1. `Space` marks files (the selection is preserved when scrolling).
+2. `y` copies, `x` cuts; the status line shows "copied 2".
+3. Open the target directory, `p` pastes.
+4. If the target name exists, the conflict dialog appears with "Overwrite /
+   Skip / Rename / For all / Cancel".
+5. The task appears in the status line; the task manager is reachable via
+   `Ctrl+Shift+T`.
+6. After completion: toast "3 files copied" with "Undo" (only if safe) and
+   "Show in target".
 
-**Abbruch:** `Esc` im Task-Manager oder „Abbrechen“ stoppt nach der aktuellen
-Datei; bereits kopierte Dateien bleiben, der Bericht nennt die Grenze.
+**Cancellation:** `Esc` in the task manager or "Cancel" stops after the
+current file; already copied files remain, the report names the boundary.
 
-### F3 – Umbenennen
+### F3 – Rename
 
-1. `r` öffnet den Inline-Editor über der Zeile (nicht modal), Basisname
-   markiert.
-2. `Enter` bestätigt, `Esc` verwirft, `Tab` springt zur nächsten Datei.
-3. Konflikt → Fehlertext unter dem Feld, Fokus bleibt im Feld.
-4. Erfolg → Cursor bleibt auf der umbenannten Datei, Undo-Eintrag für die
-   Session.
+1. `r` opens the inline editor above the row (not modal), base name
+   selected.
+2. `Enter` confirms, `Esc` discards, `Tab` jumps to the next file.
+3. Conflict → error text below the field, focus stays in the field.
+4. Success → the cursor stays on the renamed file, an undo entry for the
+   session.
 
-### F4 – Löschen
+### F4 – Delete
 
-1. `d` öffnet den Löschdialog (Papierkorb).
-2. `Enter` bestätigt; bei mehreren Dateien zeigt der Dialog die Anzahl und
-   die ersten Namen.
-3. Endgültiges Löschen nur über die Checkbox; der Button wechselt Text und
-   Farbe.
-4. Erfolg → Toast mit „Rückgängig“ (Papierkorb), Fehler → Task-Details.
+1. `d` opens the delete dialog (trash).
+2. `Enter` confirms; with multiple files, the dialog shows the count and the
+   first names.
+3. Permanent deletion only via the checkbox; the button changes text and
+   color.
+4. Success → toast with "Undo" (trash), error → task details.
 
-### F5 – Suchen und Filtern
+### F5 – Search and Filtering
 
-Drei klar getrennte Ebenen:
+Three clearly separated levels:
 
-| Ebene | Aufruf | Verhalten |
+| Level | Invocation | Behavior |
 |---|---|---|
-| Find im Panel | `/` | markiert Treffer im sichtbaren Verzeichnis, `n`/`N` springt |
-| Filter | `f` (Yazi) | reduziert die sichtbare Liste, Statusleiste zeigt Filter |
-| Globale Suche | `s`/`S` | startet `fd`/`rg` als Task, Treffer in neuem Tab/Panel |
+| Find in panel | `/` | marks hits in the visible directory, `n`/`N` jumps |
+| Filter | `f` (Yazi) | reduces the visible list, status line shows the filter |
+| Global search | `s`/`S` | starts `fd`/`rg` as a task, hits in a new tab/panel |
 
-- Die globale Suche ist streamend: erste Treffer nach < 300 ms, Rest
-  inkrementell; `Esc` bricht ab und behält die bisherigen Treffer.
-- Ein Klick auf einen Treffer öffnet den Elternordner mit Cursor auf der
-  Datei; die Vorschau zeigt den Trefferkontext.
+- The global search is streaming: first hits after < 300 ms, the rest
+  incrementally; `Esc` aborts and keeps the hits so far.
+- A click on a hit opens the parent folder with the cursor on the file; the
+  preview shows the hit context.
 
 ### F6 – Command Palette
 
-1. `Ctrl+K` öffnet die Palette, Fokus im Suchfeld.
-2. Tippen filtert fuzzy; die erste Aktion ist vorausgewählt.
-3. `Enter` führt aus und schließt; die Statusleiste bestätigt die Aktion.
-4. Unbekannte/unavailable Aktionen werden mit Grund angezeigt, nicht
-   versteckt.
+1. `Ctrl+K` opens the palette, focus in the search field.
+2. Typing filters fuzzy; the first action is preselected.
+3. `Enter` runs and closes; the status line confirms the action.
+4. Unknown/unavailable actions are shown with the reason, not hidden.
 
-### F7 – Task-Lebenszyklus
+### F7 – Task Lifecycle
 
 ```
 queued → running → (done | failed | cancelled)
              │
-             └─ cancel requested → running (aktuelles Element) → cancelled
+             └─ cancel requested → running (current item) →      cancelled
 ```
 
-- Jeder Task hat ID, Typ, Quelle, Ziel, Fortschritt, Startzeit, Fehler.
-- Die Statusleiste zeigt den ältesten laufenden Task; weitere als „+2“.
-- Fehler bleiben sichtbar, bis sie bestätigt oder geleert werden.
-- Beim Beenden mit laufenden Tasks: Dialog „Abbrechen und beenden /
-  Im Hintergrund weiterlaufen lassen / Zurück“.
+- Every task has an ID, type, source, target, progress, start time, error.
+- The status line shows the oldest running task; further ones as "+2".
+- Errors remain visible until they are acknowledged or cleared.
+- On quit with running tasks: dialog "Cancel and quit / Keep running in the
+  background / Back".
 
-### F8 – Konfigurationsfehler
+### F8 – Configuration Errors
 
-1. Beim Start lädt die App Preset + User-Config; der Keymap-Parser liefert
-   Diagnosen statt abzubrechen.
-2. Warnungen erscheinen als Banner; die App läuft mit den gültigen Teilen.
-3. „Öffnen“ springt zur Zeile in `keymap.toml` (GTK-Editor oder
-   `xdg-open`).
-4. Hot-Reload bei Dateiänderung: bei Fehler bleibt die alte Config aktiv,
-   Banner nennt den Fehler.
+1. On start, the app loads the preset + user config; the keymap parser
+   delivers diagnostics instead of aborting.
+2. Warnings appear as a banner; the app runs with the valid parts.
+3. "Open" jumps to the line in `keymap.toml` (GTK editor or `xdg-open`).
+4. Hot reload on file change: on error, the old config stays active, the
+   banner names the error.
 
-### F9 – Öffnen mit
+### F9 – Open With
 
-1. `o` öffnet mit dem Default-Opener, `O` öffnet den Picker.
-2. Der Picker listet Opener-Regeln (Yazi-kompatibel) und
-   `GAppInfo`-Anwendungen, gruppiert nach „Empfohlen“ und „Alle“.
-3. „Immer öffnen mit“ schreibt eine User-Regel und zeigt die geänderte
-   `opener.toml` im Toast an.
-4. Fehlt die Anwendung: klarer Fehler + „Andere Anwendung wählen“.
+1. `o` opens with the default opener, `O` opens the picker.
+2. The picker lists opener rules (Yazi-compatible) and `GAppInfo`
+   applications, grouped by "Recommended" and "All".
+3. "Always open with" writes a user rule and shows the changed `opener.toml`
+   in a toast.
+4. If the application is missing: clear error + "Choose another
+   application".
 
 ### F10 – Drag & Drop
 
-1. Ziehen aus der Liste startet einen DnD mit Datei-URIs; Ziele sind Panels,
-   Tabs, Lesezeichen und externe Apps.
-2. Internes Drop auf ein Panel fragt bei Konflikten wie F2; `Shift` = Move,
-   `Ctrl` = Copy, sonst Standard (Config).
-3. Drop auf einen Tab wechselt den Tab und fügt dort ein.
-4. Abbrechen mit `Esc` oder Drop außerhalb; keine halben Kopien.
+1. Dragging from the list starts a DnD with file URIs; targets are panels,
+   tabs, bookmarks, and external apps.
+2. An internal drop on a panel asks on conflicts like F2; `Shift` = Move,
+   `Ctrl` = Copy, otherwise the default (config).
+3. A drop on a tab switches the tab and pastes there.
+4. Cancel with `Esc` or a drop outside; no half copies.
 
-### F11 – Sitzung und Beenden
+### F11 – Session and Quit
 
-1. Beim Beenden werden Tabs, CWD, Cursor, Sortierung und Auswahl gespeichert
-   (Session-Datei, versioniert).
-2. Beim Start wird die Session wiederhergestellt, fehlende Pfade werden
-   übersprungen und gemeldet.
-3. Laufende Tasks verhindern ein stilles Beenden (F7).
-4. Absturz: Beim nächsten Start wird die letzte Session angeboten, nicht
-   automatisch geladen, wenn sie als unsauber markiert ist.
+1. On quit, tabs, CWD, cursor, sorting, and selection are saved (session
+   file, versioned).
+2. On start, the session is restored, missing paths are skipped and
+   reported.
+3. Running tasks prevent a silent quit (F7).
+4. Crash: On the next start, the last session is offered, not automatically
+   loaded if it is marked as unclean.
 
-## 11. Interaktionsdetails
+## 11. Interaction Details
 
-### Maus
+### Mouse
 
-| Geste | Wirkung |
+| Gesture | Effect |
 |---|---|
-| Einfacher Klick | Cursor setzen, Auswahl ersetzen |
-| `Ctrl`+Klick | Auswahl umschalten |
-| `Shift`+Klick | Bereich auswählen |
-| Doppelklick | Öffnen (Datei) / Betreten (Verzeichnis) |
-| Mittelklick | Im neuen Tab öffnen |
-| Rechtsklick | Kontextmenü, Cursor auf Ziel |
-| Ziehen | DnD (F10) |
-| Scrollen | Liste scrollen, Vorschau nur bei Fokus in der Vorschau |
+| Single click | Set cursor, replace selection |
+| `Ctrl`+click | Toggle selection |
+| `Shift`+click | Select a range |
+| Double click | Open (file) / Enter (directory) |
+| Middle click | Open in a new tab |
+| Right click | Context menu, cursor on the target |
+| Drag | DnD (F10) |
+| Scroll | Scroll the list, preview only when the focus is in the preview |
 
-In der Elternspalte springt ein einfacher Klick direkt in das angeklickte
-Verzeichnis; Dateien dort sind keine Navigationsziele. Das aktuelle `cwd`
-bleibt in dieser Spalte markiert.
+In the parent column, a single click jumps directly into the clicked
+directory; files there are not navigation targets. The current `cwd`
+remains marked in this column.
 
-### Esc-Hierarchie
+### Esc Hierarchy
 
-1. laufende Sequenz/Which-Key abbrechen,
-2. Overlay/Palette/Dialog schließen,
-3. Visual/Find/Filter beenden,
-4. laufenden Task abbrechen (nur im Task-Kontext),
-5. Auswahl aufheben.
+1. Abort the running sequence/Which-Key,
+2. Close the overlay/palette/dialog,
+3. End Visual/Find/Filter,
+4. Abort the running task (only in the task context),
+5. Clear the selection.
 
-Die Reihenfolge ist kontextabhängig und wird in der Statusleiste als Hinweis
-angezeigt („Esc: Filter löschen“).
+The order is context-dependent and is shown in the status line as a hint
+("Esc: clear filter").
 
-### Tastatur-Ergänzungen zur Yazi-Keymap
+### Keyboard Additions to the Yazi Keymap
 
-Nur dort, wo Yazi keine Entsprechung hat; alle sind in
-`yazi-gtk.toml` überschreibbar und kollidieren nicht mit den Yazi-Defaults
-(`<C-f>`, `<C-b>`, `<C-u>`, `<C-d>`, `<C-a>`, `<C-r>`, `<C-s>`, `<C-c>`,
-`<C-z>` sind belegt):
+Only where Yazi has no equivalent; all are overridable in `yazi-gtk.toml`
+and do not collide with the Yazi defaults (`<C-f>`, `<C-b>`, `<C-u>`,
+`<C-d>`, `<C-a>`, `<C-r>`, `<C-s>`, `<C-c>`, `<C-z>` are occupied):
 
-| Taste | Aktion |
+| Key | Action |
 |---|---|
 | `Ctrl+K` | Command Palette |
-| `Ctrl+L` | Pfadeingabe fokussieren |
-| `Ctrl+Shift+F` | globale Suche |
-| `Ctrl+T` / `Ctrl+W` | neuer Tab / Tab schließen |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | nächster / vorheriger Tab |
+| `Ctrl+L` | Focus the path input |
+| `Ctrl+Shift+F` | Global search |
+| `Ctrl+T` / `Ctrl+W` | New tab / Close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab |
 | `Ctrl+Shift+T` | Task-Manager |
-| `Ctrl+,` | Einstellungen |
-| `F1` | Hilfe/Shortcuts |
+| `Ctrl+,` | Settings |
+| `F1` | Help/Shortcuts |
 
-### Übergänge beim Verzeichniswechsel
+### Transitions on Directory Change
 
-Umgesetzt: dezenter Crossfade der mittleren Spalte (140 ms). Zwei
-Listenflächen liegen in einem `GtkStack`; beim Verzeichniswechsel wird die
-inaktive Fläche unsichtbar neu befüllt und anschließend per
-`StackTransitionType::Crossfade` eingeblendet. Der alte Inhalt bleibt bis
-zum Umschaltmoment stehen. Kein Finder-Zoom: Der würde einen Snapshot der
-alten Liste, eine skalierte Textur und einen eigenen Overlay-Layer
-benötigen und kollidiert mit dem inkrementellen Listing sowie dem
-Tastatur-Fokus.
+Implemented: subtle crossfade of the middle column (140 ms). Two list areas
+sit in a `GtkStack`; on a directory change, the inactive area is refilled
+invisibly and then revealed via `StackTransitionType::Crossfade`. The old
+content stays in place until the moment of the switch. No Finder zoom: that
+would require a snapshot of the old list, a scaled texture, and its own
+overlay layer, and it would collide with the incremental listing and the
+keyboard focus.
 
-- Nur der Spalteninhalt animiert, nicht das gesamte Fenster.
-- Cursor/Selektion bleiben während der Animation bedienbar; der Fokus
-  wandert bei Bedarf auf die neue Listenfläche.
-- `GtkStack` respektiert `gtk-enable-animations` bzw.
-  `prefers-reduced-motion` und schaltet den Übergang dann ab.
-- Die beiden Flächen lassen sich später für Tabs oder Preview-Übergänge
-  wiederverwenden.
+- Only the column content animates, not the entire window.
+- Cursor/selection remain operable during the animation; the focus moves to
+  the new list area if needed.
+- `GtkStack` respects `gtk-enable-animations` or `prefers-reduced-motion`
+  and then disables the transition.
+- The two areas can be reused later for tabs or preview transitions.
 
-### Lade- und Fehlerzustände
+### Loading and Error States
 
-| Situation | Darstellung |
+| Situation | Rendering |
 |---|---|
-| Verzeichnis lädt | erste Einträge sofort, Rest inkrementell, keine Vollmaske |
-| Vorschau lädt | Dateiname + Typ + Spinner nach 150 ms |
-| Vorschau zu groß | „Vorschau deaktiviert (Limit: …)“ + „Trotzdem laden“ |
-| Keine Rechte | Schloss + Banner, Aktionen deaktiviert |
-| Leeres Verzeichnis | „Dieser Ordner ist leer“ + „Datei erstellen“ |
-| Kein Treffer | Suchbegriff + „Filter löschen“ |
-| Backend fehlt | „PDF-Unterstützung nicht verfügbar“ + „Mit Systemprogramm öffnen“ |
+| Directory loading | first entries immediately, rest incrementally, no full mask |
+| Preview loading | file name + type + spinner after 150 ms |
+| Preview too large | "Preview disabled (limit: …)" + "Load anyway" |
+| No permissions | lock + banner, actions disabled |
+| Empty directory | "This folder is empty" + "Create file" |
+| No hit | search term + "Clear filter" |
+| Backend missing | "PDF support not available" + "Open with system program" |
 
-## 12. Barrierefreiheit
+## 12. Accessibility
 
-- Jede Zeile hat einen zugänglichen Namen aus Dateiname, Typ und Größe; die
-  Vorschau bekommt eine Zusammenfassung („Bild, 6000 × 4000“).
-- Fokus ist nie nur farblich markiert (Ring + Kontrast).
-- Alle Aktionen haben Tastenkürzel und sind über die Palette erreichbar.
-- `prefers-reduced-motion`: keine Panel-Animationen, keine Puls-Effekte.
-- High-Contrast: eigene Theme-Variante; Symbolfarben erfüllen 3:1.
-- Screenreader-Ansagen für Task-Start/-Ende/-Fehler, nicht für jede
-  Fortschrittsaktualisierung (Drosselung auf 10 s).
-- Mindesttrefferflächen 24 × 24 px; Skalierung bis 200 % ohne Abschneiden.
-- Dialoge sind fokussiert, `Esc` schließt, der Fokus kehrt zum Auslöser
-  zurück.
+- Every row has an accessible name from file name, type, and size; the
+  preview gets a summary ("Image, 6000 × 4000").
+- Focus is never marked by color alone (ring + contrast).
+- All actions have key shortcuts and are reachable via the palette.
+- `prefers-reduced-motion`: no panel animations, no pulse effects.
+- High contrast: its own theme variant; symbol colors meet 3:1.
+- Screen reader announcements for task start/end/error, not for every
+  progress update (throttled to 10 s).
+- Minimum hit areas 24 × 24 px; scaling up to 200 % without clipping.
+- Dialogs are focused, `Esc` closes, and the focus returns to the trigger.
 
-## 13. Offene Punkte (Nutzer tests in M1)
+## 13. Open Points (User Tests in M1)
 
-1. Doppelklick zum Öffnen vs. reine Tastatur-Yazi-Nutzer – optional
-   abschaltbar?
-2. Soll die Vorschau bei jedem Cursor-Schritt oder nur bei Hover/Tab-Wechsel
-   laden? Aktuell: Tastatur sofort, Maus mit 40 ms Debounce.
-3. Drei Panels vs. zwei Panels als Default auf 13″-Displays.
-4. Position des Which-Key-Popovers (Statusleiste vs. Cursor).
-5. Task-Manager als Dialog vs. Seitenleiste bei vielen parallelen Tasks.
-6. Umgang mit sehr langen Dateinamen in der Statusleiste (Ellipsize vs.
-   Tooltip).
+1. Double click to open vs. pure keyboard Yazi users – optionally
+   switchable off?
+2. Should the preview load on every cursor step or only on hover/tab
+   switch? Currently: keyboard immediately, mouse with a 40 ms debounce.
+3. Three panels vs. two panels as the default on 13″ displays.
+4. Position of the Which-Key popover (status line vs. cursor).
+5. Task manager as a dialog vs. a sidebar with many parallel tasks.
+6. Handling of very long file names in the status line (ellipsize vs.
+   tooltip).

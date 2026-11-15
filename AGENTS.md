@@ -1,161 +1,161 @@
-# AGENTS.md — Agenten-Relevante Projekt-Konventionen
+# AGENTS.md — Agent-Relevant Project Conventions
 
-`yzg` (yazi-gtk) ist ein GTK4/libadwaita-Dateimanager als Port des Rust-TUI-Dateimanagers
-[yazi](https://github.com/sxyazi/yazi). Ziel: Verhaltens-Parität mit yazi, aber native
-GNOME-Optik. Dieses Dokument sammelt Konventionen, die Agenten vor Änderungen kennen
-sollten.
+`yzg` (yazi-gtk) is a GTK4/libadwaita file manager as a port of the Rust TUI file manager
+[yazi](https://github.com/sxyazi/yazi). Goal: behavior parity with yazi, but a native
+GNOME look. This document collects the conventions that agents should know before
+making changes.
 
 ## Build & Run
 
 ```bash
-cargo build              # dev-Binary
-cargo test --workspace   # ~190 Tests sind der Gate
+cargo build              # dev binary
+cargo test --workspace   # ~190 tests are the gate
 cargo clippy --workspace
 ./target/debug/yzg --path /irgendwo
 
-# UI-Smoke-Test (xvfb-run):
-xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # schreibt yzg-smoke: … nach stderr
-# Screenshot unter Xvfb: GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 (amdgpu-GPP blockiert Default-Renderer)
+# UI smoke test (xvfb-run):
+xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes yzg-smoke: … to stderr
+# Screenshot under Xvfb: GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 (amdgpu-GPP blocks the default renderer)
 ```
 
-**Hard-Dependencies (Runtime):**
+**Hard dependencies (runtime):**
 - `zoxide` (Yazi z)
-- `fd` (Suche per `s`)
-- `rg` (Suche per `S`)
-- `pdftoppm` (PDF-Preview; yazi nutzt dasselbe via `pdf.lua`)
+- `fd` (search via `s`)
+- `rg` (search via `S`)
+- `pdftoppm` (PDF preview; yazi uses the same via `pdf.lua`)
 
-## Architektur (kurzes Inhaltsverzeichnis)
+## Architecture (short table of contents)
 
-- **`src/main.rs`** — CLI-Parsing, `UiOptions`, Keymap-Load, App-Run.
-- **`crates/yzg-core/`** — Reiner State + Actions + Reducer. KEIN GTK. Auf das kann man Unit-Tests schreiben.
-- **`crates/yzg-ui/`** — Widgets, Dialoge, Controller, Smoke-Report. GTK-abhängig.
-- **`crates/yzg-fs/`** — Filesystem-IO, Ops (copy/move/trash/...), Watcher-Hook. Async via Scheduler.
-- **`crates/yzg-preview/`** — Text, JSON, Image (pixbuf), **PDF** (pdftoppm-Subprocess), Directory-Listing.
-- **`crates/yzg-search/`** — fd-/rg-Wrapper, synchron aufrufbar.
-- **`crates/yzg-scheduler/`** — Async-Job-Lanes & Cancel-Semantik.
-- **`crates/yzg-jump/`** — cwd-Walk; wird vom Jump-Prompt (`z`) benutzt.
-- **`crates/yzg-zoxide/`** — `zoxide query`-Wrapper.
-- **`crates/yzg-config/`** — Keymap-Loading (`data/keymap-default.toml`), Key Parsing.
+- **`src/main.rs`** — CLI parsing, `UiOptions`, keymap loading, app run.
+- **`crates/yzg-core/`** — pure state + actions + reducer. NO GTK. Unit tests can be written for it.
+- **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
+- **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
+- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), directory listing.
+- **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously.
+- **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
+- **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
+- **`crates/yzg-zoxide/`** — `zoxide query` wrapper.
+- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), key parsing.
 
-## Multi-Tab-Architektur (`since feat/tabs`)
+## Multi-Tab Architecture (`since feat/tabs`)
 
-`AppState { tabs: Vec<TabState>, active_tab: usize, … }` mit `Deref`/`DerefMut` auf den aktiven
-Tab — alle `state.cwd`-Style-Zugriffe landen im aktiven. **Globale Felder** wie `yank`,
-`show_hidden`, `sort_by`, `sort_order`, `status` leben oben in `AppState`. Tab-Titel:
-`TabState.name: Option<String>` (custom > cwd-Basename > `/`), leerer Commit in `t r`
-setzt Auto-Titel zurück.
+`AppState { tabs: Vec<TabState>, active_tab: usize, … }` with `Deref`/`DerefMut` to the active
+tab — all `state.cwd`-style accesses land in the active tab. **Global fields** such as `yank`,
+`show_hidden`, `sort_by`, `sort_order`, `status` live at the top in `AppState`. Tab titles:
+`TabState.name: Option<String>` (custom > cwd base name > `/`); an empty commit on `t r`
+resets the automatic title.
 
-**Doc-Update-Pflicht:** Wer Felder zwischen Tabs/global verschiebt, muss hier dokumentieren.
+**Doc-update obligation:** anyone who moves fields between tabs/global must document it here.
 
-## UI-Konventionen
+## UI Conventions
 
-- **Modale Dialoge MÜSSEN `adw::Dialog` (oder AlertDialog) sein +** `present(Some(&window))`.
-  Sonst dimt SwayFX den Dialog und er wirkt un-fokussiert. Bei `adw::Dialog` ist das Signal
-  `connect_closed` statt `connect_close_request`.
-- **`<C-n>`/`<C-p>`-Emacs-Keys** in ALLEN modalen Dialogen/Overlays (zoxide, Jump, Open-with,
-  Tasks, Search) und global im `[mgr]`-Kontext als `arrow next/prev`.
-- **Drag&Drop (Minimum):** `gtk::DragSource` + `gtk::DropTarget(gdk::FileList)` pro ListPage,
-  installiert direkt nach Controller-Init in `build()`. Drag raus gibt `text/uri-list` mit
-  dem Cursor-Path. Drop rein akzeptiert `FileList` und kopiert (std::fs::copy) ins cwd.
-  Bei Erfolg `load_directory(cwd)`, sonst Toast. Multi-Selection ist bewusst NICHT drin —
-  nur Cursor-Eintrag.
-- **Externe Kommandos (`spawn`/`shell`):** Keymap-Aktionen `spawn <cmd>` und
-  `shell [flags] <cmd>` laufen über den **ROHEN run-String** (`yzg_config::Action.raw`),
-  weil der Tokenizer Quotes/`$VARS` entquott. `map_action` bekommt den rohen String
-  NICHT (4-Args-Signatur, 9 Tests) — `spawn`/`shell` werden in `actions_from_binding`
-  separat gehandhabt. Reducer löst Platzhalter auf (CWD/PWD, SELECTED, CURRENT),
-  UI führt detached `sh -c` aus (`run_shell_command` + `shell_quote`). Flags
-  `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` werden gefiltert,
-  v1 alles detached; bloßes `shell`/`--interactive` → `$`-Inline-Prompt
+- **Modal dialogs MUST use `adw::Dialog` (or AlertDialog) +** `present(Some(&window))`.
+  Otherwise SwayFX dims the dialog and it appears unfocused. For `adw::Dialog` the signal
+  is `connect_closed`, not `connect_close_request`.
+- **`<C-n>`/`<C-p>` Emacs keys** in ALL modal dialogs/overlays (zoxide, Jump, Open-with,
+  Tasks, Search) and globally in the `[mgr]` context as `arrow next/prev`.
+- **Drag&Drop (minimum):** `gtk::DragSource` + `gtk::DropTarget(gdk::FileList)` per ListPage,
+  installed directly after controller init in `build()`. Dragging out provides `text/uri-list`
+  with the cursor path. Dropping in accepts `FileList` and copies (std::fs::copy) into the cwd.
+  On success `load_directory(cwd)`, otherwise a toast. Multi-selection is deliberately NOT
+  included — only the cursor entry.
+- **External commands (`spawn`/`shell`):** keymap actions `spawn <cmd>` and
+  `shell [flags] <cmd>` run through the **RAW run string** (`yzg_config::Action.raw`),
+  because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw
+  string (4-argument signature, 9 tests) — `spawn`/`shell` are handled separately in
+  `actions_from_binding`. The reducer resolves placeholders (CWD/PWD, SELECTED, CURRENT);
+  the UI runs detached `sh -c` (`run_shell_command` + `shell_quote`). Flags
+  `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` are filtered; v1: everything
+  detached; bare `shell`/`--interactive` → `$` inline prompt
   (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
-- **Compress/Extract (`ca`/`cx`):** Yazi-Parität: **Enter auf einem
-  Archiv** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — Erkennung
-  per `yzg_core::ArchiveKind::detect`) macht `Effect::Extract`, nicht `Open`
-  (Open-Table-Verhalten von yazi 26.x). `cx` löst dieselbe Aktion explizit
-  aus; `ca` öffnet das Compress-Name-Prompt (`PromptKind::Compress`, Prefix
-  `C`, Default = Cursor-Datei-Name **ohne** Extension via
-  `default_compress_name`, vorselektiert). Compress-Quellen = `focused_paths`
-  (Marks > Visual > Cursor) → **ein** Archiv im cwd, Format aus der
-  Extension, ohne Extension wird `.zip` angehängt (`ensure_archive_ext`).
-  Reine Dateikompression (`gz`/`xz`/`zst`/`bz2`) nur mit genau einer Datei,
-  Verzeichnis wird verweigert. Extract nach yazi-`tidy`: erst in Temp-Ordner
-  `.yzg-extract-<pid>`, einzelner Eintrag → rename (Kollision → `-1`, `-2`, …
-  mit Extension), mehrere → Ordner `trim_archive_ext(archivname)`,
-  verachtelte tar-Kompression (`a.tar.gz` → `a.tar`) rekursiv (max 8).
-  Beide laufen als FileOps-Task (`run_compress`/`run_extract`), Reload via
-  FS-Watcher + `ReloadDirectory`. Keymap-Aktionen: `compress` →
+- **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
+  archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
+  via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
+  (Open Table behavior of yazi 26.x). `cx` triggers the same action explicitly;
+  `ca` opens the compress name prompt (`PromptKind::Compress`, prefix
+  `C`, default = cursor file name **without** extension via
+  `default_compress_name`, preselected). Compress sources = `focused_paths`
+  (Marks > Visual > Cursor) → **one** archive in the cwd, format from the
+  extension; without extension, `.zip` is appended (`ensure_archive_ext`).
+  Pure file compression (`gz`/`xz`/`zst`/`bz2`) only with exactly one file;
+  directories are rejected. Extraction per yazi-`tidy`: first into the temp
+  directory `.yzg-extract-<pid>`; a single entry → rename (collision → `-1`, `-2`, …
+  with extension); multiple → directory `trim_archive_ext(archivname)`,
+  doubly wrapped tar compression (`a.tar.gz` → `a.tar`) recursively (max 8).
+  Both run as FileOps tasks (`run_compress`/`run_extract`); reload via
+  FS watcher + `ReloadDirectory`. Keymap actions: `compress` →
   `Action::CompressPrompt`, `extract` → `Action::Extract`.
-- **Datei-Infos (`i`):** yzg-eigen (yazi 26.x hat kein fileinfo-Feature, nur
-  `mediainfo` als Open-Action für Medien). `Effect::FileInfo { paths }` mit
-  `focused_paths` (Marks > Visual > Cursor, wie Compress/Remove): **1 Eintrag**
-  → Detail-Dialog (Type, MIME via gio, Mode rwx+oktal inkl. suid/sgid/sticky,
-  Owner/Gruppe via /etc/passwd+group-Parse mit numerischem Fallback,
-  Size bzw. Eintragszählung bei Dir, Modified/Created, Hard links >1, Inode,
-  Pfad; Symlink-Ziel + Target-type/dangling). **>1 Einträge** → gemeinsame
-  Infos (yazi-Parität: `Entries`, `Of which`-Art-Zerlegung, `Total size` nur
-  reguläre Dateien, `Unreadable` bei Fehlern) via `common_rows` (eine
-  `symlink_metadata` pro Pfad, kein Owner-Parse bei vielen Markierungen).
-  Fakten asynchron in der FileOps-Lane (`WorkerMsg::FileInfo { paths, rows }`),
-  Race-Guard auf dem ganzen Pfad-Vektor (Dialog weg/ersetzt → verworfen).
-  Reine Formatierung (`format_mode`, `format_unix_time(_at)` via `time`-Crate —
-  `format_description!` kennt nur Komponentennamen, keine %-Codes) in
+- **File info (`i`):** yzg's own (yazi 26.x has no fileinfo feature, only
+  `mediainfo` as an Open action for media). `Effect::FileInfo { paths }` with
+  `focused_paths` (Marks > Visual > Cursor, like Compress/Remove): **1 entry**
+  → detail dialog (Type, MIME via gio, Mode rwx+octal incl. suid/sgid/sticky,
+  Owner/group via /etc/passwd+group parsing with numeric fallback,
+  Size or entry count for directories, Modified/Created, hard links >1, inode,
+  path; symlink target + target type/dangling). **>1 entries** → combined
+  info (yazi parity: `Entries`, `Of which` kind breakdown, `Total size` only
+  regular files, `Unreadable` on errors) via `common_rows` (one
+  `symlink_metadata` per path, no owner parsing with many marks).
+  Facts are fetched asynchronously in the FileOps lane (`WorkerMsg::FileInfo { paths, rows }`),
+  race guard on the whole path vector (dialog gone/replaced → discarded).
+  Pure formatting (`format_mode`, `format_unix_time(_at)` via the `time` crate —
+  `format_description!` only knows component names, no %-codes) lives in
   `yzg_core::fileinfo`.
-- **FS-Auto-Reload:** `gio::FileMonitor::monitor_directory` auf das aktive cwd,
-  installiert in `load_directory` (RAII: alter Monitor droppt bei Tab/Nav-Wechsel).
-  Events → `WorkerMsg::WatchEvent` → 150ms Debounce via `watch_generation`
-  (Event-Sturm-Guard gegen Tar-Extract o. äe.). Filter auf Create/Delete/Move/Renamed,
-  nicht AttributeChanged (sonst chmod jede Frame). Stale-Guard ignoriert WatchEvents
-  anderer Pfade — Rennen bei schneller Tab-/Nav-Wechsel.
-- **Row-Position ohne Introspection:** Kein `widget.property("item")` auf `GtkListItemWidget` —
-  das Item-Property ist in GTK4 intern bis 4.20 (siehe Crash-History 18f4f96/0216006). Statt-
-  dessen: in `factory.connect_bind` wir per `unsafe { row.set_data(KEY, position) }` die
-  Position qdata-mittig verankern, und Click-/Gesture-Handler lesen sie via
-  `unsafe { row.data::<u32>(KEY) }`. Fuer die aktive-vs-Hintergrund-Page wird am
-  `gtk::ListView` ein zusaetzlicher qdata-Tag-speicher gesetzt (PAGE_TAG_KEY "0"/"1").
-- **Smoke-Report**: `yzg-smoke: cwd=…` am Ende des Runs auf stderr. Sämtliche Keys, die
-  UI-Verhalten ändern, sollten sich im Report bemerkbar machen — sonst kann man sie nicht
-  smoketesten. Zeigt u. a. `status=`, `tasks=`/`tasks_running=` und für Inline-Prompts
-  `prompt=` (Art) + `prompt_text=` (Inhalt).
-- **Smoke-Injector-Layout**: Wenn ein Dialog modale Eingabe braucht, muss der Injector
-  die Taste direkt in den Dialog-Handles route (`active_search`, `active_remove` …). Das
-  kombinierte `dialog_open && keyval==Enter`-Pattern funktioniert nur beim Remove-Confirm-
-  Dialog sauber; für die anderen muss `is_active_remove` o.ä. zuerst ausgeschlossen werden.
+- **FS auto-reload:** `gio::FileMonitor::monitor_directory` on the active cwd,
+  installed in `load_directory` (RAII: the old monitor drops on tab/navigation change).
+  Events → `WorkerMsg::WatchEvent` → 150ms debounce via `watch_generation`
+  (event-storm guard against tar extraction, etc.). Filtered on Create/Delete/Move/Renamed,
+  not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
+  from other paths — races on fast tab/navigation changes.
+- **Row position without introspection:** no `widget.property("item")` on `GtkListItemWidget` —
+  the item property is internal in GTK4 up to 4.20 (see crash history 18f4f96/0216006). Instead:
+  in `factory.connect_bind` we anchor the position via qdata using
+  `unsafe { row.set_data(KEY, position) }`, and click/gesture handlers read it via
+  `unsafe { row.data::<u32>(KEY) }`. For the active-vs-background page, an additional
+  qdata tag store is set on the `gtk::ListView` (PAGE_TAG_KEY "0"/"1").
+- **Smoke report**: `yzg-smoke: cwd=…` at the end of the run on stderr. All keys that
+  change UI behavior should show up in the report — otherwise they cannot be
+  smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline
+  prompts `prompt=` (kind) + `prompt_text=` (content).
+- **Smoke injector layout**: if a dialog needs modal input, the injector
+  must route the key directly to the dialog handles (`active_search`, `active_remove` …). The
+  combined `dialog_open && keyval==Enter` pattern only works cleanly for the remove-confirmation
+  dialog; for the others, `is_active_remove` etc. must be ruled out first.
 
-## Borrow-Discipline (wichtig!)
+## Borrow Discipline (important!)
 
-Controller ist `Rc<RefCell<Controller>>`. Dialoge/Async-Callbacks kriegen nur
-`Weak`-Referenzen (`self.myself_weak()`) und `try_borrow_mut()` **niemals `borrow_mut()`**.
-Sonst Risk of RefCell-Panic.
+The controller is `Rc<RefCell<Controller>>`. Dialogs/async callbacks get only
+`Weak` references (`self.myself_weak()`) and `try_borrow_mut()` — **never `borrow_mut()`**.
+Otherwise there is risk of a RefCell panic.
 
-**No-Go:** `handles.dialog.close()` synchron aufrufen, während man bereits `borrow_mut()` hält —
-der `connect_closed`-Callback würde sonst `try_borrow_mut()` fehlschlagen und state hängen
-bleiben (z. B. `open_dialogs -= 1` nie ausgeführt). Workaround: `glib::idle_add_local_once(move
+**No-Go:** calling `handles.dialog.close()` synchronously while already holding `borrow_mut()` —
+otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave state stuck
+(e.g. `open_dialogs -= 1` never executed). Workaround: `glib::idle_add_local_once(move
 || dialog.close())`.
 
-## Async-Deletion-Invasiv-Pattern (Subprocess → UI)
+## Invasive Async Deletion Pattern (Subprocess → UI)
 
-- Subprocess in `std::thread::spawn`, Ergebnis via `sync_channel`/`mpsc`.
-- Poll via `glib::timeout_add_local(20ms)` (keine Closures im Subprocess-Thread auf GTK-Widgets).
-- **Generation-Counter (`Rc<Cell<u64>>`)** als Race-Guard gegen verspätete Antworten nach
-  Query-Wechseln (siehe `open_search_prompt`).
-- **Debounce via `timeout_add_local_once`**: Achtung, diese entfernt die Source nach Feuern
-  automatisch. `SourceId::remove()` auf eine gefeuerte Source-ID **panikt**. Pattern:
-  Shared-Flag (`Rc<Cell<bool>>` `debounce_fired`), das die Closure selbst setzt; nur wenn
-  noch nicht gefeuert, `src.remove()` aufrufen.
+- The subprocess runs in `std::thread::spawn`; the result via `sync_channel`/`mpsc`.
+- Poll via `glib::timeout_add_local(20ms)` (no closures in the subprocess thread on GTK widgets).
+- **Generation counter (`Rc<Cell<u64>>`)** as race guard against late responses after
+  query changes (see `open_search_prompt`).
+- **Debounce via `timeout_add_local_once`**: note, this automatically removes the source after
+  firing. Calling `SourceId::remove()` on a fired source ID **panics**. Pattern:
+  a shared flag (`Rc<Cell<bool>>` `debounce_fired`) that the closure itself sets; only call
+  `src.remove()` if it has not fired yet.
 
-## Git-Konventionen
+## Git Conventions
 
-- Ein Branch pro Feature (`feat/<slug>`), Merge auf `main` **mit `--no-ff`** und nur nach
-  expliziter User-Freigabe. Branch danach löschen.
-- Commits mit Identity-Flag: `git -c user.name="yzg-dev" -c user.email="dev@localhost" commit …`
-  (echte Identität später).
-- Kein `git push`, `git reset --hard`, `git rebase` ohne explizite User-Anfrage.
-- Commit-Messages auf Deutsch (Projektsprache Deutsch), Format: `type: kurz\n\nBody`.
+- One branch per feature (`feat/<slug>`); merge into `main` **with `--no-ff`** and only after
+  explicit user approval. Delete the branch afterwards.
+- Commits with the identity flag: `git -c user.name="yzg-dev" -c user.email="dev@localhost" commit …`
+  (the real identity comes later).
+- No `git push`, `git reset --hard`, `git rebase` without an explicit user request.
+- Commit messages in English, format: `type: short summary\n\nBody`.
 
 ## Tests
 
-Jede Änderung MIT Unit-Tests. UI-Verhalten **immer** zusätzlich durch einen Smoke-Test
-auf stderr verifizieren (`yzg-smoke:`-Zeile). Smoke nur unter `xvfb-run`, keine fremden
-yzg-Prozesse des Users killen.
+Every change WITH unit tests. UI behavior is **always** additionally verified by a smoke test
+on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
+unrelated yzg processes.
 
-Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 190).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 190).
