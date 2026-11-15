@@ -9,7 +9,7 @@ sollten.
 
 ```bash
 cargo build              # dev-Binary
-cargo test --workspace   # ~173 Tests sind der Gate
+cargo test --workspace   # ~190 Tests sind der Gate
 cargo clippy --workspace
 ./target/debug/yzg --path /irgendwo
 
@@ -85,6 +85,21 @@ setzt Auto-Titel zurück.
   Beide laufen als FileOps-Task (`run_compress`/`run_extract`), Reload via
   FS-Watcher + `ReloadDirectory`. Keymap-Aktionen: `compress` →
   `Action::CompressPrompt`, `extract` → `Action::Extract`.
+- **Datei-Infos (`i`):** yzg-eigen (yazi 26.x hat kein fileinfo-Feature, nur
+  `mediainfo` als Open-Action für Medien). `Effect::FileInfo { paths }` mit
+  `focused_paths` (Marks > Visual > Cursor, wie Compress/Remove): **1 Eintrag**
+  → Detail-Dialog (Type, MIME via gio, Mode rwx+oktal inkl. suid/sgid/sticky,
+  Owner/Gruppe via /etc/passwd+group-Parse mit numerischem Fallback,
+  Size bzw. Eintragszählung bei Dir, Modified/Created, Hard links >1, Inode,
+  Pfad; Symlink-Ziel + Target-type/dangling). **>1 Einträge** → gemeinsame
+  Infos (yazi-Parität: `Entries`, `Of which`-Art-Zerlegung, `Total size` nur
+  reguläre Dateien, `Unreadable` bei Fehlern) via `common_rows` (eine
+  `symlink_metadata` pro Pfad, kein Owner-Parse bei vielen Markierungen).
+  Fakten asynchron in der FileOps-Lane (`WorkerMsg::FileInfo { paths, rows }`),
+  Race-Guard auf dem ganzen Pfad-Vektor (Dialog weg/ersetzt → verworfen).
+  Reine Formatierung (`format_mode`, `format_unix_time(_at)` via `time`-Crate —
+  `format_description!` kennt nur Komponentennamen, keine %-Codes) in
+  `yzg_core::fileinfo`.
 - **FS-Auto-Reload:** `gio::FileMonitor::monitor_directory` auf das aktive cwd,
   installiert in `load_directory` (RAII: alter Monitor droppt bei Tab/Nav-Wechsel).
   Events → `WorkerMsg::WatchEvent` → 150ms Debounce via `watch_generation`
@@ -143,4 +158,4 @@ Jede Änderung MIT Unit-Tests. UI-Verhalten **immer** zusätzlich durch einen Sm
 auf stderr verifizieren (`yzg-smoke:`-Zeile). Smoke nur unter `xvfb-run`, keine fremden
 yzg-Prozesse des Users killen.
 
-Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 173).
+Test-Suite-Gate: `cargo test --workspace` muss **vor Merge** auf ~140+ laufen (aktuell 190).
