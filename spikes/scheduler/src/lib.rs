@@ -1,10 +1,10 @@
-//! Scheduler-Spike: reservierte Worker-Lanes, Prioritäten und kooperativer
-//! Abbruch für Dateioperationen, Listing und Preview.
+//! Scheduler spike: reserved worker lanes, priorities, and cooperative
+//! cancellation for file operations, listing, and preview.
 //!
-//! Der Spike modelliert Arbeit als Folgen nicht-unterbrechbarer Chunks. Das
-//! entspricht dem Produkt: Ein Decode-/Copy-Chunk läuft zu Ende, danach wird
-//! das Abbruchsignal geprüft. So lässt sich messen, wie teuer Abbruch in
-//! Abhängigkeit von der Chunk-Größe ist.
+//! The spike models work as sequences of non-preemptible chunks. This
+//! matches the product: a decode/copy chunk runs to completion, after which
+//! the cancellation signal is checked. This makes it possible to measure
+//! how expensive cancellation is as a function of chunk size.
 
 pub mod job;
 pub mod observe;

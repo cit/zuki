@@ -1,4 +1,4 @@
-//! Verhaltenstests für Priorität, FIFO, Abbruch und Lane-Isolation.
+//! Behavior tests for priority, FIFO, cancellation and lane isolation.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ fn work(total_ms: u64) -> impl FnOnce(&CancelToken) -> bool + Send + 'static {
     }
 }
 
-/// Sammelt Ereignisse im Hintergrund, damit der Kanal nicht vollläuft.
+/// Collects events in the background so the channel does not fill up.
 struct Events {
     rx: std::sync::mpsc::Receiver<yzg_scheduler::Event>,
     started: Vec<(yzg_scheduler::JobId, Instant)>,
@@ -73,7 +73,7 @@ fn all_lane_indices_are_stable() {
 fn higher_priority_wins_within_a_lane() {
     let (scheduler, mut events) = one_lane();
 
-    // Gate blockiert den einzigen Worker, damit alle folgenden Jobs warten.
+    // The gate blocks the only worker, so all following jobs wait.
     let gate = scheduler.submit(Lane::FileOps, Priority::User, work(100));
     events.wait_started(&gate);
 
@@ -84,7 +84,7 @@ fn higher_priority_wins_within_a_lane() {
 
     assert!(
         high_start < low_start,
-        "User-Job muss vor Preview starten (high={high_start:?}, low={low_start:?})"
+        "User job must start before preview (high={high_start:?}, low={low_start:?})"
     );
 }
 
@@ -101,10 +101,7 @@ fn fifo_is_preserved_without_priorities() {
     let first_start = events.wait_started(&first);
     let second_start = events.wait_started(&second);
 
-    assert!(
-        first_start < second_start,
-        "FIFO muss die Reihenfolge halten"
-    );
+    assert!(first_start < second_start, "FIFO must preserve the order");
 }
 
 #[test]
@@ -131,7 +128,7 @@ fn queued_job_is_removed_and_never_runs() {
         }
     }
 
-    assert!(!started_victim, "abgebrochener Job darf nicht starten");
+    assert!(!started_victim, "aborted job must not start");
 }
 
 #[test]
@@ -157,17 +154,17 @@ fn running_job_stops_at_the_next_chunk_boundary() {
         }
     }
 
-    let (at, outcome) = finished.expect("Job muss ein Endereignis liefern");
+    let (at, outcome) = finished.expect("job must deliver a finish event");
     assert_eq!(outcome, yzg_scheduler::Outcome::Cancelled);
     let latency = at.duration_since(cancelled_at).as_secs_f64() * 1000.0;
-    assert!(latency < 250.0, "Abbruch dauerte {latency:.1} ms");
+    assert!(latency < 250.0, "cancellation took {latency:.1} ms");
 }
 
 #[test]
 fn dedicated_lanes_isolate_user_operations_from_a_preview_storm() {
     let (scheduler, rx) = Scheduler::new(&LaneConfig::uniform(1), true);
 
-    // Preview-Lane mit langen Jobs sättigen.
+    // Saturate the preview lane with long jobs.
     for _ in 0..4 {
         scheduler.submit(Lane::Preview, Priority::Preview, work(200));
     }
@@ -188,10 +185,10 @@ fn dedicated_lanes_isolate_user_operations_from_a_preview_storm() {
         }
     }
 
-    assert!(finished, "User-Job muss enden");
+    assert!(finished, "user job must finish");
     let latency = submitted.elapsed().as_secs_f64() * 1000.0;
     assert!(
         latency < 150.0,
-        "User-Job wartete {latency:.1} ms auf die Preview-Lane"
+        "user job waited {latency:.1} ms on the preview lane"
     );
 }

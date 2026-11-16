@@ -1,9 +1,9 @@
-//! Thread-Pool mit reservierten Lanes, Prioritäts-Queue und Abbruch.
+//! Thread pool with reserved lanes, a priority queue, and cancellation.
 //!
-//! Jede Lane hat eigene Worker-Threads. Damit kann eine Preview-Flut die
-//! Dateioperationen nicht verdrängen, selbst wenn die Preview-Lane voll ist.
-//! Innerhalb einer Lane gewinnt die höhere Priorität; bei Gleichstand gilt
-//! FIFO (Submission-Reihenfolge).
+//! Each lane has its own worker threads. This way a preview flood cannot
+//! crowd out file operations, even when the preview lane is full.
+//! Within a lane the higher priority wins; on a tie, FIFO
+//! (submission order) applies.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,14 +16,14 @@ use crate::job::{CancelToken, Event, JobId, Outcome, Priority};
 
 type WorkUnit = Box<dyn FnOnce(&CancelToken) -> bool + Send + 'static>;
 
-/// Ergebnis eines `cancel()`-Aufrufs.
+/// Result of a `cancel()` call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CancelKind {
-    /// Der Job wartete noch und wurde aus der Queue entfernt.
+    /// The job was still queued and was removed from the queue.
     Queued,
-    /// Der Job lief; das Signal wird am nächsten Chunk-Rand wirksam.
+    /// The job was running; the signal takes effect at the next chunk boundary.
     Running,
-    /// Der Job war bereits beendet.
+    /// The job had already finished.
     Finished,
 }
 
@@ -86,7 +86,7 @@ impl Lane {
     }
 }
 
-/// Handle auf einen eingereichten Job.
+/// Handle to a submitted job.
 #[derive(Clone)]
 pub struct JobHandle {
     id: JobId,
@@ -108,15 +108,15 @@ impl JobHandle {
         &self.token
     }
 
-    /// Bricht den Job ab. Wartende Jobs werden sofort aus der Queue entfernt,
-    /// laufende Jobs stoppen am nächsten Chunk-Rand.
+    /// Cancels the job. Waiting jobs are removed from the queue immediately;
+    /// running jobs stop at the next chunk boundary.
     pub fn cancel(&self) -> CancelKind {
         self.token.cancel();
         self.lane.cancel(self.id)
     }
 }
 
-/// Fester Pool aus `pool_sizes.len()` Lanes mit je eigener Worker-Zahl.
+/// Fixed pool of `pool_sizes.len()` lanes, each with its own worker count.
 pub struct Scheduler {
     lanes: Vec<Arc<Lane>>,
     handles: Option<Vec<JoinHandle<()>>>,
@@ -125,14 +125,14 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    /// `pool_sizes[i]` ist die Worker-Zahl der Lane `i`.
+    /// `pool_sizes[i]` is the worker count of lane `i`.
     ///
-    /// `prioritize = false` schaltet auf reines FIFO um, um den Nutzen der
-    /// Priorisierung messbar zu machen.
+    /// `prioritize = false` switches to pure FIFO to make the benefit of
+    /// prioritization measurable.
     pub fn new(pool_sizes: &[usize], prioritize: bool) -> (Self, Receiver<Event>) {
         assert!(
             !pool_sizes.is_empty() && pool_sizes.iter().all(|&size| size > 0),
-            "jede Lane braucht mindestens einen Worker"
+            "every lane needs at least one worker"
         );
 
         let (tx, rx) = mpsc::channel();
@@ -169,8 +169,8 @@ impl Scheduler {
         self.prioritize
     }
 
-    /// Reicht einen Job in Lane `pool` ein. `work` liefert `true`, wenn alle
-    /// Chunks regulär beendet wurden.
+    /// Submits a job to lane `pool`. `work` returns `true` when all
+    /// chunks have finished normally.
     pub fn submit<F>(&self, pool: usize, priority: Priority, work: F) -> JobHandle
     where
         F: FnOnce(&CancelToken) -> bool + Send + 'static,
@@ -248,7 +248,7 @@ fn worker(lane: Arc<Lane>) {
     }
 }
 
-/// Wählt den nächsten Job: höchste Priorität, bei Gleichstand kleinste Sequenz.
+/// Picks the next job: highest priority, on a tie the smallest sequence.
 fn pick(queue: &[QueuedJob], prioritize: bool) -> Option<usize> {
     queue
         .iter()

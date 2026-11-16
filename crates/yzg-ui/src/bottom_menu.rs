@@ -1,7 +1,7 @@
-//! Wiederverwendbares Overlay-Menü am unteren Fensterrand.
+//! Reusable overlay menu at the bottom window edge.
 //!
-//! Aktuell zeigt es die Which-Key-Fortsetzungen einer Tastenfolge. Spätere
-//! Overlays (Command Palette, Kontextaktionen) können dieselbe Fläche nutzen.
+//! Currently it shows the Which-Key continuations of a key sequence. Later
+//! overlays (command palette, context actions) can use the same area.
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -61,8 +61,8 @@ impl BottomMenu {
         &self.revealer
     }
 
-    /// Ersetzt den Inhalt und blendet das Menü ein. `entries` sind
-    /// `(Taste, Beschreibung)`-Paare.
+    /// Replaces the content and blends the menu in. `entries` are
+    /// `(key, description)` pairs.
     pub(crate) fn show(&self, title: &str, entries: &[(String, String)]) {
         self.title.set_text(title);
         while let Some(child) = self.list.first_child() {

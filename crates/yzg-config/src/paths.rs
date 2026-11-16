@@ -1,13 +1,13 @@
-//! XDG-Pfade für `yazi-gtk` und den Import aus `yazi`.
+//! XDG paths for `yazi-gtk` and the import from `yazi`.
 
 use std::env;
 use std::path::{Path, PathBuf};
 
-/// Aufgelöste Konfigurationspfade.
+/// Resolved configuration paths.
 ///
-/// `config_dir` ist `$XDG_CONFIG_HOME/yazi-gtk` (Fallback
-/// `~/.config/yazi-gtk`). `yazi_dir` ist der optional importierte
-/// Yazi-Konfigurationsordner.
+/// `config_dir` is `$XDG_CONFIG_HOME/yazi-gtk` (fallback
+/// `~/.config/yazi-gtk`). `yazi_dir` is the optionally imported
+/// Yazi configuration folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigPaths {
     pub config_dir: PathBuf,
@@ -15,12 +15,12 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// Ermittelt die Pfade aus der Umgebung.
+    /// Determines the paths from the environment.
     pub fn discover() -> Self {
         Self::from_env(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))
     }
 
-    /// Testbare Variante ohne direkten Umgebungszugriff.
+    /// Testable variant without direct environment access.
     pub fn from_env(
         xdg_config_home: Option<impl AsRef<std::ffi::OsStr>>,
         home: Option<impl AsRef<std::ffi::OsStr>>,
@@ -37,17 +37,17 @@ impl ConfigPaths {
         }
     }
 
-    /// Eigene Keymap-Datei (`keymap.toml`).
+    /// Own keymap file (`keymap.toml`).
     pub fn keymap_file(&self) -> PathBuf {
         self.config_dir.join("keymap.toml")
     }
 
-    /// Zu importierende Yazi-Keymap, falls vorhanden.
+    /// Yazi keymap to import, if present.
     pub fn yazi_keymap_file(&self) -> PathBuf {
         self.yazi_dir.join("keymap.toml")
     }
 
-    /// `true`, wenn `path` innerhalb des Konfigurationsordners liegt.
+    /// `true` if `path` is inside the configuration folder.
     pub fn contains(&self, path: &Path) -> bool {
         path.starts_with(&self.config_dir)
     }

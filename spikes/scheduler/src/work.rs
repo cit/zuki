@@ -1,14 +1,14 @@
-//! Simulation nicht-unterbrechbarer Arbeits-Chunks.
+//! Simulation of non-preemptible work chunks.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::job::CancelToken;
 
-/// Führt `chunks` Arbeitsstücke à `chunk` aus.
+/// Executes `chunks` work pieces of `chunk` each.
 ///
-/// Zwischen den Chunks wird das Abbruchsignal geprüft. Rückgabe ist `false`,
-/// sobald der Job abgebrochen wurde.
+/// Between chunks the cancellation signal is checked. The return value is
+/// `false` once the job has been cancelled.
 pub fn simulate(chunks: u32, chunk: Duration, spin: bool, token: &CancelToken) -> bool {
     for _ in 0..chunks {
         if token.is_cancelled() {
@@ -25,7 +25,7 @@ pub fn simulate(chunks: u32, chunk: Duration, spin: bool, token: &CancelToken) -
     !token.is_cancelled()
 }
 
-/// Belegt die CPU für die angegebene Dauer (Modell für echte Decode-Arbeit).
+/// Occupies the CPU for the given duration (model for real decode work).
 fn spin_for(duration: Duration) {
     let started = Instant::now();
     while started.elapsed() < duration {

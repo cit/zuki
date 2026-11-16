@@ -1,4 +1,4 @@
-//! Aktionen und ihre Argumente, inklusive quoting-sicherer Tokenisierung.
+//! Actions and their arguments, including quoting-safe tokenization.
 
 use std::fmt;
 
@@ -6,9 +6,9 @@ use std::fmt;
 pub struct Action {
     pub name: String,
     pub args: Vec<String>,
-    /// Unverarbeitete run-Zeile (wie in der Config geschrieben).
-    /// Notwendig für `spawn`: Die Tokenisierung entquott Argumente,
-    /// aber die Shell braucht das Original (Quote, `$VARS`, …) 1:1.
+    /// Unprocessed run line (as written in the config).
+    /// Necessary for `spawn`: the tokenization unquotes arguments,
+    /// but the shell needs the original (quotes, `$VARS`, …) 1:1.
     pub raw: String,
 }
 

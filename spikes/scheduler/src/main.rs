@@ -1,4 +1,4 @@
-//! CLI für den Scheduler-Spike.
+//! CLI for the scheduler spike.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -28,12 +28,12 @@ fn main() -> ExitCode {
             for result in &results {
                 if result.missing > 0 {
                     eprintln!(
-                        "Warnung: {} Jobs ohne Endereignis in '{}'",
+                        "Warning: {} jobs without a terminal event in '{}'",
                         result.missing, result.label
                     );
                 }
             }
-            eprintln!("Gesamtdauer: {:.1} s", started.elapsed().as_secs_f64());
+            eprintln!("Total time: {:.1} s", started.elapsed().as_secs_f64());
         }
         "cancel" => {
             print_config(&config);
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
             println!("\n{}", cancel_table(&rows));
             if let Some(summary) = queued_cancel(repeats) {
                 println!(
-                    "\nWartender Job entfernt: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms (n={})",
+                    "\nQueued job removed: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms (n={})",
                     summary.p50, summary.p99, summary.max, summary.count
                 );
             }
@@ -50,26 +50,26 @@ fn main() -> ExitCode {
             print_config(&config);
             let started = std::time::Instant::now();
             let results = run_matrix(&config);
-            println!("\n## Preview-Sturm\n\n{}", storm_table(&results));
+            println!("\n## Preview storm\n\n{}", storm_table(&results));
             let rows = cancel_granularity(repeats);
             println!(
-                "\n## Abbruch-Latenz nach Chunk-Größe\n\n{}",
+                "\n## Cancellation latency by chunk size\n\n{}",
                 cancel_table(&rows)
             );
             if let Some(summary) = queued_cancel(repeats) {
                 println!(
-                    "\n## Wartender Job\n\nEntfernen aus der Queue: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms (n={})\n",
+                    "\n## Queued job\n\nRemoval from the queue: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms (n={})\n",
                     summary.p50, summary.p99, summary.max, summary.count
                 );
             }
             if results.iter().any(|result| result.missing > 0) {
-                eprintln!("Warnung: mindestens ein Job ohne Endereignis");
+                eprintln!("Warning: at least one job without a terminal event");
             }
-            eprintln!("Gesamtdauer: {:.1} s", started.elapsed().as_secs_f64());
+            eprintln!("Total time: {:.1} s", started.elapsed().as_secs_f64());
         }
         "help" | "--help" | "-h" => usage(),
         other => {
-            eprintln!("Unbekannter Befehl: {other}\n");
+            eprintln!("Unknown command: {other}\n");
             usage();
             return ExitCode::FAILURE;
         }
@@ -80,25 +80,25 @@ fn main() -> ExitCode {
 
 fn usage() {
     println!(
-        r#"scheduler-spike <storm|cancel|all> [Optionen]
+        r#"scheduler-spike <storm|cancel|all> [options]
 
-  storm   Messmatrix: dedizierte vs. geteilte Lanes, Priorität, Abbruch
-  cancel  Abbruch-Latenz eines laufenden und eines wartenden Jobs
-  all     beides (Default)
+  storm   benchmark matrix: dedicated vs. shared lanes, priority, cancellation
+  cancel  cancellation latency of a running and a queued job
+  all     both (default)
 
-Optionen:
-  --hovers N             Anzahl Hover-Anfragen (Default: 120)
-  --hover-ms N           Abstand der Hover-Anfragen (Default: 10)
-  --preview-ms N         Arbeit je Preview (Default: 40)
-  --user-ms N            Arbeit je Dateioperation (Default: 8)
-  --user-every-ms N      Abstand der Dateioperationen (Default: 25)
-  --listing-ms N         Arbeit des Listing-Jobs (Default: 60)
-  --chunk-ms N           nicht-unterbrechbare Arbeitseinheit (Default: 4)
-  --preview-workers N    Worker der Preview-Lane (Default: 2)
-  --file-workers N       Worker der Datei-Lane (Default: 2)
-  --listing-workers N    Worker der Listing-Lane (Default: 1)
-  --repeats N            Wiederholungen der Abbruch-Messung (Default: 5)
-  --spin                 CPU belegen statt schlafen (CPU-Konkurrenz)
+Options:
+  --hovers N             number of hover requests (default: 120)
+  --hover-ms N           distance between hover requests (default: 10)
+  --preview-ms N         work per preview (default: 40)
+  --user-ms N            work per file operation (default: 8)
+  --user-every-ms N      distance between file operations (default: 25)
+  --listing-ms N         work of the listing job (default: 60)
+  --chunk-ms N           non-preemptible work unit (default: 4)
+  --preview-workers N    workers of the preview lane (default: 2)
+  --file-workers N       workers of the file lane (default: 2)
+  --listing-workers N    workers of the listing lane (default: 1)
+  --repeats N            repetitions of the cancellation measurement (default: 5)
+  --spin                 occupy the CPU instead of sleeping (CPU contention)
 "#
     );
 }
@@ -115,12 +115,12 @@ fn parse_options(
             index += 1;
             args.get(index)
                 .cloned()
-                .ok_or_else(|| format!("{name} erwartet einen Wert"))
+                .ok_or_else(|| format!("{name} expects a value"))
         };
         let mut number = |name: &str| -> Result<u64, String> {
             let raw = value(name)?;
             raw.parse()
-                .map_err(|_| format!("{name}: ungültige Zahl '{raw}'"))
+                .map_err(|_| format!("{name}: invalid number '{raw}'"))
         };
 
         match option.as_str() {
@@ -138,25 +138,25 @@ fn parse_options(
             "--listing-workers" => config.listing_workers = number("--listing-workers")? as usize,
             "--repeats" => *repeats = number("--repeats")? as usize,
             "--spin" => config.spin = true,
-            other => return Err(format!("Unbekannte Option: {other}")),
+            other => return Err(format!("Unknown option: {other}")),
         }
         index += 1;
     }
 
     if config.hovers == 0 || config.preview_workers == 0 || config.file_workers == 0 {
-        return Err("hovers und Worker-Zahlen müssen > 0 sein".into());
+        return Err("hovers and worker counts must be > 0".into());
     }
     if config.chunk.is_zero() || config.hover_interval.is_zero() {
-        return Err("chunk-ms und hover-ms müssen > 0 sein".into());
+        return Err("chunk-ms and hover-ms must be > 0".into());
     }
     if *repeats == 0 {
-        return Err("repeats muss > 0 sein".into());
+        return Err("repeats must be > 0".into());
     }
     Ok(())
 }
 
 fn print_config(config: &StormConfig) {
-    println!("# Scheduler-Spike");
+    println!("# Scheduler spike");
     println!(
         "hovers={} hover_ms={} preview_ms={} user_ms={} user_every_ms={} listing_ms={} chunk_ms={} workers(preview/file/listing)={}/{}/{} spin={}",
         config.hovers,

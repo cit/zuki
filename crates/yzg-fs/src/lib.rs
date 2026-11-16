@@ -1,7 +1,7 @@
-//! Dateisystem-Zugriffe für das Listing und File-Ops.
+//! Filesystem access for the listing and file ops.
 //!
-//! Dieser Layer macht synchrones I/O und läuft ausschließlich in der
-//! Listing-/FileOps-Lane des Schedulers, nie auf dem GTK-Hauptthread.
+//! This layer does synchronous I/O and only runs in the
+//! listing/file ops lane of the scheduler, never on the GTK main thread.
 
 pub mod archive;
 pub mod fileinfo;
@@ -49,7 +49,7 @@ pub enum FsError {
     NotADirectory(PathBuf),
 }
 
-/// Fehler bei Copy/Move/Rename/Create; gibt Quelle/Ziel als Kontext an.
+/// Error for copy/move/rename/create; provides source/target as context.
 #[derive(Debug, thiserror::Error)]
 pub enum OpError {
     #[error("io: {0}")]
@@ -77,16 +77,16 @@ impl Default for ListingOptions {
     }
 }
 
-/// Letztes Zwischenergebnis vor dem vollständigen Ende. Wird gesendet,
-/// sobald mindestens ein Batch von `LISTING_BATCH` Einträgen aufgehäuft ist.
+/// Last intermediate result before the complete end. Sent once at
+/// least one batch of `LISTING_BATCH` entries has accumulated.
 pub const LISTING_BATCH: usize = 300;
 
-/// Liest ein Verzeichnis und sendet Sortierfertige Batches an `send`.
+/// Reads a directory and sends sort-ready batches to `send`.
 ///
-/// Erste Einträge landen sofort in der UI, der Rest folgt inkrementell.
-/// Die Anwendung der Sortierung passiert nach dem letzten Batch, sofern
-/// sortiert werden muss. Aufrufe erhalten `done=true` erst beim letzten
-/// (sortierten) Gesamtergebnis.
+/// First entries land in the UI immediately, the rest follows incrementally.
+/// The application of the sorting happens after the last batch, provided
+/// sorting is needed. Calls receive `done=true` only with the last
+/// (sorted) complete result.
 pub fn read_directory_incremental(
     path: &Path,
     options: &ListingOptions,
@@ -108,8 +108,8 @@ pub fn read_directory_incremental(
         }
     }
 
-    // Restbatch oder Gesamtinhalt unterhalb der Batch-Schwelle zuerst
-    // unsortiert senden, damit das UI nicht auf die Sortierung warten muss.
+    // Remainder batch or total content below the batch threshold is sent
+    // unsorted first, so the UI does not have to wait for the sorting.
     if !entries.is_empty() {
         send(entries.clone(), false);
     }
@@ -150,8 +150,8 @@ fn build_entry(entry: &fs::DirEntry, show_hidden: bool) -> Option<FsEntry> {
     })
 }
 
-/// Sortiert den Rest: Verzeichnisse immer vor Dateien, danach richtet sich
-/// alles nach `SortBy` und `SortOrder`.
+/// Sorts the rest: directories always before files, then everything
+/// is based on `SortBy` and `SortOrder`.
 fn sort_entries(entries: &mut [FsEntry], options: &ListingOptions) {
     let descending = options.sort_order.is_descending();
     entries.sort_by(|a, b| {
@@ -204,7 +204,7 @@ fn mtime_cmp(a: &FsEntry, b: &FsEntry) -> std::cmp::Ordering {
     }
 }
 
-/// Synchrone Variante: Ergebnis ist sofort sortiert (alles auf einmal).
+/// Synchronous variant: the result is sorted immediately (all at once).
 pub fn read_directory(path: &Path, options: &ListingOptions) -> Result<Vec<FsEntry>, FsError> {
     let metadata = fs::metadata(path)?;
     if !metadata.is_dir() {
@@ -222,7 +222,7 @@ pub fn read_directory(path: &Path, options: &ListingOptions) -> Result<Vec<FsEnt
     Ok(entries)
 }
 
-/// Formatiert eine Byte-Größe kompakt (z. B. `1.4 MiB`).
+/// Formats a byte size compactly (e.g. `1.4 MiB`).
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
@@ -238,11 +238,11 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Kopiert eine Datei oder rekursiv ein Verzeichnis.
+/// Copies a file or a directory recursively.
 ///
-/// Der Zielname wird aus der Quelle abgeleitet; `dst` ist das Zielverzeichnis.
-/// `force = true` überschreibt bestehende Ziele, `false` bricht mit
-/// [`OpError::TargetExists`] ab.
+/// The target name is derived from the source; `dst` is the target directory.
+/// `force = true` overwrites existing targets, `false` aborts with
+/// [`OpError::TargetExists`].
 pub fn copy_tree(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, OpError> {
     let name = src
         .file_name()
@@ -291,8 +291,8 @@ pub fn copy_tree(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, OpE
 fn copy_dir(src: &Path, dst: &Path, force: bool) -> Result<(), OpError> {
     if dst.exists() {
         if force {
-            // Überschreiben: wir verschmelzen statt zu löschen, damit
-            // nicht-betroffene Dateien im Ziel erhalten bleiben.
+            // Overwrite: we merge instead of deleting, so that
+            // unaffected files in the target are preserved.
         } else {
             return Err(OpError::TargetExists(dst.to_path_buf()));
         }
@@ -307,8 +307,8 @@ fn copy_dir(src: &Path, dst: &Path, force: bool) -> Result<(), OpError> {
     Ok(())
 }
 
-/// Verschiebt (renamed) eine Datei/ein Verzeichnis; fällt bei
-/// Dateisystemgrenzen auf Copy+Delete zurück (EXDEV).
+/// Moves (renames) a file/a directory; falls back to
+/// copy+delete at filesystem boundaries (EXDEV).
 pub fn move_entry(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, OpError> {
     let name = src
         .file_name()
@@ -318,14 +318,14 @@ pub fn move_entry(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, Op
         return Err(OpError::TargetExists(target));
     }
     if target.exists() {
-        // Hartes Überschreiben: altes Ziel zuerst entfernen, sonst schlägt
-        // rename(2) bei nicht-leeren Verzeichnissen fehl.
+        // Hard overwrite: remove the old target first, otherwise
+        // rename(2) fails on non-empty directories.
         remove_entry(&target)?;
     }
     match fs::rename(src, &target) {
         Ok(()) => Ok(target),
         Err(error) if error.raw_os_error() == Some(18) => {
-            // EXDEV: Gerät überschritten — Copy + Delete.
+            // EXDEV: device exceeded — copy + delete.
             let made = copy_tree(src, dst_dir, force)?;
             remove_entry(src)?;
             Ok(made)
@@ -334,7 +334,7 @@ pub fn move_entry(src: &Path, dst_dir: &Path, force: bool) -> Result<PathBuf, Op
     }
 }
 
-/// Entfernt eine Datei oder rekursiv ein Verzeichnis (permanent).
+/// Removes a file or a directory recursively (permanently).
 pub fn remove_entry(path: &Path) -> Result<(), OpError> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.is_dir() {
@@ -345,7 +345,7 @@ pub fn remove_entry(path: &Path) -> Result<(), OpError> {
     Ok(())
 }
 
-/// Benennt `from` in den absoluten Pfad `to` um.
+/// Renames `from` to the absolute path `to`.
 pub fn rename_entry(from: &Path, to: &Path, force: bool) -> Result<(), OpError> {
     if to.exists() && !force {
         return Err(OpError::TargetExists(to.to_path_buf()));
@@ -357,8 +357,8 @@ pub fn rename_entry(from: &Path, to: &Path, force: bool) -> Result<(), OpError> 
     Ok(())
 }
 
-/// Legt eine Datei (mit Elternverzeichnissen) oder ein Verzeichnis an.
-/// `is_dir` unterscheidet beide Fälle; bei vorhandener Datei no-op.
+/// Creates a file (with parent directories) or a directory.
+/// `is_dir` distinguishes both cases; no-op for an existing file.
 pub fn create_entry(path: &Path, is_dir: bool) -> Result<(), OpError> {
     if is_dir {
         fs::create_dir_all(path)?;
@@ -369,7 +369,7 @@ pub fn create_entry(path: &Path, is_dir: bool) -> Result<(), OpError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        // Touch-artig: neue leere Datei, nicht-truncierend.
+        // Touch-like: a new empty file, non-truncating.
         fs::File::create_new(path)?;
     }
     Ok(())
@@ -505,7 +505,7 @@ mod tests {
             });
         })
         .unwrap();
-        // Mindestens ein Zwischenbatch plus sortiertes Finale.
+        // At least one intermediate batch plus a sorted final result.
         assert!(sizes.len() >= 2);
         assert_eq!(*sizes.last().unwrap(), (LISTING_BATCH * 2 + 10) * 10_000);
     }
@@ -528,7 +528,7 @@ mod tests {
             "hello"
         );
 
-        // Ohne force wird ein Konflikt per "_N"-Suffix umbenannt.
+        // Without force, a conflict is renamed via a "_N" suffix.
         let renamed = copy_tree(&sub, &target_root.0, false).unwrap();
         assert_eq!(renamed, target_root.0.join("sub_1"));
         assert_eq!(fs::read_to_string(renamed.join("a.txt")).unwrap(), "hello");
@@ -543,17 +543,17 @@ mod tests {
         let dst_file = dst_root.0.join("file.txt");
         std::fs::write(&dst_file, "old").unwrap();
 
-        // Konflikt ohne force: neuer Name file_1.txt.
+        // Conflict without force: new name file_1.txt.
         let new_path = copy_tree(&src_file, &dst_root.0, false).unwrap();
         assert_eq!(
             new_path.file_name().unwrap().to_string_lossy(),
             "file_1.txt"
         );
         assert_eq!(std::fs::read_to_string(&new_path).unwrap(), "data");
-        // Das ursprüngliche Ziel bleibt unberührt.
+        // The original target is left untouched.
         assert_eq!(std::fs::read_to_string(&dst_file).unwrap(), "old");
 
-        // Nochmaliges Einfügen zählt hoch: file_2.txt.
+        // Inserting again counts up: file_2.txt.
         let again = copy_tree(&src_file, &dst_root.0, false).unwrap();
         assert_eq!(again.file_name().unwrap().to_string_lossy(), "file_2.txt");
     }
@@ -580,12 +580,12 @@ mod tests {
         fs::write(&src, "old").unwrap();
         fs::write(&dst, "new").unwrap();
 
-        // Ohne force: Fehler, kein Verlust des Ziels.
+        // Without force: error, no loss of the target.
         let result = rename_entry(&src, &dst, false).unwrap_err();
         assert!(matches!(result, OpError::TargetExists(_)));
         assert_eq!(fs::read_to_string(&dst).unwrap(), "new");
 
-        // Mit force wird ersetzt.
+        // With force it is replaced.
         rename_entry(&src, &dst, true).unwrap();
         assert!(!src.exists());
         assert_eq!(fs::read_to_string(&dst).unwrap(), "old");
@@ -599,7 +599,7 @@ mod tests {
         assert!(file.exists());
         assert!(file.is_file());
 
-        // Doppelt anlegen ohne force schlägt fehl.
+        // Creating twice without force fails.
         assert!(create_entry(&file, false).is_err());
 
         let dir = root.0.join("sub").join("nested");

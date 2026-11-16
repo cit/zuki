@@ -1,4 +1,4 @@
-//! Verhaltenstests für Priorität, FIFO, Abbruch und Lane-Isolation.
+//! Behavior tests for priority, FIFO, cancellation, and lane isolation.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ fn higher_priority_wins_within_a_lane() {
     let (scheduler, rx) = Scheduler::new(&[1], true);
     let mut collector = Collector::new(rx);
 
-    // Gate blockiert den einzigen Worker, damit alle folgenden Jobs warten.
+    // The gate blocks the only worker so that all following jobs wait.
     let gate = scheduler.submit(0, Priority::User, work(80));
     collector.track(&gate);
     thread::sleep(Duration::from_millis(20));
@@ -39,7 +39,7 @@ fn higher_priority_wins_within_a_lane() {
     let high_start = collector.get(high.id()).unwrap().started.unwrap();
     assert!(
         high_start < low_start,
-        "User-Job muss vor Preview starten (high={high_start:?}, low={low_start:?})"
+        "User job must start before preview (high={high_start:?}, low={low_start:?})"
     );
 }
 
@@ -63,7 +63,7 @@ fn fifo_is_preserved_without_priorities() {
     let second_start = collector.get(second.id()).unwrap().started.unwrap();
     assert!(
         first_start < second_start,
-        "FIFO muss die Reihenfolge halten"
+        "FIFO must preserve the order"
     );
 }
 
@@ -84,7 +84,7 @@ fn queued_job_is_removed_and_never_runs() {
     let observation = collector.get(victim.id()).unwrap();
     assert!(
         observation.started.is_none(),
-        "abgebrochener Job darf nicht starten"
+        "a cancelled job must not start"
     );
     assert!(observation.queued_cancelled.is_some());
 }
@@ -105,10 +105,10 @@ fn running_job_stops_at_the_next_chunk_boundary() {
     let observation = collector.get(handle.id()).unwrap();
     let (finished_at, outcome) = observation
         .terminal
-        .expect("Job muss ein Endereignis liefern");
+        .expect("job must deliver a terminal event");
     assert_eq!(outcome, Outcome::Cancelled);
     let latency = millis(finished_at.duration_since(cancelled_at));
-    assert!(latency < 250.0, "Abbruch dauerte {latency:.1} ms");
+    assert!(latency < 250.0, "cancellation took {latency:.1} ms");
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn dedicated_lanes_isolate_user_operations_from_a_preview_storm() {
     let (scheduler, rx) = Scheduler::new(&[1, 1], true);
     let mut collector = Collector::new(rx);
 
-    // Preview-Lane mit vier langen Jobs sättigen.
+    // Saturate the preview lane with four long jobs.
     let mut previews = Vec::new();
     for _ in 0..4 {
         let handle = scheduler.submit(0, Priority::Preview, work(200));
@@ -129,11 +129,11 @@ fn dedicated_lanes_isolate_user_operations_from_a_preview_storm() {
     collector.drain_until(5, Duration::from_secs(5));
 
     let observation = collector.get(user.id()).unwrap();
-    let finished = observation.finished_at().expect("User-Job muss enden");
+    let finished = observation.finished_at().expect("User job must end");
     let latency = millis(finished.duration_since(observation.submitted));
     assert!(
         latency < 150.0,
-        "User-Job wartete {latency:.1} ms auf die Preview-Lane"
+        "User job waited {latency:.1} ms on the preview lane"
     );
 }
 
@@ -156,15 +156,15 @@ fn storm_with_cancellation_reports_all_jobs() {
         },
     );
 
-    assert_eq!(result.missing, 0, "alle Jobs brauchen ein Endereignis");
+    assert_eq!(result.missing, 0, "every job needs a terminal event");
     assert_eq!(
         result.preview_completed + result.preview_cancelled,
         result.preview_submitted
     );
-    assert!(result.preview_cancelled > 0, "Sturm muss Jobs verwerfen");
+    assert!(result.preview_cancelled > 0, "the storm must discard jobs");
     assert!(
         result.cancel_ack.is_some(),
-        "Abbruch-Latenz muss messbar sein"
+        "cancellation latency must be measurable"
     );
 }
 
@@ -174,16 +174,16 @@ fn cancel_granularity_grows_with_chunk_size() {
     assert_eq!(rows.len(), 4);
     assert!(
         rows.last().unwrap().ack.p50 > rows.first().unwrap().ack.p50,
-        "größere Chunks müssen die Abbruch-Latenz erhöhen"
+        "larger chunks must increase cancellation latency"
     );
 }
 
 #[test]
 fn queued_cancel_is_immediate() {
-    let summary = queued_cancel(3).expect("Messwerte");
+    let summary = queued_cancel(3).expect("measurements");
     assert!(
         summary.max < 50.0,
-        "Queue-Entfernung dauerte bis zu {:.3} ms",
+        "queue removal took up to {:.3} ms",
         summary.max
     );
 }

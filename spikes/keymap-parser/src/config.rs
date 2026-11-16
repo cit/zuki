@@ -1,4 +1,4 @@
-//! Laden, Zusammenführen und Auflösen von Yazi-Keymaps.
+//! Loading, merging, and resolving Yazi keymaps.
 
 use crate::action::{Action, ActionParseError};
 use crate::key::{KeyEvent, KeyParseError, format_chord, parse_key};
@@ -168,14 +168,14 @@ impl Binding {
             .join("; ")
     }
 
-    /// `noop` dient in Yazi zum Entbinden einer Taste und wird nicht behalten.
+    /// In Yazi, `noop` is used to unbind a key and is not kept.
     pub fn is_noop(&self) -> bool {
         self.actions.len() == 1 && self.actions[0].name == "noop" && self.actions[0].args.is_empty()
     }
 }
 
-/// Yazi vergleicht beim Überschreiben nur die ersten beiden Tasten einer
-/// Sequenz; daraus ergibt sich der Dispatch-Slot.
+/// Yazi only compares the first two keys of a sequence when overwriting;
+/// this yields the dispatch slot.
 fn slot(binding: &Binding) -> Vec<KeyEvent> {
     binding.chord.iter().copied().take(2).collect()
 }
@@ -447,10 +447,10 @@ impl Keymap {
                 continue;
             };
 
-            // Yazi-Merge: keymap ersetzt die Basis, sofern vorhanden. Danach
-            // werden prepend/append um die Basis gelegt. Ein Slot ist belegt,
-            // wenn eine Bindung mit denselben ersten zwei Tasten existiert.
-            // noop markiert einen Slot, wird aber selbst nicht übernommen.
+            // Yazi merge: keymap replaces the base, if present. Afterwards
+            // prepend/append are applied around the base. A slot is occupied
+            // if a binding with the same first two keys exists.
+            // noop marks a slot but is not itself adopted.
             let base = match raw_context.keymap {
                 Some(list) => parse_user_bindings(
                     list,
@@ -564,8 +564,8 @@ impl Keymap {
         diagnostics
     }
 
-    /// Löst eine Tastenfolge auf. Bei mehrdeutigen Präfixen werden die
-    /// möglichen Fortsetzungen in Bindungsreihenfolge zurückgegeben.
+    /// Resolves a key sequence. For ambiguous prefixes, the possible
+    /// continuations are returned in binding order.
     pub fn resolve<'a>(&'a self, context: Context, prefix: &[KeyEvent]) -> Resolution<'a> {
         let mut resolution = Resolution::default();
         let mut seen = HashSet::new();

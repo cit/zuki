@@ -1,22 +1,22 @@
-//! Task-Manager-Overlay (yazi `w`): Liste laufender und zuletzt
-//! abgeschlossener Datei-Ops als modale Karte in der Fenster-Mitte.
+//! Task-Manager overlay (yazi `w`): list of running and most recently
+//! finished file ops as a modal card in the middle of the window.
 //!
-//! Filtert sich selbst aus dem globalen Key-Routing heraus: solange das
-//! Overlay offen ist, gehen Tasten in [`TasksOverlay::handle_key`] (j/k/x/
-//! Enter/Esc/w), der Rest der App ist blockiert (Yazi-`[tasks]`-Kontext).
+//! Filters itself out of the global key routing: while the
+//! overlay is open, keys go to [`TasksOverlay::handle_key`] (j/k/x/
+//! Enter/Esc/w), the rest of the app is blocked (Yazi `[tasks]` context).
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
 
-/// Wie ein Task in der Liste dargestellt wird.
+/// How a task is displayed in the list.
 #[derive(Clone, Debug)]
 pub(crate) struct TaskRow {
-    /// Fortschritt: erledigte Einheiten (Dateien), `None` = indeterminiert.
+    /// Progress: completed units (files), `None` = indeterminate.
     pub done: Option<usize>,
     pub total: Option<usize>,
-    /// Anzeigezeile, z. B. „Copy 3 items → /tmp" oder „Delete report.txt".
+    /// Display line, e.g. "Copy 3 items → /tmp" or "Delete report.txt".
     pub label: String,
-    /// Laufend vs. abgeschlossen/abgebrochen (wird ausgegraut).
+    /// Running vs. finished/aborted (will be greyed out).
     pub running: bool,
 }
 
@@ -89,13 +89,13 @@ impl TasksOverlay {
         self.revealer.set_reveal_child(false);
     }
 
-    /// Aktuell markierte Zeile (Index in der letzten `render`-Liste).
+    /// Currently marked row (index in the last `render` list).
     pub(crate) fn selection(&self) -> usize {
         self.selection.get()
     }
 
-    /// Baut die Zeilen neu. Hält die Selektion stabil (geclamped) und
-    /// summiert den Gesamt-Fortschritt für die Kopfzeile.
+    /// Rebuilds the rows. Keeps the selection stable (clamped) and
+    /// sums the total progress for the header line.
     pub(crate) fn render(&self, rows: &[TaskRow]) {
         while let Some(first) = self.list.first_child() {
             self.list.remove(&first);
@@ -106,8 +106,8 @@ impl TasksOverlay {
         let mut running = 0usize;
         for (i, row) in rows.iter().enumerate() {
             let title = gtk::Label::builder().xalign(0.0).build();
-            // Markup: Label kommt aus unseren eigenen Strings (Paste/Remove-
-            // Labels werden beim Job-Start escaped gebaut).
+            // Markup: the label comes from our own strings (paste/remove
+            // labels are built escaped at job start).
             title.set_markup(&row.label);
             if !row.running {
                 title.add_css_class("dim-label");
@@ -152,8 +152,8 @@ impl TasksOverlay {
         });
     }
 
-    /// Tastatur: liefert `Some(Move)` für j/k/↑/↓ mit neuer Selektion,
-    /// andere Tasten entscheidet der Aufrufer (Enter/x/Esc).
+    /// Keyboard: returns `Some(Move)` for j/k/↑/↓ with a new selection,
+    /// other keys are decided by the caller (Enter/x/Esc).
     pub(crate) fn move_selection(&self, up: bool, row_count: usize) -> usize {
         if row_count == 0 {
             return 0;

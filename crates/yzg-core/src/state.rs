@@ -1,4 +1,4 @@
-//! AppState und deterministischer Reducer.
+//! AppState and deterministic reducer.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use crate::action::{Action, Effect};
 use crate::archive::{ArchiveKind, default_compress_name};
 use crate::entry::FileEntry;
 
-/// Wie eine Navigation in die History eingehängt wird.
+/// How a navigation is attached to the history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationKind {
     Push,
@@ -15,21 +15,21 @@ pub enum NavigationKind {
     Forward,
 }
 
-/// Warum ein Verzeichnis geladen wird; bestimmt, wohin der Cursor nach dem
-/// Laden gesetzt wird. Öffentlich, weil `TabState::pending` diesen Typ
-/// öffentlich trägt.
+/// Why a directory is loaded; determines where the cursor is set after
+/// loading. Public because `TabState::pending` carries this type
+/// publicly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NavigationReason {
-    /// Kein spezielles Ziel (Reload, erster Load, …).
+    /// No special target (reload, first load, …).
     Plain,
-    /// Über h (parent) bzw. Back/Forward: der Ordner, aus dem wir kommen,
-    /// soll im neuen Listing markiert werden.
+    /// Via h (parent) or Back/Forward: the folder we come from
+    /// should be marked in the new listing.
     Select(OsString),
 }
 
-/// Laufende Navigation: wohin geht's, wie wurde sie ausgelöst und
-/// was soll danach selektiert werden? Öffentlich, weil `TabState.pending`
-/// es hält — die UI muss den Pfad lesen (für Generation-Vergleich).
+/// Ongoing navigation: where does it go, how was it triggered, and
+/// what should be selected afterwards? Public because `TabState.pending`
+/// holds it — the UI must read the path (for generation comparison).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingNavigation {
     pub path: PathBuf,
@@ -37,7 +37,7 @@ pub struct PendingNavigation {
     pub reason: NavigationReason,
 }
 
-/// Sortierschlüssel für das Verzeichnis-Listing.
+/// Sort key for the directory listing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortBy {
     Alphabetical,
@@ -46,7 +46,7 @@ pub enum SortBy {
     Size,
 }
 
-/// Richtung der Sortierung.
+/// Direction of the sorting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortOrder {
     Ascending,
@@ -59,7 +59,7 @@ impl SortOrder {
     }
 }
 
-/// Ergebnis eines Worker-Jobs.
+/// Result of a worker job.
 #[derive(Clone, Debug)]
 pub enum CoreEvent {
     DirectoryLoaded {
@@ -90,10 +90,10 @@ impl Status {
     }
 }
 
-/// Per-Tab-State. Alles, was pro Tab isoliert lebt, ist hier:
-/// cwd, Listing, Cursor, Selection, Visual, Filter, History, Loading, Status.
-/// Globale Sachen (Yank-Buffer, Sortier-Defaults, Keymap) bleiben in
-/// [`AppState`] darüber.
+/// Per-tab state. Everything that lives isolated per tab is here:
+/// cwd, listing, cursor, selection, visual, filter, history, loading, status.
+/// Global things (yank buffer, sort defaults, keymap) stay in
+/// [`AppState`] above.
 #[derive(Clone, Debug)]
 pub struct TabState {
     pub cwd: PathBuf,
@@ -104,18 +104,18 @@ pub struct TabState {
     pub loading: bool,
     pub status: Status,
     pub pending: Option<PendingNavigation>,
-    /// Visual-Mode-Anker (`None` = kein Visual Mode aktiv).
+    /// Visual mode anchor (`None` = no visual mode active).
     pub visual_anchor: Option<usize>,
-    /// Letzte Find-Query (`/`-/`?`-Suche), von `FindArrow` (n/N) genutzt.
+    /// Last find query (`/`/`?` search), used by `FindArrow` (n/N).
     pub find_last: Option<(String, bool)>,
-    /// Aktiver Filter (`f`).
+    /// Active filter (`f`).
     pub filter_query: Option<String>,
-    /// Indizes in `entries`, die sichtbar sind. Immer aufsteigend sortiert.
+    /// Indices into `entries` that are visible. Always sorted ascending.
     pub visible_indices: Vec<usize>,
-    /// Persistent selektierte `entries`-Indizes.
+    /// Persistently selected `entries` indices.
     pub selected: std::collections::BTreeSet<usize>,
-    /// Optionaler benutzerdefinierter Tab-Name (yazi `t r` / `tab_rename`).
-    /// `None` heißt: Titel wird automatisch aus `cwd` abgeleitet.
+    /// Optional custom tab name (yazi `t r` / `tab_rename`).
+    /// `None` means: the title is derived automatically from `cwd`.
     pub name: Option<String>,
 }
 
@@ -139,8 +139,8 @@ impl TabState {
         }
     }
 
-    /// Anzeige-Titel: benutzerdefinierter Name, sonst cwd-Basename
-    /// (Fallback `/`). Kein Markup-Escaping — das ist Sache der UI.
+    /// Display title: custom name, otherwise cwd base name
+    /// (fallback `/`). No markup escaping — that is the UI's job.
     pub fn title(&self) -> String {
         if let Some(name) = &self.name
             && !name.is_empty()
@@ -155,24 +155,24 @@ impl TabState {
     }
 }
 
-/// Globaler App-State: eine Liste von Tabs plus aktiver Index. Alle per-Tab-
-/// Felder leben in [`TabState`]; globale Felder sind hier direkt.
+/// Global app state: a list of tabs plus active index. All per-tab
+/// fields live in [`TabState`]; global fields are directly here.
 ///
-/// Für Rückwärtskompatibilität mit dem alten Single-Tab-Code implementiert
-/// `AppState` `Deref`/`DerefMut` auf den aktiven Tab. Bestehender Code
-/// (`state.entries`, `state.cursor`) funktioniert unverändert.
+/// For backward compatibility with the old single-tab code,
+/// `AppState` implements `Deref`/`DerefMut` to the active tab. Existing code
+/// (`state.entries`, `state.cursor`) works unchanged.
 #[derive(Clone, Debug)]
 pub struct AppState {
-    /// Alle Tabs. Invariant: nie leer (`len() >= 1`).
+    /// All tabs. Invariant: never empty (`len() >= 1`).
     pub tabs: Vec<TabState>,
-    /// Index des aktiven Tabs in `tabs`. Invariant: `< tabs.len()`.
+    /// Index of the active tab in `tabs`. Invariant: `< tabs.len()`.
     pub active_tab: usize,
-    /// Yank-Buffer: Pfade + Cut-Flag. Global, weil Copy zwischen Tabs denkbar
-    /// ist (Yazi-Parität).
+    /// Yank buffer: paths + cut flag. Global because copy between tabs is
+    /// conceivable (yazi parity).
     pub yank: Vec<PathBuf>,
     pub yank_cut: bool,
-    /// Globale UI-Defaults (Sortierung, Hidden-Flag etc.). Werden beim
-    /// `TabNew` auf den neuen Tab vererbt, danach pro Tab änderbar.
+    /// Global UI defaults (sorting, hidden flag etc.). Inherited to
+    /// the new tab on `TabNew`, thereafter changeable per tab.
     pub show_hidden: bool,
     pub sort_by: SortBy,
     pub sort_order: SortOrder,
@@ -181,7 +181,7 @@ pub struct AppState {
 impl std::ops::Deref for AppState {
     type Target = TabState;
     fn deref(&self) -> &TabState {
-        // Invariante: active_tab < tabs.len() — panikfrei.
+        // Invariant: active_tab < tabs.len() — panic-free.
         &self.tabs[self.active_tab]
     }
 }
@@ -205,27 +205,27 @@ impl AppState {
         }
     }
 
-    /// Liefert den gerade aktiven Tab (lesend).
+    /// Returns the currently active tab (read).
     pub fn active(&self) -> &TabState {
         &self.tabs[self.active_tab]
     }
 
-    /// Liefert den gerade aktiven Tab (schreibend).
+    /// Returns the currently active tab (write).
     pub fn active_mut(&mut self) -> &mut TabState {
         &mut self.tabs[self.active_tab]
     }
 
-    /// Neuen Tab am Ende anhängen. Startet mit dem cwd des Arguments —
-    /// meist der cwd des bisherigen aktiven Tabs (Yazi-Verhalten).
-    /// Gibt den neuen Tab-Index zurück.
+    /// Append a new tab at the end. Starts with the cwd of the argument —
+    /// usually the cwd of the previous active tab (yazi behavior).
+    /// Returns the new tab index.
     pub fn tab_new(&mut self, cwd: PathBuf) -> usize {
         self.tabs.push(TabState::new(cwd));
         self.tabs.len() - 1
     }
 
-    /// Schließt den Tab an Index `idx`. Wenn das der aktive Tab war,
-    /// wird der Nachbar aktiv. Letzter Tab (Liste würde leer) ist nicht
-    /// schließbar — false.
+    /// Closes the tab at index `idx`. If that was the active tab,
+    /// the neighbor becomes active. The last tab (list would become empty) is
+    /// not closable — false.
     pub fn tab_close(&mut self, idx: usize) -> bool {
         if self.tabs.len() <= 1 || idx >= self.tabs.len() {
             return false;
@@ -239,20 +239,20 @@ impl AppState {
         true
     }
 
-    /// Wechselt zum Tab mit Index `idx`. Ungültige Indizes werden
-    /// geclamped statt zu paniken (UI-Robustheit).
+    /// Switches to the tab with index `idx`. Invalid indices are
+    /// clamped instead of panicking (UI robustness).
     pub fn tab_switch(&mut self, idx: usize) -> usize {
         self.active_tab = idx.min(self.tabs.len().saturating_sub(1));
         self.active_tab
     }
 
-    /// Nächsten Tab aktivieren (wrap-around).
+    /// Activate the next tab (wrap-around).
     pub fn tab_next(&mut self) -> usize {
         self.active_tab = (self.active_tab + 1) % self.tabs.len().max(1);
         self.active_tab
     }
 
-    /// Vorherigen Tab aktivieren (wrap-around).
+    /// Activate the previous tab (wrap-around).
     pub fn tab_prev(&mut self) -> usize {
         let n = self.tabs.len();
         if n == 0 {
@@ -263,23 +263,23 @@ impl AppState {
         self.active_tab
     }
 
-    /// Sichtbarmachen — öffentliche API. Anzahl sichtbarer Einträge.
+    /// Expose — public API. Number of visible entries.
     pub fn visible_len(&self) -> usize {
         self.visible_indices.len()
     }
 
-    /// True, wenn nichts sichtbar ist (egal ob Verzeichnis leer oder Filter
-    /// alle Einträge rauswirft).
+    /// True if nothing is visible (whether the directory is empty or the filter
+    /// throws out all entries).
     pub fn visible_is_empty(&self) -> bool {
         self.visible_indices.is_empty()
     }
 
-    /// Übersetzt eine sichtbare Position (`cursor`-Raum) in den `entries`-Index.
+    /// Translates a visible position (`cursor` space) to the `entries` index.
     pub fn entry_index(&self, view_index: usize) -> Option<usize> {
         self.visible_indices.get(view_index).copied()
     }
 
-    /// Übersetzung sichtbarer Position → Datei-Eintrag (wie `entries[i]`).
+    /// Translation of visible position → file entry (like `entries[i]`).
     pub fn visible_entry(&self, view_index: usize) -> Option<&FileEntry> {
         self.entry_index(view_index).map(|i| &self.entries[i])
     }
@@ -288,14 +288,14 @@ impl AppState {
         self.visible_entry(self.cursor)
     }
 
-    /// Visual-Mode aktiv?
+    /// Visual mode active?
     pub fn visual_active(&self) -> bool {
         self.visual_anchor.is_some()
     }
 
-    /// Markierte Sicht-Positionen für die UI: entweder der Visual-Bereich
-    /// (Anker..Cursor) oder nur der Cursor. Die UI nutzt das für die Merkung
-    /// in der Liste.
+    /// Marked visible positions for the UI: either the visual range
+    /// (anchor..cursor) or just the cursor. The UI uses this for the marking
+    /// in the list.
     pub fn selection(&self) -> std::ops::RangeInclusive<usize> {
         match self.visual_anchor {
             Some(anchor) => {
@@ -317,11 +317,11 @@ impl AppState {
         }
     }
 
-    /// Setzt den Filter und berechnet `visible_indices` neu. Der Cursor wird
-    /// — wenn möglich — auf den vormals markierten Eintrag belassen, sonst
-    /// an dieselbe Sicht-Position geklemmt (Yazi-Verhalten beim Eintippen).
+    /// Sets the filter and recomputes `visible_indices`. The cursor is
+    /// — if possible — kept on the formerly marked entry, otherwise
+    /// clamped to the same visible position (yazi behavior while typing).
     pub fn set_filter(&mut self, query: Option<String>) {
-        // Nächster Selektions-Kandidat: was gerade unter dem Cursor liegt.
+        // Next selection candidate: what is currently under the cursor.
         let current_path = self.current().map(|entry| entry.path.clone());
         self.filter_query = match query {
             Some(q) if q.is_empty() => None,
@@ -329,7 +329,7 @@ impl AppState {
         };
         self.recompute_visible();
         if let Some(path) = current_path {
-            // Cursor auf denselben Eintrag zurücksetzen, falls sichtbar.
+            // Reset the cursor to the same entry, if visible.
             if let Some(name) = path
                 .file_name()
                 .and_then(|n| n.to_str().map(str::to_string))
@@ -342,11 +342,11 @@ impl AppState {
                 return;
             }
         }
-        // Fallback: an Sichtlänge klemmen.
+        // Fallback: clamp to the visible length.
         self.cursor = self.cursor.min(self.visible_len().saturating_sub(1));
     }
 
-    /// Baut `visible_indices` aus `entries` + `filter_query` neu auf.
+    /// Rebuilds `visible_indices` from `entries` + `filter_query`.
     fn recompute_visible(&mut self) {
         match &self.filter_query {
             None => {
@@ -377,15 +377,15 @@ impl AppState {
         self.history_pos + 1 < self.history.len()
     }
 
-    /// Effekt, um das aktuelle Verzeichnis (erneut) zu laden.
+    /// Effect to (re)load the current directory.
     pub fn reload_effect(&self) -> Effect {
         Effect::LoadDirectory {
             path: self.cwd.clone(),
         }
     }
 
-    /// Wählt den sichtbaren Eintrag an `index`, geklemmt auf den gültigen
-    /// Bereich (Sicht-Länge, nicht `entries.len()`).
+    /// Selects the visible entry at `index`, clamped to the valid
+    /// range (visible length, not `entries.len()`).
     pub fn select(&mut self, index: usize) -> bool {
         let next = index.min(self.visible_len().saturating_sub(1));
         let changed = next != self.cursor;
@@ -413,16 +413,16 @@ impl AppState {
         vec![Effect::LoadDirectory { path }]
     }
 
-    /// Sammelt die Pfade, die zu einer Operation anstehen (für `y`, `d`,
-    /// `D`, `r` etc.). Priorität (yazi-paritätisch):
+    /// Collects the paths pending for an operation (for `y`, `d`,
+    /// `D`, `r` etc.). Priority (yazi parity):
     ///
-    /// 1. **Persistente Selektion** (`selected`): enthält `entries`-Indizes;
-    ///    wir liefern nur Einträge, die noch existieren.
-    /// 2. **Visual-Bereich**: aktiver Anker+Cursor (Sicht-Positionen).
-    /// 3. **Cursor-Eintrag** als Fallback.
+    /// 1. **Persistent selection** (`selected`): contains `entries` indices;
+    ///    we only return entries that still exist.
+    /// 2. **Visual range**: active anchor+cursor (visible positions).
+    /// 3. **Cursor entry** as fallback.
     ///
-    /// Leere Liste, wenn nichts sichtbar ist. Die Sicht wirkt als Filter:
-    /// ein unsichtbarer, aber persistenter Treffer bleibt betroffen.
+    /// Empty list if nothing is visible. The view acts as a filter:
+    /// an invisible but persistent hit remains affected.
     pub fn focused_paths(&self) -> Vec<PathBuf> {
         if !self.selected.is_empty() {
             return self
@@ -468,7 +468,7 @@ impl AppState {
     }
 }
 
-/// Führt eine Action aus und liefert die nötigen Effekte.
+/// Executes an action and returns the necessary effects.
 pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
         Action::MovePrev => {
@@ -506,9 +506,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             if entry.is_dir() {
                 state.navigate(path, NavigationKind::Push)
             } else if ArchiveKind::detect(&name).is_extractable() {
-                // Yazi-Parität: Die Open-Table macht aus „Enter auf
-                // Archiv" ein Extract (extract → Elternverzeichnis).
-                // `cx` löst dieselbe Aktion explizit aus.
+                // Yazi parity: the open table turns "Enter on
+                // archive" into an Extract (extract → parent directory).
+                // `cx` triggers the same action explicitly.
                 let cwd = state.cwd.clone();
                 state.status = Status::Info(format!("Extracting {name} …"));
                 vec![Effect::Extract {
@@ -521,10 +521,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
         }
         Action::OpenInteractive => {
-            // Wir schalten hier nur auf „UI übernimm bitte“ — das
-            // Auflisten der registrierten Apps liegt in GTK-Hand (GIO).
-            // Der Reducer validiert nur, dass wir eine Datei unter dem
-            // Cursor haben (kein Ordner, keine leere Liste).
+            // We only switch to "UI please take over" — the
+            // listing of registered apps lies with GTK (GIO).
+            // The reducer only validates that we have a file under the
+            // cursor (no folder, no empty list).
             let Some(entry) = state.current() else {
                 state.status = Status::Info("Nothing to open".into());
                 return Vec::new();
@@ -539,12 +539,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::OpenInteractive { path }]
         }
         Action::Shell { command } => {
-            // Yazi-`spawn`-Semantik: Platzhalter (PWD, SELECTED, CURRENT)
-            // werden hier aufgelöst, die eigentliche Ausführung (sh -c,
-            // detached) ist eine UI-Effect — yzg-core bleibt rein.
-            // SELECTED: markierte Pfade (marks/Visual/Cursor — focused_paths).
-            // CURRENT: Cursor-Datei, wenn der Cursor auf einer Datei
-            // steht (yazi: `$CURRENT` ist leer bei Verzeichnis-Cursor).
+            // Yazi `spawn` semantics: placeholders (PWD, SELECTED, CURRENT)
+            // are resolved here, the actual execution (sh -c,
+            // detached) is a UI effect — yzg-core stays pure.
+            // SELECTED: marked paths (marks/visual/cursor — focused_paths).
+            // CURRENT: cursor file, if the cursor is on a file
+            // (yazi: `$CURRENT` is empty for a directory cursor).
             let cwd = state.cwd.clone();
             let selected = state.focused_paths();
             let current = state.current().filter(|e| !e.is_dir()).map(|e| e.path.clone());
@@ -557,16 +557,16 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             }]
         }
         Action::ShellPrompt => {
-            // Yazi `;`/`shell --interactive`: die UI öffnet den
-            // `>`-Inline-Prompt; Enter committet den eingegebenen Text
-            // als `Action::Shell` (siehe UI-Effect).
+            // Yazi `;`/`shell --interactive`: the UI opens the
+            // `>` inline prompt; Enter commits the entered text
+            // as `Action::Shell` (see UI effect).
             state.status = Status::Info("shell".to_string());
             vec![Effect::ShellPrompt]
         }
         Action::CompressPrompt => {
-            // `ca`: Archiv-Namen-Prompt. Default = Cursor-Datei-Name
-            // ohne Extension (`a.txt` → `a`; die UI hängt ohne Extension
-            // `.zip` an). Ohne Cursor-Datei → leer.
+            // `ca`: archive name prompt. Default = cursor file name
+            // without extension (`a.txt` → `a`; the UI appends `.zip`
+            // without an extension). No cursor file → empty.
             let default_name = state
                 .current()
                 .filter(|e| !e.is_dir())
@@ -576,9 +576,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::CompressPrompt { default_name }]
         }
         Action::Compress { archive } => {
-            // Auswahl → EINES Archivs im cwd. sources = focused_paths
-            // (Marks > Visual > Cursor). `archive` relativ → absolut
-            // gegen cwd; das Format kommt aus der Extension (UI).
+            // Selection → ONE archive in the cwd. sources = focused_paths
+            // (Marks > Visual > Cursor). `archive` relative → absolute
+            // against cwd; the format comes from the extension (UI).
             let sources = state.focused_paths();
             if sources.is_empty() {
                 return Vec::new();
@@ -602,9 +602,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             }]
         }
         Action::Extract => {
-            // `cx` bzw. Enter auf Archiv: Cursor-Eintrag in seinem
-            // Elternverzeichnis (== cwd) entpacken. Wie Enter-Arm —
-            // hier ohne „Open“-Alternativen.
+            // `cx` or Enter on archive: extract the cursor entry into its
+            // parent directory (== cwd). Like the Enter arm —
+            // here without "Open" alternatives.
             let Some(entry) = state.current() else {
                 return Vec::new();
             };
@@ -618,10 +618,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::Extract { src, dst }]
         }
         Action::FileInfo => {
-            // `i`: Datei-Infos für `focused_paths` — dieselbe
-            // Marks > Visual > Cursor-Semantik wie Compress/Remove.
-            // Einzel-Eintrag → Details, mehrere → gemeinsame Infos
-            // (Anzahl + Gesamtgröße, yazi-Parität).
+            // `i`: file info for `focused_paths` — the same
+            // Marks > Visual > Cursor semantics as Compress/Remove.
+            // Single entry → details, multiple → combined info
+            // (count + total size, yazi parity).
             let paths = state.focused_paths();
             if paths.is_empty() {
                 return Vec::new();
@@ -641,8 +641,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
-            // Beim Verlassen (h) soll im Elternverzeichnis genau der Ordner
-            // markiert werden, aus dem wir kommen (Yazi-Verhalten).
+            // On leaving (h), exactly the folder we come from should be
+            // marked in the parent directory (yazi behavior).
             Some(parent) => match state.cwd.file_name() {
                 Some(name) => state.navigate_with_reason(
                     parent,
@@ -656,7 +656,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::Back => {
             if state.can_go_back() {
                 let target = state.history[state.history_pos - 1].clone();
-                // Im Ziel das Verzeichnis markieren, aus dem wir zurückgehen.
+                // In the target, mark the directory we go back from.
                 let reason = state
                     .cwd
                     .file_name()
@@ -782,8 +782,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::Create { path, is_dir } => vec![Effect::Create { path, is_dir }],
         Action::RemoveRequest { .. } => {
-            // Wird UI-seitig abgefangen (Bestätigungsdialog), dort wird
-            // `Action::Remove` nachgeliefert.
+            // Intercepted on the UI side (confirmation dialog), there
+            // `Action::Remove` is delivered afterwards.
             state.status = Status::Info("Remove requires confirmation".into());
             Vec::new()
         }
@@ -819,10 +819,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ExitVisual => {
-            // Yazi-Parität: `Esc` im Normalmodus geht die Kaskade durch:
-            // 1. Visual-Mode beenden, 2. persistente Selektion löschen,
-            // 3. aktiven Filter löschen. Jeder Schritt verhindert den
-            // nächsten — der Nutzer löscht Stück für Stück.
+            // Yazi parity: `Esc` in normal mode walks the cascade:
+            // 1. end visual mode, 2. clear the persistent selection,
+            // 3. clear the active filter. Each step prevents the
+            // next — the user clears piece by piece.
             if state.visual_active() {
                 state.visual_anchor = None;
                 state.status = Status::Info("Normal mode".into());
@@ -835,8 +835,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
             if state.filter_query.take().is_some() {
                 state.recompute_visible();
-                // Cursor auf aktuellen Eintrag halten, wenn noch sichtbar;
-                // sonst an Sichtlänge klemmen.
+                // Keep the cursor on the current entry if still visible;
+                // otherwise clamp to the visible length.
                 if state.cursor >= state.visible_len() {
                     state.cursor = state.visible_len().saturating_sub(1);
                 }
@@ -847,14 +847,14 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::Find { query, previous } => {
             if query.is_empty() || state.visible_is_empty() {
-                // Leeres Query: nichts tun — `find_last` bleibt bestehen,
-                // damit ein versehentliches Öffnen + Schließen des Prompts
-                // die bisherige Suche nicht kaputtmacht. Gelöscht wird
-                // explizit bei Esc (siehe UI).
+                // Empty query: do nothing — `find_last` stays in place,
+                // so that accidentally opening + closing the prompt
+                // does not break the previous search. It is cleared
+                // explicitly on Esc (see UI).
                 return Vec::new();
             }
-            // Find arbeitet im *sichtbaren* Bereich: aktive Filter schränken
-            // den Springraum ein.
+            // Find works in the *visible* range: active filters narrow
+            // the jump space.
             let target = find_match(state, &query, state.cursor, previous);
             if let Some(view_index) = target {
                 state.cursor = view_index;
@@ -882,8 +882,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::FilterRequest => {
-            // UI fängt dies ab und öffnet den Prompt; der Reducer meldet
-            // nur zurück, dass die UI zuständig ist.
+            // The UI catches this and opens the prompt; the reducer only
+            // reports back that the UI is responsible.
             Vec::new()
         }
         Action::Filter { query } => {
@@ -898,8 +898,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ToggleSelection => {
-            // Space: cursor-Eintrag togglen. Cursor ist eine Sicht-Position,
-            // `selected` speichert `entries`-Indizes — erst übersetzen.
+            // Space: toggle the cursor entry. The cursor is a visible position,
+            // `selected` stores `entries` indices — translate first.
             let Some(&entries_idx) = state.visible_indices.get(state.cursor) else {
                 return Vec::new();
             };
@@ -912,8 +912,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::SelectAll => {
-            // C-a: alle *sichtbaren* Einträge selektieren (bei aktivem
-            // Filter nur die gefilterten Treffer, nicht das volle Set).
+            // C-a: select all *visible* entries (with an active
+            // filter only the filtered hits, not the full set).
             let indices: Vec<usize> = state.visible_indices.clone();
             for idx in indices {
                 state.selected.insert(idx);
@@ -932,8 +932,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::CommitVisual => {
-            // Visual-Mode beenden und Bereich als persistente Selektion
-            // sichern (Yazis `V` bzw. Enter im Visual Mode).
+            // End visual mode and save the range as a persistent selection
+            // (yazi's `V` or Enter in visual mode).
             let Some(anchor) = state.visual_anchor.take() else {
                 return Vec::new();
             };
@@ -958,23 +958,23 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::JumpQuery => {
-            // UI öffnet den fzf-artigen Jump-Dialog. Walk im Hintergrund
-            // via yzg_jump::JumpWalker; Filtern clientseitig.
+            // The UI opens the fzf-like jump dialog. Walk in the background
+            // via yzg_jump::JumpWalker; filtering client-side.
             vec![Effect::JumpPrompt]
         }
         Action::ZoxideQuery => {
-            // UI-Fall: öffnet den zoxide-Prompt. Der Reducer emittiert den
-            // Trigger-Effect — der Dialog lebt in der UI, die Query geht
-            // per Subprocess.
+            // UI case: opens the zoxide prompt. The reducer emits the
+            // trigger effect — the dialog lives in the UI, the query goes
+            // via subprocess.
             vec![Effect::ZoxidePrompt]
         }
         Action::TabNew => {
-            // Neuen Tab mit der cwd des bisherigen aktiven anlegen und
-            // sofort aktivieren (Yazi-Verhalten).
+            // Create a new tab with the cwd of the previous active one and
+            // activate it immediately (yazi behavior).
             let cwd = state.cwd.clone();
             let idx = state.tab_new(cwd);
             state.tab_switch(idx);
-            // Der neue Tab hat noch kein Listing — load-Effect anfordern.
+            // The new tab has no listing yet — request a load effect.
             vec![
                 Effect::RefreshList,
                 Effect::LoadDirectory {
@@ -983,13 +983,13 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             ]
         }
         Action::TabClose => {
-            // Wenn nur noch ein Tab uebrig: Quit. Sonst: entfernen.
+            // If only one tab is left: quit. Otherwise: remove.
             if state.tabs.len() <= 1 {
                 vec![Effect::Quit]
             } else {
                 state.tab_close(state.active_tab);
-                // Aktiver Tab hat jetzt ggf. eine andere cwd/cursor —
-                // UI muss Liste + Preview neu aufbauen.
+                // The active tab now has possibly a different cwd/cursor —
+                // the UI must rebuild list + preview.
                 vec![
                     Effect::RefreshList,
                     Effect::LoadDirectory {
@@ -1024,7 +1024,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::RefreshList]
         }
         Action::TabRenamePrompt => {
-            // UI oeffnet Inline-Prompt, mit aktuellem Titel vorbefüllt.
+            // The UI opens an inline prompt, prefilled with the current title.
             vec![Effect::TabRenamePrompt]
         }
         Action::TasksShow => vec![Effect::TasksOverlay],
@@ -1032,41 +1032,41 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             vec![Effect::SearchOverlay { by_content }]
         }
         Action::SearchSelect { path, is_dir } => {
-            // Gleiche Semantik wie JumpTo: Dir → cd; File → parent-cd +
-            // Selektion nach dem Load. Wir delegieren.
+            // Same semantics as JumpTo: dir → cd; file → parent-cd +
+            // selection after the load. We delegate.
             reduce(state, Action::JumpTo { path, is_dir })
         }
         Action::TaskCancel(_) => {
-            // Cancel an sich ist UI-Sache (JobHandle lebt dort); der
-            // Reducer markiert nichts im State. Vollstaendig transparent.
+            // Cancellation itself is a UI matter (JobHandle lives there); the
+            // reducer marks nothing in the state. Completely transparent.
             Vec::new()
         }
         Action::TabRenameCommit(name) => {
             let trimmed = name.trim();
-            // Leer = Custom-Name löschen → automatischer cwd-Titel
-            // (Yazi-Verhalten bei leerem Input im Rename-Dialog).
+            // Empty = clear the custom name → automatic cwd title
+            // (yazi behavior on empty input in the rename dialog).
             state.active_mut().name = if trimmed.is_empty() {
                 None
             } else {
                 Some(trimmed.to_string())
             };
-            // Tab-Leiste muss neu — RefreshList reicht, weil das
-            // sync_ui ohnehin die Tabs neu aufbaut.
+            // The tab bar needs a refresh — RefreshList suffices, because
+            // sync_ui rebuilds the tabs anyway.
             vec![Effect::RefreshList]
         }
         Action::ZoxideJump(path) => {
-            // cd zu einem zoxide-Treffer. Existiert der Pfad nicht mehr,
-            // liefert der Reload einen sauberen Fehler — wir müssen hier
-            // nichts prüfen.
+            // cd to a zoxide hit. If the path no longer
+            // exists, the reload returns a clean error — we have to check
+            // nothing here.
             state.navigate(path, NavigationKind::Push)
         }
         Action::JumpTo { path, is_dir } => {
             if is_dir {
                 state.navigate(path, NavigationKind::Push)
             } else {
-                // Datei öffnen + in ihrem Ordner das Eltern-Verzeichnis
-                // laden und die Datei selektieren. Das ist das yazi-
-                // Verhalten bei fzf-Treffern.
+                // Open the file + load the parent directory
+                // in its folder and select the file. That is the yazi
+                // behavior for fzf hits.
                 let parent = path
                     .parent()
                     .map(std::path::Path::to_path_buf)
@@ -1085,7 +1085,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
     }
 }
 
-/// Statuszeile nach Selektionsänderung: Anzahl plus Kontext.
+/// Status line after a selection change: count plus context.
 fn status_selected(state: &AppState) -> Status {
     let n = state.selected.len();
     match n {
@@ -1095,8 +1095,8 @@ fn status_selected(state: &AppState) -> Status {
     }
 }
 
-/// Smart-Case-Matching wie yazi: solange der Query nur Kleinbuchstaben
-/// enthält, ist die Suche case-insensitiv; sonst case-sensitive.
+/// Smart case matching like yazi: as long as the query only contains
+/// lowercase letters, the search is case-insensitive; otherwise case-sensitive.
 fn matches(haystack: &str, needle: &str) -> bool {
     if needle.chars().all(|c| !c.is_uppercase()) {
         haystack.to_lowercase().contains(&needle.to_lowercase())
@@ -1105,16 +1105,16 @@ fn matches(haystack: &str, needle: &str) -> bool {
     }
 }
 
-/// Sucht ab Sichtposition `from_index` den nächsten sichtbaren Treffer für
-/// `query`. Bei aktivem Filter springt Find nur innerhalb des Sichtbaren
-/// (Yazi-Parität). Zirkulär: geht einmal durch alle sichtbaren Einträge.
-/// Rückgabewert ist eine Sichtposition, kein `entries`-Index.
+/// Searches from visible position `from_index` for the next visible hit for
+/// `query`. With an active filter, Find only jumps within the visible
+/// (yazi parity). Circular: goes once through all visible entries.
+/// Return value is a visible position, not an `entries` index.
 fn find_match(state: &AppState, query: &str, from: usize, previous: bool) -> Option<usize> {
     let total = state.visible_len();
     if total == 0 {
         return None;
     }
-    // Start eine Position neben dem Cursor (sonst bliebe „n“ auf demselben).
+    // Start one position next to the cursor (otherwise "n" would stay on the same one).
     for step in 1..=total {
         let view_idx = if previous {
             (from + total - step) % total
@@ -1131,15 +1131,15 @@ fn find_match(state: &AppState, query: &str, from: usize, previous: bool) -> Opt
     None
 }
 
-/// Verarbeitet ein Worker-Ergebnis. Liefert ggf. Folgeeffekte.
+/// Processes a worker result. Returns follow-up effects if any.
 pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
     match event {
         CoreEvent::DirectoryLoaded { path, entries } => {
             let previous = state.current().map(|entry| entry.name.clone());
             let pending = state.pending.take();
             let matched = pending.as_ref().is_some_and(|pending| pending.path == path);
-            // Explizites Cursorziel (z. B. betretener Ordner für Back/Leave)
-            // hat Vorrang vor dem letzten Eintragsnamen.
+            // An explicit cursor target (e.g. the entered folder for Back/Leave)
+            // takes precedence over the last entry name.
             let wanted = pending.as_ref().and_then(|pending| match &pending.reason {
                 NavigationReason::Select(name) if pending.path == path => Some(name.clone()),
                 _ => None,
@@ -1148,17 +1148,17 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
             let old_cursor = state.cursor;
             state.cwd = path;
             state.entries = entries;
-            // Reload/Wechsel: Filter und persistente Selektion sind an das
-            // bisherige Listing gebunden — werden zurückgesetzt
-            // (Yazi-Parität), dann neu berechnet.
+            // Reload/switch: filter and persistent selection are bound to the
+            // previous listing — they are reset
+            // (yazi parity), then recomputed.
             state.filter_query = None;
             state.selected.clear();
             state.recompute_visible();
             state.cursor = wanted
                 .as_ref()
                 .and_then(|name| {
-                    // Zuordnung im sichtbaren Raum: Position in
-                    // `visible_indices`, nicht in `entries`.
+                    // Assignment in the visible space: position in
+                    // `visible_indices`, not in `entries`.
                     state.visible_indices.iter().position(|&i| {
                         std::ffi::OsStr::new(&state.entries[i].name) == name.as_os_str()
                     })
@@ -1171,14 +1171,14 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
                             .position(|&i| state.entries[i].name == name)
                     })
                 })
-                // Name weg (gelöscht/umbenannt): alte Position halten statt
-                // nach vorn zu springen; clamp passiert unten.
+                // Name gone (deleted/renamed): keep the old position instead
+                // of jumping forward; the clamp happens below.
                 .unwrap_or(old_cursor);
             state.cursor = state.cursor.min(state.visible_len().saturating_sub(1));
             state.loading = false;
             state.status = Status::Info(format!("{} entries", state.entries.len()));
-            // zoxide lernt aktives Verzeichnis. Der Aufrufer (UI) speist
-            // `ZoxideTrack` in eine Background-Task — nicht blockierend.
+            // zoxide learns the active directory. The caller (UI) feeds
+            // `ZoxideTrack` into a background task — non-blocking.
             let track_effect = Effect::ZoxideTrack {
                 path: state.cwd.clone(),
             };
@@ -1186,10 +1186,10 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
             if matched && let Some(pending) = pending {
                 state.commit_history(&state.cwd.clone(), pending.kind);
             }
-            // Erfolgreicher Directory-Load: Verzeichnis in zoxide eintragen.
-            // Die UI fängt `ZoxideTrack` ab und startet die Add-Anfrage auf
-            // einer Background-Lane. Bei Fehlern (zoxide nicht im $PATH o. ä.)
-            // bleibt das unbemerkbar für den Flow.
+            // Successful directory load: register the directory in zoxide.
+            // The UI catches `ZoxideTrack` and starts the add request on
+            // a background lane. On errors (zoxide not in $PATH etc.)
+            // this stays unnoticed for the flow.
             vec![track_effect]
         }
         CoreEvent::DirectoryFailed { path, message } => {
@@ -1234,7 +1234,7 @@ mod tests {
     #[test]
     fn tab_rename_sets_custom_title() {
         let mut state = AppState::new(PathBuf::from("/work"));
-        // Automatischer Titel aus cwd.
+        // Automatic title from cwd.
         assert_eq!(state.tabs[0].title(), "work");
         let effects = reduce(&mut state, Action::TabRenameCommit("  build  ".into()));
         assert_eq!(state.tabs[0].name.as_deref(), Some("build"));
@@ -1247,7 +1247,7 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         reduce(&mut state, Action::TabRenameCommit("build".into()));
         assert_eq!(state.tabs[0].title(), "build");
-        // Leerer/ge-Whitespace Input = Custom-Name loeschen.
+        // Empty/whitespace input = clear the custom name.
         reduce(&mut state, Action::TabRenameCommit("   ".into()));
         assert_eq!(state.tabs[0].name, None);
         assert_eq!(state.tabs[0].title(), "work");
@@ -1256,7 +1256,7 @@ mod tests {
     #[test]
     fn tab_rename_is_per_tab_not_global() {
         let mut state = AppState::new(PathBuf::from("/a"));
-        reduce(&mut state, Action::TabNew); // jetzt 2 Tabs, aktiv = 1
+        reduce(&mut state, Action::TabNew); // now 2 tabs, active = 1
         reduce(&mut state, Action::TabRenameCommit("zweiter".into()));
         assert_eq!(state.tabs[1].title(), "zweiter");
         assert_eq!(state.tabs[0].name, None);
@@ -1284,12 +1284,12 @@ mod tests {
         use crate::action::{Action as A, map_action};
         let cwd = Path::new("/x");
         let arg = |s: &str| vec![s.to_string()];
-        // --interactive öffnet den Prompt.
+        // --interactive opens the prompt.
         assert_eq!(
             map_action("tab_rename", &arg("--interactive"), cwd, None),
             Some(A::TabRenamePrompt)
         );
-        // Direktes Setzen ohne --interactive.
+        // Direct set without --interactive.
         assert_eq!(
             map_action("tab_rename", &arg("work"), cwd, None),
             Some(A::TabRenameCommit("work".into()))
@@ -1298,8 +1298,8 @@ mod tests {
 
     #[test]
     fn actions_from_binding_w_key_end_to_end() {
-        // End-to-End: Binding wie in data/keymap-default.toml für `w`.
-        // Wenn das hier [] liefert, ist `actions_from_binding` kaputt.
+        // End-to-end: binding like in data/keymap-default.toml for `w`.
+        // If that yields [] here, `actions_from_binding` is broken.
         let binding = yzg_config::Binding {
             chord: vec![],
             actions: vec![yzg_config::Action {
@@ -1328,12 +1328,12 @@ mod tests {
             map_action("search", &arg("--via=rg"), cwd, None),
             Some(Action::SearchPrompt { by_content: true })
         );
-        // Default ohne --via ist fd (Yazi-Verhalten).
+        // Default without --via is fd (yazi behavior).
         assert_eq!(
             map_action("search", &[], cwd, None),
             Some(Action::SearchPrompt { by_content: false })
         );
-        // Unbekannte Engine → None (nicht Panic).
+        // Unknown engine → None (no panic).
         assert_eq!(map_action("search", &arg("--via=locate"), cwd, None), None);
     }
 
@@ -1341,18 +1341,18 @@ mod tests {
     fn map_action_tasks_show_variants() {
         use crate::action::map_action;
         let cwd = Path::new("/x");
-        // Aktuelle yazi-Syntax.
+        // Current yazi syntax.
         assert_eq!(
             map_action("tasks:show", &[], cwd, None),
             Some(Action::TasksShow)
         );
-        // Ältere Syntax mit show --tasks.
+        // Older syntax with show --tasks.
         let arg = |s: &str| vec![s.to_string()];
         assert_eq!(
             map_action("show", &arg("--tasks"), cwd, None),
             Some(Action::TasksShow)
         );
-        // Preset-Alternativen.
+        // Preset alternatives.
         assert_eq!(
             map_action("tab_tasks", &[], cwd, None),
             Some(Action::TasksShow)
@@ -1422,7 +1422,7 @@ mod tests {
                 path: PathBuf::from("/work/a")
             }]
         );
-        // Vor dem Load bleibt die Position unverändert.
+        // Before the load, the position stays unchanged.
         assert_eq!(state.history_pos, 2);
         loaded(&mut state, "/work/a", vec![]);
         assert_eq!(state.history_pos, 1);
@@ -1481,15 +1481,15 @@ mod tests {
             vec![entry("aaa", true), entry("sub", true), entry("zzz", true)],
         );
 
-        // l: in "sub" wechseln (Cursor stand zuvor auf "aaa" – irrelevant).
+        // l: switch into "sub" (cursor was on "aaa" before — irrelevant).
         state.select(1);
         reduce(&mut state, Action::Enter);
         loaded(&mut state, "/work/sub", vec![entry("inner", false)]);
-        // Cursor innerhalb von sub bewegen, um sicherzustellen, dass beim
-        // Zurückgehen nicht dieser Name ("inner") gesucht wird.
+        // Move the cursor inside sub, to make sure that when going back
+        // this name ("inner") is not searched for.
         state.select(0);
 
-        // h: zurück nach /work → "sub" muss markiert sein, nicht "aaa"/"inner".
+        // h: back to /work → "sub" must be marked, not "aaa"/"inner".
         reduce(&mut state, Action::Leave);
         loaded(
             &mut state,
@@ -1509,14 +1509,14 @@ mod tests {
             vec![entry("other", true), entry("sub", true), entry("zzz", true)],
         );
 
-        // Über Jump in sub navigieren (statt Enter) — Cursor in /work stand
-        // dabei NICHT auf "sub".
+        // Navigate into sub via Jump (instead of Enter) — the cursor in /work
+        // was NOT on "sub" there.
         reduce(&mut state, Action::Jump(PathBuf::from("/work/sub")));
         loaded(&mut state, "/work/sub", vec![entry("inner", false)]);
         state.select(0);
 
-        // H (Back) → /work: "sub" soll gewählt sein, nicht der letzte
-        // Cursor-Eintrag "inner" (existiert hier ohnehin nicht) oder 0.
+        // H (Back) → /work: "sub" should be selected, not the last
+        // cursor entry "inner" (does not exist here anyway) or 0.
         reduce(&mut state, Action::Back);
         loaded(
             &mut state,
@@ -1563,7 +1563,7 @@ mod tests {
         assert_eq!(state.current().unwrap().name, "b");
     }
 
-    // --- Find-/FindArrow-Tests ------------------------------------------------
+    // --- Find/FindArrow tests ------------------------------------------------
 
     #[test]
     fn find_moves_cursor_to_next_match_case_insensitive() {
@@ -1588,7 +1588,7 @@ mod tests {
         );
         assert_eq!(state.cursor, 2);
         assert_eq!(state.current().unwrap().name, "Cargo.lock");
-        // Find-State ist gespeichert.
+        // The find state is stored.
         assert_eq!(state.find_last, Some(("cargo".into(), false)));
     }
 
@@ -1601,7 +1601,7 @@ mod tests {
             vec![entry("a.txt", false), entry("b.txt", false)],
         );
         state.select(1);
-        // "a" liegt vor Cursor; ohne Wrap gäbe es keinen Treffer.
+        // "a" lies before the cursor; without wrap there would be no hit.
         reduce(
             &mut state,
             Action::Find {
@@ -1639,8 +1639,8 @@ mod tests {
 
     #[test]
     fn find_smart_case_respects_capital_letters() {
-        // Nur Kleinbuchstaben = insensitive: "cargo" matcht "Cargo.lock".
-        // Mit Großbuchstaben sensibel: "Cargo" matcht nicht "cargo.lock".
+        // Only lowercase = insensitive: "cargo" matches "Cargo.lock".
+        // With uppercase sensitive: "Cargo" does not match "cargo.lock".
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -1659,7 +1659,7 @@ mod tests {
                 previous: false,
             },
         );
-        // Smart-case off (kein Großbuchstabe) → insensitive → erstes Match.
+        // Smart case off (no uppercase) → insensitive → first match.
         assert_eq!(state.current().unwrap().name, "cargo.lock");
     }
 
@@ -1688,7 +1688,7 @@ mod tests {
         reduce(&mut state, Action::FindArrow { previous: false });
         assert_eq!(state.cursor, 2); // ac.txt
         reduce(&mut state, Action::FindArrow { previous: false });
-        // Wraps zu aa.txt zurück.
+        // Wraps back to aa.txt.
         assert_eq!(state.cursor, 0);
     }
 
@@ -1704,7 +1704,7 @@ mod tests {
                 previous: false,
             },
         );
-        assert_eq!(state.cursor, 0); // unverändert
+        assert_eq!(state.cursor, 0); // unchanged
         assert!(state.status.text().starts_with("Not found"));
         assert!(state.find_last.is_none());
     }
@@ -1719,7 +1719,7 @@ mod tests {
         assert!(state.status.text().contains("No active find"));
     }
 
-    // --- Filter-Tests --------------------------------------------------------
+    // --- Filter tests --------------------------------------------------------
 
     #[test]
     fn filter_narrows_visible_list() {
@@ -1743,7 +1743,7 @@ mod tests {
         assert_eq!(state.visible_len(), 1);
         assert_eq!(state.current().unwrap().name, "banana.txt");
         assert_eq!(state.cursor, 0);
-        // Gesamtzahl bleibt in `entries`.
+        // The total count stays in `entries`.
         assert_eq!(state.entries.len(), 4);
     }
 
@@ -1767,7 +1767,7 @@ mod tests {
                 query: Some("e".into()),
             },
         );
-        // Sichtbar: apple, cherry. Cherry ist Index 1 im Sichtbaren.
+        // Visible: apple, cherry. Cherry is index 1 in the visible.
         assert_eq!(state.visible_len(), 2);
         assert_eq!(state.current().unwrap().name, "cherry.txt");
         assert_eq!(state.cursor, 1);
@@ -1786,7 +1786,7 @@ mod tests {
                 entry("avocado.txt", false),
             ],
         );
-        state.select(3); // avocado.txt — wird rausgefiltert.
+        state.select(3); // avocado.txt — is filtered out.
         reduce(
             &mut state,
             Action::Filter {
@@ -1819,8 +1819,8 @@ mod tests {
             },
         );
         assert_eq!(state.visible_len(), 1);
-        // Filter löschen → volle Liste, Cursor ist noch auf banana.txt
-        // (das in der sichtbaren Sicht jetzt an Index 1 steht).
+        // Clear the filter → full list, the cursor is still on banana.txt
+        // (which now stands at index 1 in the visible view).
         reduce(&mut state, Action::Filter { query: None });
         assert_eq!(state.visible_len(), 4);
         assert_eq!(state.current().unwrap().name, "banana.txt");
@@ -1860,7 +1860,7 @@ mod tests {
                 entry("Readme.rst", false),
             ],
         );
-        // Lowercase-Query = case-insensitiv.
+        // Lowercase query = case-insensitive.
         reduce(
             &mut state,
             Action::Filter {
@@ -1868,7 +1868,7 @@ mod tests {
             },
         );
         assert_eq!(state.visible_len(), 3);
-        // Mit Großbuchstaben = case-sensitiv.
+        // With uppercase = case-sensitive.
         reduce(
             &mut state,
             Action::Filter {
@@ -1892,11 +1892,11 @@ mod tests {
                 entry("xy.txt", false),
             ],
         );
-        // Cursor auf Index 0, v + jj → Visual 0..2 (aa, ab, ac).
+        // Cursor on index 0, v + jj → visual 0..2 (aa, ab, ac).
         state.select(0);
         reduce(&mut state, Action::VisualToggle);
         state.select(2);
-        // Filtere alles außer den drei a-Dateien weg.
+        // Filter out everything except the three a-files.
         reduce(
             &mut state,
             Action::Filter {
@@ -1905,7 +1905,7 @@ mod tests {
         );
         assert_eq!(state.visible_len(), 3);
         assert!(state.visual_active());
-        // Selection 0..=2 im Sichtbaren.
+        // Selection 0..=2 in the visible.
         let paths = state.focused_paths();
         assert_eq!(paths.len(), 3);
         assert!(paths.iter().all(|p| p.to_string_lossy().contains("/a")));
@@ -1931,14 +1931,14 @@ mod tests {
             "/other",
             vec![entry("x.txt", false), entry("y.txt", false)],
         );
-        // Filter ist nach Verzeichniswechsel zurückgesetzt.
+        // The filter is reset after a directory change.
         assert!(state.filter_query.is_none());
         assert_eq!(state.visible_len(), 2);
     }
 
     #[test]
     fn esc_clears_active_filter_and_emits_refresh() {
-        // Yazi-Parität: Esc im Normalmodus löscht einen aktiven Filter.
+        // Yazi parity: Esc in normal mode clears an active filter.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -1958,22 +1958,22 @@ mod tests {
         );
         assert_eq!(state.visible_len(), 1);
         assert!(state.filter_query.is_some());
-        // Cursor war auf cherry (Index 2) — wurde durch Filter auf
-        // banana.txt geklemmt. Nach Esc muss die volle Liste zurück sein.
+        // The cursor was on cherry (index 2) — it was clamped by the filter to
+        // banana.txt. After Esc the full list must be back.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.filter_query.is_none());
         assert_eq!(state.visible_len(), 3);
         assert_eq!(
             effects,
             vec![Effect::RefreshList],
-            "Filter-Löschen muss einen Refresh-Effect für die UI emittieren"
+            "filter clear must emit a refresh effect for the UI"
         );
     }
 
     #[test]
     fn esc_prefers_visual_exit_over_filter_clear() {
-        // Ist Visual Mode aktiv UND ein Filter gesetzt, gewinnt Visual Exit —
-        // das Filter-Clearen braucht dann ein weiteres Esc.
+        // If visual mode is active AND a filter is set, visual exit wins —
+        // clearing the filter then needs another Esc.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -1993,24 +1993,21 @@ mod tests {
         assert_eq!(state.visible_len(), 2);
         reduce(&mut state, Action::VisualToggle);
         assert!(state.visual_active());
-        // Erste Esc: Visual beenden, Filter bleibt.
+        // First Esc: end visual, the filter remains.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(!state.visual_active());
         assert!(
             state.filter_query.is_some(),
-            "Filter darf von Esc nur gelöscht werden, wenn kein Visual aktiv war"
+            "filter may only be cleared by Esc if no visual was active"
         );
-        assert!(
-            effects.is_empty(),
-            "Visual-Exit emittiert keinen RefreshList"
-        );
-        // Zweite Esc: jetzt Filter löschen.
+        assert!(effects.is_empty(), "visual exit does not emit RefreshList");
+        // Second Esc: now clear the filter.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.filter_query.is_none());
         assert_eq!(
             effects,
             vec![Effect::RefreshList],
-            "Filter-Löschen emittiert RefreshList"
+            "filter clear emits RefreshList"
         );
         assert_eq!(state.visible_len(), 3);
     }
@@ -2025,7 +2022,7 @@ mod tests {
         );
         state.select(1);
         let effects = reduce(&mut state, Action::ExitVisual);
-        assert!(effects.is_empty(), "Untätiges Esc darf nichts emittieren");
+        assert!(effects.is_empty(), "an idle Esc must not emit anything");
         assert_eq!(state.cursor, 1);
         assert!(state.filter_query.is_none());
     }
@@ -2044,19 +2041,19 @@ mod tests {
                 entry("c.txt", false),
             ],
         );
-        // Erste Space auf a.txt → einfügen.
+        // First Space on a.txt → insert.
         reduce(&mut state, Action::ToggleSelection);
         assert_eq!(state.selected.len(), 1);
         assert!(state.selected.contains(&0));
-        // Zweite Space auf a.txt → wieder raus.
+        // Second Space on a.txt → out again.
         reduce(&mut state, Action::ToggleSelection);
         assert!(state.selected.is_empty());
     }
 
     #[test]
     fn space_toggles_then_moves_next_via_binding() {
-        // Yazi-Binding: `[ "toggle", "arrow 1" ]` — aus actions_from_binding
-        // kommen zwei Actions nacheinander.
+        // Yazi binding: `[ "toggle", "arrow 1" ]` — from actions_from_binding
+        // two actions come one after another.
         let cwd = Path::new("/work");
         let binding = yzg_config::Binding {
             chord: Vec::new(),
@@ -2091,7 +2088,7 @@ mod tests {
         for action in actions {
             reduce(&mut state, action);
         }
-        // a.txt selektiert, Cursor auf b.txt.
+        // a.txt selected, cursor on b.txt.
         assert!(state.selected.contains(&0));
         assert_eq!(state.cursor, 1);
     }
@@ -2114,11 +2111,11 @@ mod tests {
                 query: Some("a".into()),
             },
         );
-        // Filter "a" matcht alpha, beta, gamma — alle drei sichtbar.
+        // Filter "a" matches alpha, beta, gamma — all three visible.
         assert_eq!(state.visible_len(), 3);
         reduce(&mut state, Action::SelectAll);
         assert_eq!(state.selected.len(), 3);
-        // Nochmal mit echtem Filter-Eingrenzung:
+        // Again with real filter restriction:
         reduce(
             &mut state,
             Action::Filter {
@@ -2129,10 +2126,7 @@ mod tests {
         state.selected.clear();
         reduce(&mut state, Action::SelectAll);
         assert_eq!(state.selected.len(), 1);
-        assert!(
-            state.selected.contains(&2),
-            "nur gamma sollte selektiert sein"
-        );
+        assert!(state.selected.contains(&2), "only gamma should be selected");
     }
 
     #[test]
@@ -2147,9 +2141,9 @@ mod tests {
                 entry("c.txt", false),
             ],
         );
-        state.selected.insert(0); // a selektiert
+        state.selected.insert(0); // a selected
         reduce(&mut state, Action::InvertSelection);
-        // a jetzt raus, b+c rein.
+        // a out now, b+c in.
         assert!(!state.selected.contains(&0));
         assert!(state.selected.contains(&1));
         assert!(state.selected.contains(&2));
@@ -2169,12 +2163,12 @@ mod tests {
                 entry("xy", false),
             ],
         );
-        // Cursor auf 1 (ab), Visual Toggle, Cursor auf 2 (ac).
+        // Cursor on 1 (ab), visual toggle, cursor on 2 (ac).
         state.select(1);
         reduce(&mut state, Action::VisualToggle);
         state.select(2);
         reduce(&mut state, Action::CommitVisual);
-        // Visual-Mode aus; ab+ac selektiert.
+        // Visual mode off; ab+ac selected.
         assert!(!state.visual_active());
         assert!(state.selected.contains(&1));
         assert!(state.selected.contains(&2));
@@ -2195,13 +2189,13 @@ mod tests {
                 entry("d", false),
             ],
         );
-        // Persistent: a+d selektiert. Dann Visual aktiv 1..2 (b+c).
+        // Persistent: a+d selected. Then visual active 1..2 (b+c).
         state.selected.insert(0);
         state.selected.insert(3);
         state.select(1);
         reduce(&mut state, Action::VisualToggle);
         state.select(2);
-        // Yank/Remove: persistente Selektion gewinnt.
+        // Yank/Remove: the persistent selection wins.
         let paths = state.focused_paths();
         assert_eq!(paths.len(), 2);
         assert!(paths.iter().any(|p| p.ends_with("a")));
@@ -2218,7 +2212,7 @@ mod tests {
             "/work",
             vec![entry("a", false), entry("b", false), entry("sub", true)],
         );
-        // Cursor auf `b` (Datei) → CURRENT = b. Kein Mark → SELECTED = Cursor.
+        // Cursor on `b` (file) → CURRENT = b. No mark → SELECTED = cursor.
         state.select(1);
         let effects = reduce(&mut state, Action::Shell { command: "kitty".into() });
         assert_eq!(
@@ -2241,7 +2235,7 @@ mod tests {
             "/work",
             vec![entry("a", false), entry("b", false), entry("sub", true)],
         );
-        // Marks a+b, Cursor auf dem Verzeichnis `sub` → CURRENT bleibt leer.
+        // Marks a+b, cursor on the directory `sub` → CURRENT stays empty.
         state.selected.insert(0);
         state.selected.insert(1);
         state.select(2);
@@ -2285,27 +2279,27 @@ mod tests {
                 query: Some("an".into()),
             },
         );
-        // Erste Esc: Selektion löschen (Filter bleibt!).
+        // First Esc: clear the selection (the filter stays!).
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.selected.is_empty());
         assert!(
             state.filter_query.is_some(),
-            "Filter darf erste Esc überleben"
+            "the filter may survive the first Esc"
         );
-        assert_eq!(effects.len(), 1, "Refresh wegen Selection-Change");
-        // Zweite Esc: Filter löschen.
+        assert_eq!(effects.len(), 1, "refresh because of selection change");
+        // Second Esc: clear the filter.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(state.filter_query.is_none());
         assert_eq!(effects.len(), 1);
-        // Dritte Esc: nichts mehr da.
+        // Third Esc: nothing left.
         let effects = reduce(&mut state, Action::ExitVisual);
         assert!(effects.is_empty());
     }
 
     #[test]
     fn selection_survives_filter_change() {
-        // Yazi-Parität: Filter ändern löscht die persistente Selektion
-        // NICHT — nur Reload/Verzeichniswechsel tut das.
+        // Yazi parity: changing the filter does NOT clear the persistent selection
+        // — only reload/directory change does that.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -2323,15 +2317,15 @@ mod tests {
                 query: Some("an".into()),
             },
         );
-        // Apple unsichtbar, aber noch selected.
+        // Apple invisible, but still selected.
         assert_eq!(state.visible_len(), 1);
         assert!(state.selected.contains(&0));
-        // Filtern lösen → apple bleibt selektiert.
+        // Release the filter → apple stays selected.
         reduce(&mut state, Action::Filter { query: None });
         assert!(state.selected.contains(&0));
     }
 
-    // --- OpenInteractive (Öffnen mit …) -------------------------------------
+    // --- OpenInteractive (open with …) -------------------------------------
 
     #[test]
     fn open_interactive_emits_effect_for_file() {
@@ -2348,14 +2342,14 @@ mod tests {
             vec![Effect::OpenInteractive {
                 path: PathBuf::from("/work/readme.txt"),
             }],
-            "Datei: OpenInteractive-Effect mit Cursor-Pfad"
+            "file: OpenInteractive effect with cursor path"
         );
     }
 
     #[test]
     fn open_interactive_rejects_folder() {
-        // Yazi-Parität: `O` auf einen Ordner ist eine nutzerlesbare
-        // Hinweis-Meldung, keine Aktion.
+        // Yazi parity: `O` on a folder is a user-readable
+        // hint message, not an action.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -2364,10 +2358,10 @@ mod tests {
         );
         state.select(1); // subdir
         let effects = reduce(&mut state, Action::OpenInteractive);
-        assert!(effects.is_empty(), "Ordner dürfen keinen Effect emittieren");
+        assert!(effects.is_empty(), "folders must not emit an effect");
         assert!(
             matches!(&state.status, Status::Info(s) if s.contains("folders")),
-            "Status sollte auf Enter hinweisen; war: {:?}",
+            "status should hint at Enter; was: {:?}",
             state.status
         );
     }
@@ -2380,15 +2374,15 @@ mod tests {
         assert!(effects.is_empty());
         assert!(
             matches!(&state.status, Status::Info(s) if s.contains("Nothing")),
-            "Status sollte leere Liste melden; war: {:?}",
+            "status should report an empty list; was: {:?}",
             state.status
         );
     }
 
     #[test]
     fn open_interactive_works_in_filtered_view() {
-        // Cursor zeigt im Filterraum auf den sichtbaren Eintrag, nicht auf
-        // den entries-Index. `O` muss den richtigen Pfad liefern.
+        // The cursor points in the filter space to the visible entry, not to
+        // the entries index. `O` must deliver the right path.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -2413,14 +2407,14 @@ mod tests {
             vec![Effect::OpenInteractive {
                 path: PathBuf::from("/work/banana.txt"),
             }],
-            "Gefilterte Sicht: Cursor muss den sichtbaren Pfad liefern"
+            "filtered view: cursor must deliver the visible path"
         );
     }
 
     #[test]
     fn cursor_keeps_position_when_current_entry_is_gone() {
-        // Typischer Reload nach Löschen: markierte Datei ist verschwunden.
-        // Erwartung: Cursor bleibt auf der Position, springt nicht nach 0.
+        // Typical reload after deletion: the marked file has vanished.
+        // Expectation: the cursor stays on its position, does not jump to 0.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -2433,7 +2427,7 @@ mod tests {
             ],
         );
         state.select(2);
-        // "c" wurde gelöscht → Liste ohne c.
+        // "c" was deleted → list without c.
         loaded(
             &mut state,
             "/work",
@@ -2442,7 +2436,7 @@ mod tests {
         assert_eq!(state.cursor, 2);
         assert_eq!(state.current().unwrap().name, "d");
 
-        // Letztes Element gelöscht → auf neues letztes Element geklemmt.
+        // Last element deleted → clamped to the new last element.
         state.select(2);
         loaded(
             &mut state,
@@ -2523,8 +2517,8 @@ mod tests {
 
     #[test]
     fn enter_on_archive_emits_extract_effect() {
-        // Yazi-Parität: Enter auf einem Archiv (Open-Table → extract)
-        // entpackt statt „mit App öffnen“.
+        // Yazi parity: Enter on an archive (open table → extract)
+        // extracts instead of "open with app".
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.zip", false), entry("b.md", false)]);
         assert_eq!(
@@ -2599,7 +2593,7 @@ mod tests {
 
     #[test]
     fn fileinfo_action_collects_marked_entries() {
-        // Marks (<space>) vor Visual — wie Compress/Remove.
+        // Marks (<space>) before visual — like Compress/Remove.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,
@@ -2684,7 +2678,7 @@ mod tests {
     #[test]
     fn compress_action_with_no_selection_is_noop() {
         let mut state = AppState::new(PathBuf::from("/work"));
-        // Keine Einträge → focused_paths leer → kein Effect.
+        // No entries → focused_paths empty → no effect.
         assert_eq!(
             reduce(&mut state, Action::Compress { archive: "out.zip".into() }),
             Vec::<Effect>::new()
@@ -2711,8 +2705,8 @@ mod tests {
 
     #[test]
     fn jump_query_emits_prompt_effect() {
-        // `z`/`plugin fzf`: Reducer mapped auf `JumpPrompt` — die UI baut
-        // den Dialog und pflegt den Walker.
+        // `z`/`plugin fzf`: reducer mapped to `JumpPrompt` — the UI builds
+        // the dialog and maintains the walker.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         let effects = reduce(&mut state, Action::JumpQuery);
@@ -2724,8 +2718,8 @@ mod tests {
 
     #[test]
     fn zoxide_query_emits_prompt_effect() {
-        // UI-Fall: der Reducer emittiert den Trigger, die UI präsentiert dann
-        // den eigentlichen Prompt mit Live-Query.
+        // UI case: the reducer emits the trigger, the UI then presents
+        // the actual prompt with live query.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         let effects = reduce(&mut state, Action::ZoxideQuery);
@@ -2737,8 +2731,8 @@ mod tests {
 
     #[test]
     fn jump_to_dir_navigates_into_it() {
-        // Verzeichnis-Treffer: wir landen direkt im Ordner (yazi-Parität
-        // mit fzf: cd bei Dir).
+        // Directory hit: we land directly in the folder (yazi parity
+        // with fzf: cd on dir).
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         let effects = reduce(
@@ -2756,9 +2750,9 @@ mod tests {
 
     #[test]
     fn jump_to_file_loads_parent_with_select() {
-        // Datei-Treffer: wir landen im Eltern-Verzeichnis und selektieren
-        // die Datei (yazi-Pattern: user drückt Enter zum tatsächlichen
-        // Öffnen). Kein sofortiges Effect::Open.
+        // File hit: we land in the parent directory and select
+        // the file (yazi pattern: user presses Enter for the actual
+        // opening). No immediate Effect::Open.
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         let effects = reduce(
@@ -2772,7 +2766,7 @@ mod tests {
             matches!(effects.as_slice(), [Effect::LoadDirectory { path }] if path == &PathBuf::from("/tmp/docs")),
             "expected LoadDirectory(/tmp/docs), got {effects:?}"
         );
-        // Pending-Reason muss „Select(note.md)" sein.
+        // The pending reason must be "Select(note.md)".
         let pending = state.pending.as_ref().expect("pending should exist");
         assert!(matches!(&pending.reason, NavigationReason::Select(name) if name == "note.md"));
     }
@@ -2792,8 +2786,8 @@ mod tests {
 
     #[test]
     fn directory_loaded_emits_zoxide_track_effect() {
-        // Jede erfolgreiche Navigation soll zoxide die neue cwd mitteilen.
-        // UI fängt den Effect ab und speist ihn in eine Background-Lane.
+        // Every successful navigation should tell zoxide the new cwd.
+        // The UI catches the effect and feeds it into a background lane.
         let mut state = AppState::new(PathBuf::from("/work"));
         let effects = apply_event(
             &mut state,

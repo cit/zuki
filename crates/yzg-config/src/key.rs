@@ -1,4 +1,4 @@
-//! Tastennotation nach Yazi: `a`, `<C-a>`, `<S-Tab>`, `<C-[>`, Sequenzen.
+//! Key notation following Yazi: `a`, `<C-a>`, `<S-Tab>`, `<C-[>`, sequences.
 
 use bitflags::bitflags;
 use std::fmt;
@@ -34,7 +34,7 @@ pub enum Key {
 }
 
 impl Key {
-    /// Name innerhalb von `<...>`, z. B. `Space`, `Tab`, `lt`.
+    /// Name inside `<...>`, e.g. `Space`, `Tab`, `lt`.
     pub fn name(self) -> String {
         match self {
             Key::Char(' ') => "Space".into(),
@@ -74,21 +74,21 @@ impl KeyEvent {
         event
     }
 
-    /// Kanonisiert `<S-a>` zu `A` bzw. `<C-S-a>` zu `<C-A>`.
+    /// Canonicalizes `<S-a>` to `A` resp. `<C-S-a>` to `<C-A>`.
     ///
-    /// GDK liefert bei Shift+D bereits den Keyval `0x44` (= 'D') zusammen
-    /// mit gesetztem `SHIFT`-Modifier. Wir werten deshalb den **Shift-Zustand
-    /// selbst**: Das Zeichen wird auf den Buchstaben der physischen Taste
-    /// zurückgesetzt (lowercase) und die Taste anschließend groß kanonisiert.
+    /// GDK already delivers the keyval `0x44` (= 'D') for Shift+D together
+    /// with the set `SHIFT` modifier. We therefore evaluate the **shift state
+    /// ourselves**: the character is reset to the letter of the physical key
+    /// (lowercase) and the key is then canonicalized to uppercase.
     ///
-    /// Dasselbe gilt für Sonderzeichen, die das Layout per Shift erzeugt:
-    /// Auf DE ist `/` = Shift+7, `?` = Shift+ß, `!` = Shift+1, … Der Keyval
-    /// ist dann schon das verschobene Zeichen, also wird der verbrauchte
-    /// Shift-Modifier entfernt — Terminals (und damit Yazis Keymap-Notation)
-    /// kennen diese Modifier-Variante nicht.
+    /// The same applies to special characters produced by the layout via shift:
+    /// On DE, `/` = Shift+7, `?` = Shift+ß, `!` = Shift+1, … The keyval
+    /// is then already the shifted character, so the consumed
+    /// shift modifier is removed — terminals (and thus Yazi's keymap notation)
+    /// do not know this modifier variant.
     ///
-    /// Unicode-Kleinbuchstaben bleiben unangetastet, weil `to_uppercase`
-    /// mehrere Zeichen erzeugen kann (z. B. `ß` → `SS`).
+    /// Unicode lowercase letters are left untouched, because `to_uppercase`
+    /// can produce multiple characters (e.g. `ß` → `SS`).
     fn normalize(&mut self) {
         if !self.mods.contains(Modifiers::SHIFT) {
             return;
@@ -102,11 +102,11 @@ impl KeyEvent {
         } else if (c.is_ascii_punctuation() || c == ' ')
             || (!c.is_lowercase() && c.is_alphabetic() && !c.is_ascii())
         {
-            // Layout hat den Shift bereits in den Keyval eingerechnet
-            // (`/`, `@`, `?`, `Ä`, …) — Modifier nur noch entfernen.
-            // Ziffern bleiben außen vor: Bei `Shift+1` wissen wir nicht, ob
-            // das Layout das Zeichen ('!') oder die Ziffer liefert; yazi
-            // bindet Ziffern mit Shift explizit als <S-1>.
+            // The layout has already factored the shift into the keyval
+            // (`/`, `@`, `?`, `Ä`, …) — just remove the modifier.
+            // Digits stay out: for `Shift+1` we do not know whether
+            // the layout delivers the character ('!') or the digit; yazi
+            // binds digits with shift explicitly as <S-1>.
             self.mods.remove(Modifiers::SHIFT);
         }
     }
@@ -152,7 +152,7 @@ pub enum KeyParseError {
     MissingKey(String),
 }
 
-/// Parst eine einzelne Taste, nicht eine Sequenz.
+/// Parses a single key, not a sequence.
 pub fn parse_key(src: &str) -> Result<KeyEvent, KeyParseError> {
     if src.is_empty() {
         return Err(KeyParseError::Empty);
@@ -180,8 +180,8 @@ fn parse_angle(inner: &str, original: &str) -> Result<KeyEvent, KeyParseError> {
     let mut rest = inner;
     let mut mods = Modifiers::empty();
 
-    // Modifikatoren stehen als `C-`, `A-`, `S-`, `D-` am Anfang. `<C-->`
-    // ist Ctrl+Minus, daher wird nach dem Präfix weiter geparst.
+    // Modifiers stand at the beginning as `C-`, `A-`, `S-`, `D-`. `<C-->`
+    // is Ctrl+Minus, so parsing continues after the prefix.
     loop {
         let bytes = rest.as_bytes();
         if bytes.len() >= 2 && bytes[1] == b'-' {
@@ -214,7 +214,7 @@ fn parse_key_token(token: &str) -> Result<Key, KeyParseError> {
         return Ok(Key::Char(first));
     }
 
-    // Namen sind case-insensitiv; Einzelzeichen wurden oben bereits behandelt.
+    // Names are case-insensitive; single characters were already handled above.
     let lower = token.to_ascii_lowercase();
     let key = match lower.as_str() {
         "esc" | "escape" => Key::Esc,
@@ -278,11 +278,11 @@ fn parse_key_token(token: &str) -> Result<Key, KeyParseError> {
     Ok(key)
 }
 
-/// GDK-Keyval-Konstanten, die für Yazi-Bindings relevant sind.
+/// GDK keyval constants that are relevant for Yazi bindings.
 ///
-/// Keyvals für Sondertasten liegen im Bereich `0xff00..=0xffff`; Unicode-
-/// Zeichen übernehmen ihren Codepoint, oberhalb von `0xff` mit Präfix
-/// `0x01000000`. Damit lässt sich die Abbildung ohne Link gegen GTK testen.
+/// Keyvals for special keys lie in the range `0xff00..=0xffff`; Unicode
+/// characters take over their codepoint, above `0xff` with prefix
+/// `0x01000000`. This allows the mapping to be tested without linking against GTK.
 pub mod gdk_keyval {
     pub const BACKSPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;
@@ -303,7 +303,7 @@ pub mod gdk_keyval {
     pub const UNICODE_PREFIX: u32 = 0x0100_0000;
 }
 
-/// Wandelt eine Taste in einen GDK-Keyval um.
+/// Converts a key into a GDK keyval.
 pub fn to_keyval(event: KeyEvent) -> u32 {
     match event.key {
         Key::Char(c) => {
@@ -333,10 +333,10 @@ pub fn to_keyval(event: KeyEvent) -> u32 {
     }
 }
 
-/// Wandelt einen GDK-Keyval plus Modifier in eine kanonische Yazi-Taste um.
+/// Converts a GDK keyval plus modifiers into a canonical Yazi key.
 ///
-/// Behandelt die X11-/Wayland-Eigenheit, dass Shift+Tab als
-/// `ISO_Left_Tab` ankommt. Nicht abbildbare Keyvals ergeben `None`.
+/// Handles the X11/Wayland quirk that Shift+Tab arrives as
+/// `ISO_Left_Tab`. Non-mappable keyvals yield `None`.
 pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
     let mut mods = mods;
     let key = match keyval {
@@ -367,8 +367,8 @@ pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
     Some(KeyEvent::new(key, mods))
 }
 
-/// Kanonische Darstellung einer Sequenz. Tasten werden durch Leerzeichen
-/// getrennt; `<Space>` enthält selbst kein Leerzeichen, daher ist das eindeutig.
+/// Canonical representation of a sequence. Keys are separated by spaces;
+/// `<Space>` itself contains no space, so that is unambiguous.
 pub fn format_chord(keys: &[KeyEvent]) -> String {
     keys.iter()
         .map(ToString::to_string)
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn shift_lowercase_char_normalizes_to_uppercase() {
-        // Fall: Nutzer/Bindings schreiben "<S-d>"; ihr künstliches Shift.
+        // Case: user/bindings write "<S-d>"; their artificial shift.
         let ev = KeyEvent::new(Key::Char('d'), Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Char('D'));
         assert!(!ev.mods.contains(Modifiers::SHIFT));
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn shift_uppercase_char_normalizes_to_uppercase() {
-        // GDK-Fall: Shift+D liefert keyval 0x44 ('D') plus SHIFT-Modifier.
+        // GDK case: Shift+D delivers keyval 0x44 ('D') plus the SHIFT modifier.
         let ev = from_keyval(0x44, Modifiers::SHIFT).unwrap();
         assert_eq!(ev.key, Key::Char('D'));
         assert!(!ev.mods.contains(Modifiers::SHIFT));
@@ -414,10 +414,10 @@ mod tests {
 
     #[test]
     fn shift_on_digit_keeps_modifier() {
-        // Shift+1: physische Taste ist die Ziffer — Layout-abhängig, würden
-        // wir hier '!' erzeugen ('!' kann je nach Layout woanders liegen
-        // und käme dann als eigener Keyval schon mit Shift). Daher bleibt
-        // die Taste Shift+1, wie yazi.
+        // Shift+1: the physical key is the digit — layout-dependent, if
+        // we produced '!' here ('!' can lie elsewhere depending on the layout
+        // and would then arrive as its own keyval already with shift). Therefore
+        // the key stays Shift+1, like yazi.
         let ev = KeyEvent::new(Key::Char('1'), Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Char('1'));
         assert!(ev.mods.contains(Modifiers::SHIFT));
@@ -425,16 +425,16 @@ mod tests {
 
     #[test]
     fn shift_on_punctuation_clears_modifier() {
-        // DE-Tastatur: '/' liegt auf Shift+7. GDK liefert Keyval '/' plus
-        // SHIFT-Modifier; yazi kennt aber nur das Binding '/'. -> Modifier
-        // wird als „verbraucht“ angesehen und entfernt.
+        // DE keyboard: '/' is on Shift+7. GDK delivers keyval '/' plus
+        // the SHIFT modifier; but yazi only knows the binding '/'. -> The
+        // modifier is considered "consumed" and removed.
         let ev = KeyEvent::new(Key::Char('/'), Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Char('/'));
         assert!(ev.mods.is_empty());
         assert_eq!(ev.to_string(), "/");
 
-        // Dasselbe gilt für '?', '!', '@', '$', '(' etc. — Layout erzeugt
-        // sie via Shift; in der Keymap stehen sie als reine Zeichen.
+        // The same applies to '?', '!', '@', '$', '(' etc. — the layout produces
+        // them via shift; in the keymap they are plain characters.
         let ev = from_keyval(0x2f, Modifiers::SHIFT).unwrap(); // GDK_KEY_slash
         assert_eq!(ev.key, Key::Char('/'));
         assert!(ev.mods.is_empty());
@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn ctrl_shift_char_keeps_ctrl_but_clears_shift() {
-        // <C-/> geht nicht verloren: Shift wird konsumiert, Ctrl bleibt.
+        // <C-/> is not lost: shift is consumed, ctrl remains.
         let ev = KeyEvent::new(Key::Char('/'), Modifiers::CONTROL | Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Char('/'));
         assert_eq!(ev.mods, Modifiers::CONTROL);
@@ -450,8 +450,8 @@ mod tests {
 
     #[test]
     fn shift_tab_keeps_modifier() {
-        // <S-Tab> ist ein bewusst konfigurierbares Binding; Tab ist kein
-        // Char, darum von der Shift-Auflösung nicht betroffen.
+        // <S-Tab> is an intentionally configurable binding; Tab is not a
+        // char, so it is not affected by the shift resolution.
         let ev = KeyEvent::new(Key::Tab, Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Tab);
         assert!(ev.mods.contains(Modifiers::SHIFT));

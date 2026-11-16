@@ -1,4 +1,4 @@
-//! Laden, Zusammenführen und Auflösen von Yazi-Keymaps.
+//! Loading, merging and resolving Yazi keymaps.
 
 use crate::action::{Action, ActionParseError};
 use crate::key::{KeyEvent, KeyParseError, format_chord, parse_key};
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
-/// Unveränderte Default-Keymap aus Yazi v26.9.1 (MIT).
+/// Unmodified default keymap from Yazi v26.9.1 (MIT).
 pub const DEFAULT_KEYMAP: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../data/keymap-default.toml"
@@ -175,14 +175,14 @@ impl Binding {
             .join("; ")
     }
 
-    /// `noop` dient in Yazi zum Entbinden einer Taste und wird nicht behalten.
+    /// `noop` is used in Yazi to unbind a key and is not kept.
     pub fn is_noop(&self) -> bool {
         self.actions.len() == 1 && self.actions[0].name == "noop" && self.actions[0].args.is_empty()
     }
 }
 
-/// Yazi vergleicht beim Überschreiben nur die ersten beiden Tasten einer
-/// Sequenz; daraus ergibt sich der Dispatch-Slot.
+/// Yazi compares only the first two keys of a sequence when overwriting;
+/// from that the dispatch slot is derived.
 fn slot(binding: &Binding) -> Vec<KeyEvent> {
     binding.chord.iter().copied().take(2).collect()
 }
@@ -414,7 +414,7 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    /// Lädt die eingebettete Yazi-Default-Keymap.
+    /// Loads the embedded Yazi default keymap.
     pub fn load_default(target: TargetOs) -> Result<Self, KeymapError> {
         Self::load_preset_str(DEFAULT_KEYMAP, target)
     }
@@ -459,10 +459,10 @@ impl Keymap {
                 continue;
             };
 
-            // Yazi-Merge: keymap ersetzt die Basis, sofern vorhanden. Danach
-            // werden prepend/append um die Basis gelegt. Ein Slot ist belegt,
-            // wenn eine Bindung mit denselben ersten zwei Tasten existiert.
-            // noop markiert einen Slot, wird aber selbst nicht übernommen.
+            // Yazi merge: keymap replaces the base, if present. Afterwards
+            // prepend/append are laid around the base. A slot is occupied
+            // when a binding with the same first two keys exists.
+            // noop marks a slot, but is itself not taken over.
             let base = match raw_context.keymap {
                 Some(list) => parse_user_bindings(
                     list,
@@ -576,8 +576,8 @@ impl Keymap {
         diagnostics
     }
 
-    /// Löst eine Tastenfolge auf. Bei mehrdeutigen Präfixen werden die
-    /// möglichen Fortsetzungen in Bindungsreihenfolge zurückgegeben.
+    /// Resolves a key sequence. For ambiguous prefixes the possible
+    /// continuations are returned in binding order.
     pub fn resolve<'a>(&'a self, context: Context, prefix: &[KeyEvent]) -> Resolution<'a> {
         let mut resolution = Resolution::default();
         let mut seen = HashSet::new();
@@ -629,7 +629,7 @@ impl Resolution<'_> {
     }
 }
 
-/// Geladene Keymap inklusive Diagnosen aus dem optionalen Yazi-Import.
+/// Loaded keymap including diagnostics from the optional Yazi import.
 #[derive(Debug, Clone)]
 pub struct KeymapConfig {
     pub keymap: Keymap,
@@ -638,10 +638,10 @@ pub struct KeymapConfig {
 }
 
 impl KeymapConfig {
-    /// Lädt Default, optional Yazi-Import und eigene Keymap.
+    /// Loads the default, optionally the Yazi import and the own keymap.
     ///
-    /// Reihenfolge: `~/.config/yazi-gtk/keymap.toml` gewinnt über den Import
-    /// aus `~/.config/yazi/keymap.toml`, dieser gewinnt über den Default.
+    /// Order: `~/.config/yazi-gtk/keymap.toml` wins over the import
+    /// from `~/.config/yazi/keymap.toml`, which wins over the default.
     pub fn load(paths: &ConfigPaths, target: TargetOs) -> Result<Self, KeymapError> {
         let mut keymap = Keymap::load_default(target)?;
         let mut diagnostics = Vec::new();

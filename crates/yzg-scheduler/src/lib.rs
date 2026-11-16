@@ -1,9 +1,9 @@
-//! Reservierte Worker-Lanes, Prioritäten und kooperativer Abbruch.
+//! Reserved worker lanes, priorities and cooperative cancellation.
 //!
-//! Die Architektur folgt ADR-0004: Jede Lane besitzt eigene Threads und eine
-//! eigene Queue. Innerhalb einer Lane gewinnt die höhere Priorität, bei
-//! Gleichstand gilt FIFO. Laufende Jobs prüfen ein [`CancelToken`] zwischen
-//! nicht-unterbrechbaren Chunks.
+//! The architecture follows ADR-0004: each lane has its own threads and a
+//! own queue. Within a lane the higher priority wins, on a tie
+//! FIFO applies. Running jobs check a [`CancelToken`] between
+//! non-interruptible chunks.
 
 pub mod job;
 pub mod scheduler;

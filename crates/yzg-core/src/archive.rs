@@ -1,16 +1,16 @@
-//! Reine Archiv-Erkennung nach Dateinamen/Extension.
+//! Pure archive detection by file name/extension.
 //!
-//! Dieses Crate kennt kein GTK und keine Subprozesse. Die UI/FS-Schicht
-//! verwendet [`ArchiveKind::detect`], um zu entscheiden, ob ein Eintrag ein
-//! Archiv ist (für Enter→Extract) und welches Kommando Compress/Extract
-//! nutzen soll.
+//! This crate knows no GTK and no subprocesses. The UI/FS layer
+//! uses [`ArchiveKind::detect`] to decide whether an entry is an
+//! archive (for Enter→Extract) and which command Compress/Extract
+//! should use.
 
-/// Erkennbare Archiv- und Kompressionsformate.
+/// Recognizable archive and compression formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveKind {
-    /// `.zip` — `zip`/`unzip` (Frist-Fall `7z`).
+    /// `.zip` — `zip`/`unzip` (fallback `7z`).
     Zip,
-    /// `.tar` (unkomprimiert).
+    /// `.tar` (uncompressed).
     Tar,
     /// `.tar.gz` / `.tgz`.
     TarGz,
@@ -20,31 +20,31 @@ pub enum ArchiveKind {
     TarZst,
     /// `.tar.bz2` / `.tbz` / `.tbz2`.
     TarBz2,
-    /// `.7z` — nur `7z` kann es packen/entpacken.
+    /// `.7z` — only `7z` can pack/extract it.
     SevenZip,
-    /// `.rar` — nur entpackbar (7z), nicht packbar (proprietary).
+    /// `.rar` — extractable only (7z), not packable (proprietary).
     Rar,
-    /// `.gz` — reine Dateikompression (keine Sammlung).
+    /// `.gz` — pure file compression (no collection).
     Gz,
-    /// `.xz` — reine Dateikompression.
+    /// `.xz` — pure file compression.
     Xz,
-    /// `.zst` / `.zstd` — reine Dateikompression.
+    /// `.zst` / `.zstd` — pure file compression.
     Zst,
-    /// `.bz2` / `.bzip2` — reine Dateikompression.
+    /// `.bz2` / `.bzip2` — pure file compression.
     Bz2,
-    /// Kein bekanntes Archiv.
+    /// No known archive.
     Unknown,
 }
 
 impl ArchiveKind {
-    /// Erkennt das Format anhand des (Basis-)Dateinamens.
+    /// Detects the format based on the (base) file name.
     ///
-    /// Doppelte Extensionen (`tar.xz`, `tar.gz`) werden vor der einzelnen
-    /// Extension geprüft, damit `foo.tar.gz` nicht als `.gz` erkannt wird.
+    /// Double extensions (`tar.xz`, `tar.gz`) are checked before the single
+    /// extension, so `foo.tar.gz` is not recognized as `.gz`.
     pub fn detect(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
         let base = lower.rsplit('/').next().unwrap_or(&lower);
-        // Doppelte Extensionen zuerst.
+        // Double extensions first.
         if base.ends_with(".tar.gz") || base.ends_with(".tgz") {
             return Self::TarGz;
         }
@@ -57,7 +57,7 @@ impl ArchiveKind {
         if base.ends_with(".tar.bz2") || base.ends_with(".tbz") || base.ends_with(".tbz2") {
             return Self::TarBz2;
         }
-        // Einzelne Extensionen.
+        // Single extensions.
         if base.ends_with(".tar") {
             return Self::Tar;
         }
@@ -85,25 +85,25 @@ impl ArchiveKind {
         Self::Unknown
     }
 
-    /// Kann in dieses Format gepackt werden (Compress)?
+    /// Can be packed into this format (Compress)?
     pub fn is_compressible(self) -> bool {
         !matches!(self, Self::Unknown | Self::Rar)
     }
 
-    /// Kann daraus entpackt werden (Extract, via 7z/Fallback)?
+    /// Can be extracted from this (Extract, via 7z/fallback)?
     pub fn is_extractable(self) -> bool {
         !matches!(self, Self::Unknown)
     }
 
-    /// Extension für Compress, wenn der Nutzer keinen angeben hat.
-    /// Reine Kompressionsformate (`gz`/`xz`/…) sind nur für genau eine
-    /// Quelle sinnvoll; der Default-Case ist immer `.zip`.
+    /// Extension for Compress if the user did not specify one.
+    /// Pure compression formats (`gz`/`xz`/…) only make sense for exactly one
+    /// source; the default case is always `.zip`.
     pub fn default_compression_extension() -> &'static str {
         "zip"
     }
 }
 
-/// Streicht Archiv-Extensionen wiederholt von einem Namen (yazi `trim_ext`).
+/// Strips archive extensions repeatedly from a name (yazi `trim_ext`).
 /// `photos.tar.gz` → `photos`, `a.zip` → `a`.
 pub fn trim_archive_ext(name: &str) -> String {
     const SINGLE: &[&str] = &[
@@ -131,10 +131,10 @@ fn strip_one(name: &str, exts: &[&str]) -> String {
     name.to_string()
 }
 
-/// Default-Name für Compress: Basisname ohne Extension
-/// (`a.txt` → `a`); Archiv-Extensionen werden komplett entfernt
-/// (`photos.tar.gz` → `photos`). Hidden-Dateien (`.hidden`) bleiben
-/// unverändert (Punkt = kein Trenner).
+/// Default name for Compress: base name without extension
+/// (`a.txt` → `a`); archive extensions are removed completely
+/// (`photos.tar.gz` → `photos`). Hidden files (`.hidden`) stay
+/// unchanged (dot = not a separator).
 pub fn default_compress_name(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
     let trimmed = trim_archive_ext(base);
@@ -144,8 +144,8 @@ pub fn default_compress_name(name: &str) -> String {
     }
 }
 
-/// Sichert eine Archiv-Extension: gibt den Namen unverändert zurück, wenn er
-/// eine erkennbare Archiv-Extension trägt, sonst hängt `.{default}` an.
+/// Ensures an archive extension: returns the name unchanged if it
+/// carries a recognizable archive extension, otherwise appends `.{default}`.
 pub fn ensure_archive_ext(name: &str) -> String {
     if ArchiveKind::detect(name).is_compressible() {
         name.to_string()
@@ -210,10 +210,10 @@ mod tests {
         assert_eq!(trim_archive_ext("a.zip"), "a");
         assert_eq!(trim_archive_ext("a.7z"), "a");
         assert_eq!(trim_archive_ext("a.tar.xz"), "a");
-        // Nicht-Archiv bleibt unverändert.
+        // Non-archive stays unchanged.
         assert_eq!(trim_archive_ext("a.txt"), "a.txt");
-        // Datei, die wörtlich ".zip" heißt: nichts streichen (würde zu
-        // einem unbrauchbaren Ziel-Namen "." führen).
+        // File literally named ".zip": strip nothing (would lead
+        // to an unusable target name ".").
         assert_eq!(trim_archive_ext(".zip"), ".zip");
     }
 
@@ -230,11 +230,11 @@ mod tests {
         assert_eq!(default_compress_name("a.txt"), "a");
         assert_eq!(default_compress_name("/x/y/photos.tar.gz"), "photos");
         assert_eq!(default_compress_name("archive.zip"), "archive");
-        // Keine Extension → unverändert.
+        // No extension → unchanged.
         assert_eq!(default_compress_name("Makefile"), "Makefile");
-        // Hidden-Datei: Punkt ist kein Trenner → unverändert.
+        // Hidden file: dot is not a separator → unchanged.
         assert_eq!(default_compress_name(".hidden"), ".hidden");
-        // Archiv-Namen ohne Basis → unverändert (sicherer Default).
+        // Archive name without a base → unchanged (safer default).
         assert_eq!(default_compress_name(".zip"), ".zip");
     }
 }

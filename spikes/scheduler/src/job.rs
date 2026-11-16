@@ -1,14 +1,14 @@
-//! Jobs, Prioritäten, Abbruchmarken und Scheduler-Ereignisse.
+//! Jobs, priorities, cancellation tokens, and scheduler events.
 
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Niedriger Zahlenwert bedeutet höhere Priorität.
+/// A lower numeric value means higher priority.
 ///
-/// Die Reihenfolge folgt PLAN §3.4:
-/// User File Ops > Listing > sichtbare Preview > Suche > Preload.
+/// The order follows PLAN §3.4:
+/// User File Ops > Listing > visible preview > search > preload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Priority {
@@ -32,11 +32,11 @@ impl fmt::Display for Priority {
     }
 }
 
-/// Fortlaufende Job-ID, pro Scheduler beginnend bei 1.
+/// Sequential job ID, starting at 1 per scheduler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JobId(pub u64);
 
-/// Kooperative Abbruchmarke. Sie wird zwischen zwei Chunks geprüft.
+/// Cooperative cancellation token. It is checked between two chunks.
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
 
@@ -54,7 +54,7 @@ impl CancelToken {
     }
 }
 
-/// Ergebnis eines Jobs aus Sicht des Workers.
+/// Outcome of a job from the worker's perspective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Completed,
@@ -70,17 +70,17 @@ impl fmt::Display for Outcome {
     }
 }
 
-/// Ereignisse, die der Scheduler an den Beobachter sendet.
+/// Events that the scheduler sends to the observer.
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
-    /// Der Worker hat den Job aus der Queue genommen und beginnt die Arbeit.
+    /// The worker has taken the job from the queue and begins working.
     Started { job: JobId, at: Instant },
-    /// Der Job ist beendet – regulär oder durch Abbruch.
+    /// The job has ended – normally or through cancellation.
     Finished {
         job: JobId,
         at: Instant,
         outcome: Outcome,
     },
-    /// Ein noch wartender Job wurde aus der Queue entfernt. Er läuft nie.
+    /// A still-waiting job was removed from the queue. It never runs.
     QueuedCancelled { job: JobId, at: Instant },
 }
