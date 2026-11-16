@@ -1,12 +1,12 @@
-//! Benutzerabsichten und Effekte, die der Reducer erzeugt.
+//! User intents and effects produced by the reducer.
 
 use std::path::{Path, PathBuf};
 
 use crate::state::{SortBy, SortOrder};
 use yzg_config::Binding;
 
-/// Eine Benutzerabsicht. Wird von der Keymap oder der UI erzeugt und vom
-/// Reducer in [`crate::state::AppState`]-Änderungen und [`Effect`]s übersetzt.
+/// A user intent. Produced by the keymap or the UI and translated by the
+/// reducer into [`crate::state::AppState`] changes and [`Effect`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     MovePrev,
@@ -23,13 +23,13 @@ pub enum Action {
     Reload,
     Jump(PathBuf),
     Open,
-    /// „Öffnen mit …“-Menü (`O`/`Shift+Enter` in yazi): Die UI fragt
-    /// registrierte Apps für den MIME-Typ des Cursor-Eintrags ab und
-    /// zeigt eine Auswahl. Der Reducer setzt nur einen Status.
+    /// "Open with …" menu (`O`/`Shift+Enter` in yazi): the UI asks
+    /// registered apps for the MIME type of the cursor entry and
+    /// shows a selection. The reducer only sets a status.
     OpenInteractive,
     Yank,
     Cut,
-    /// Paste; `force = true` bedeutet Überschreiben (Yazis `P`).
+    /// Paste; `force = true` means overwrite (yazi's `P`).
     Paste {
         force: bool,
     },
@@ -38,13 +38,13 @@ pub enum Action {
         path: PathBuf,
         is_dir: bool,
     },
-    /// Löschen anfordern: die UI zeigt einen Bestätigungsdialog und
-    /// dispatchet anschließend `Action::Remove`.
+    /// Request deletion: the UI shows a confirmation dialog and
+    /// dispatches `Action::Remove` afterwards.
     RemoveRequest {
         permanently: bool,
     },
-    /// Löschen (bestätigt): `permanently = false` → Papierkorb (Trash),
-    /// `true` → unwiderrufliches Entfernen.
+    /// Delete (confirmed): `permanently = false` → trash (Trash),
+    /// `true` → permanent removal.
     Remove {
         paths: Vec<PathBuf>,
         permanently: bool,
@@ -52,133 +52,133 @@ pub enum Action {
     SetSort(SortBy, SortOrder),
     VisualToggle,
     ExitVisual,
-    /// Space: Cursor-Eintrag togglen (persistent). Yazis
-    /// `[ "toggle", "arrow 1" ]` ist eine zweitaktige Kette — das `arrow 1`
-    ///-Binding mappen wir separat; `<Space>` emittiert ToggleSelection und
-    /// MoveNext in dieser Reihenfolge.
+    /// Space: toggle the cursor entry (persistent). Yazi's
+    /// `[ "toggle", "arrow 1" ]` is a two-step chain — the `arrow 1`
+    /// binding we map separately; `<Space>` emits ToggleSelection and
+    /// MoveNext in this order.
     ToggleSelection,
-    /// C-a: alle visible (nicht alle entries!) selektieren.
+    /// C-a: select all visible (not all entries!).
     SelectAll,
-    /// C-r: Selektion über dem aktuell sichtbaren Bereich invertieren.
+    /// C-r: invert the selection over the currently visible range.
     InvertSelection,
-    /// Von der UI getriggert, wenn der Visual-Mode verlassen wird:
-    /// Visual-Bereich als persistente Selektion sichern.
+    /// Triggered by the UI when the visual mode is left:
+    /// save the visual range as a persistent selection.
     CommitVisual,
-    /// Selektion komplett löschen (z. B. yazi-Befehl oder Esc-Fall).
+    /// Clear the selection completely (e.g. yazi command or the Esc case).
     ClearSelection,
-    /// `z`: fzf-artige Datei/Ordner-Suche im cwd-Subtree öffnen.
-    /// Imitiert Yazis `plugin fzf`-Aufruf; die UI baut den Dialog selbst.
+    /// `z`: open a fzf-like file/folder search in the cwd subtree.
+    /// Emulates yazi's `plugin fzf` call; the UI builds the dialog itself.
     JumpQuery,
-    /// `Z`: zoxide-Jump-Prompt öffnen (UI-Fall — der Reducer setzt nur
-    /// einen Status; Live-Query liefert die UI über Subprozess).
+    /// `Z`: open the zoxide jump prompt (UI case — the reducer only
+    /// sets a status; the live query is provided by the UI via subprocess).
     ZoxideQuery,
-    /// Sprungziel gewählt: cd zu diesem Pfad.
+    /// Jump target chosen: cd to this path.
     ZoxideJump(PathBuf),
-    /// fzf-Dialog: User hat einen Treffer gewählt. Bei Verzeichnis: cd;
-    /// bei Datei: öffnen (Default-App) und im Listing den Pfad markieren.
+    /// fzf dialog: the user chose a hit. For a directory: cd;
+    /// for a file: open (default app) and mark the path in the listing.
     JumpTo {
         path: PathBuf,
         is_dir: bool,
     },
-    /// Neuen Tab anlegen (yazi-`t t`). cwd kommt vom aktuellen aktiven Tab
-    /// (Yazi-Default: „create a new tab in CWD").
+    /// Create a new tab (yazi `t t`). cwd comes from the current active tab
+    /// (yazi default: "create a new tab in CWD").
     TabNew,
-    /// Tab schliessen. Wenn nur ein Tab uebrig waere, entspricht das
-    /// „Quit" (yazi-Paritaet: close aktiven Tab, sonst nichts).
+    /// Close a tab. If only one tab would remain, that is
+    /// "Quit" (yazi parity: close active tab, otherwise nothing).
     TabClose,
-    /// Direkt-Switch auf Index (0-basiert; yazi `1`..`9`).
+    /// Direct switch to index (0-based; yazi `1`..`9`).
     TabSwitch(usize),
-    /// Wrap-around relativ: `+1` = next, `-1` = prev. Boundaries clammen
-    /// nicht — wir drehen durch (yazi `[`/`]`).
+    /// Relative wrap-around: `+1` = next, `-1` = prev. Boundaries are not
+    /// clamped — we wrap around (yazi `[`/`]`).
     TabSwitchRelative(i32),
-    /// Tabs vertauschen (yazi `{`/`}`).
+    /// Swap tabs (yazi `{`/`}`).
     TabSwap(i32),
-    /// Interaktiver Rename: UI öffnet einen Prompt mit dem aktuellen Titel,
-    /// Enter schickt `TabRenameCommit`. Entspricht yazi `tab_rename
+    /// Interactive rename: the UI opens a prompt with the current title,
+    /// Enter sends `TabRenameCommit`. Corresponds to yazi `tab_rename
     /// --interactive` (`t r`).
     TabRenamePrompt,
-    /// Rename bestätigt. Leerer String = Custom-Name löschen, zurück zum
-    /// automatischen cwd-Titel (Yazi-Verhalten bei leerem Input).
+    /// Rename committed. Empty string = clear the custom name, back to
+    /// the automatic cwd title (yazi behavior on empty input).
     TabRenameCommit(String),
-    /// Shell-Suche: UI oeffnet einen modalen Dialog mit Live-Ergebnissen.
-    /// `by_content = false` → fd (Dateinamen), `true` → rg (Inhalt).
+    /// Shell search: the UI opens a modal dialog with live results.
+    /// `by_content = false` → fd (file names), `true` → rg (content).
     SearchPrompt {
         by_content: bool,
     },
-    /// User hat einen Such-Treffer gewaehlt: Verhalten haengt vom Typ ab.
-    /// - Dir: cd hinein.
-    /// - File (via fd): parent-cd + select (yazi-Paritaet, kein Auto-Open).
-    /// - File (via rg): parent-cd + select; die Treffer-Zeile geht via
-    ///   Status sichtbar in den Kernstatus („texti.txt:24").
+    /// The user chose a search hit: behavior depends on the type.
+    /// - Dir: cd into it.
+    /// - File (via fd): parent-cd + select (yazi parity, no auto-open).
+    /// - File (via rg): parent-cd + select; the hit line goes via
+    ///   status visibly into the core status ("texti.txt:24").
     SearchSelect {
         path: PathBuf,
         is_dir: bool,
     },
-    /// Task-Manager anzeigen (yazi `w` im mgr, `show --tasks`).
+    /// Show the task manager (yazi `w` in mgr, `show --tasks`).
     TasksShow,
-    /// Markierten Task abbrechen (yazi `x` im tasks-Kontext). Der Index ist
-    /// die Position im sichtbaren Task-Overlay (0-basiert).
+    /// Cancel the marked task (yazi `x` in the tasks context). The index is
+    /// the position in the visible task overlay (0-based).
     TaskCancel(usize),
-    /// Live-Find: springt zum ersten Eintrag ab Cursor, der den Query
-    /// enthält (smart-case). `previous` = Rückwärtssuche (`?`), sonst `/`.
+    /// Live find: jumps to the first entry after the cursor that contains
+    /// the query (smart-case). `previous` = reverse search (`?`), otherwise `/`.
     Find {
         query: String,
         previous: bool,
     },
-    /// Nächster/voriger Treffer der letzten Find-Query (`n`/`N` in yazi).
+    /// Next/previous hit of the last find query (`n`/`N` in yazi).
     FindArrow {
         previous: bool,
     },
-    /// Filter-Anfrage: die UI öffnet den Inline-Filterprompt, Tippen
-    /// dispatchet `Action::Filter` mit dem aktuellen Text.
+    /// Filter request: the UI opens the inline filter prompt, typing
+    /// dispatches `Action::Filter` with the current text.
     FilterRequest,
-    /// Live-Filterung: `Some(query)` filtert, `None` oder leeres Query
-    /// zeigt alle Einträge wieder an.
+    /// Live filtering: `Some(query)` filters, `None` or an empty query
+    /// shows all entries again.
     Filter {
         query: Option<String>,
     },
-    /// Externes Kommando aus der Keymap ausführen (yazi `spawn`).
-    /// `command` ist der verbliebene Teil der `run`-Zeile (ohne `spawn`),
-    /// z. B. `kitty --start-directory "$PWD"`. Die UI führt es via
-    /// `sh -c` im aktiven cwd aus, mit den Umgebungsvariablen
-    /// `PWD` (aktuelles cwd), `SELECTED` (markierte Pfade,
-    /// shell-quoted, leer wenn keine) und `CURRENT` (Cursor-Pfad,
-    /// shell-quoted, leer wenn keine Datei). Nicht blockierend: das
-    /// Kind wird detached.
+    /// Run an external command from the keymap (yazi `spawn`).
+    /// `command` is the remaining part of the `run` line (without `spawn`),
+    /// e.g. `kitty --start-directory "$PWD"`. The UI runs it via
+    /// `sh -c` in the active cwd, with the environment variables
+    /// `PWD` (current cwd), `SELECTED` (marked paths,
+    /// shell-quoted, empty if none) and `CURRENT` (cursor path,
+    /// shell-quoted, empty if no file). Non-blocking: the
+    /// child is detached.
     Shell {
         command: String,
     },
-    /// Interaktives Shell-Prompt (yazi `;`/`shell --interactive`): die
-    /// UI öffnet den Inline-Prompt (`>`), der eingegebene Text wird
-    /// beim Enter als `Action::Shell` mit `command = eingegebener Text`
-    /// ausgeführt.
+    /// Interactive shell prompt (yazi `;`/`shell --interactive`): the
+    /// UI opens the inline prompt (`>`), the entered text is
+    /// executed on Enter as `Action::Shell` with
+    /// `command = entered text`.
     ShellPrompt,
-    /// `ca`: Archiv-Namen-Prompt öffnen (vorbefüllt: Cursor-Name ohne
-    /// Extension). Enter committet den Namen als `Action::Compress`.
-    /// (Aktuelles yazi hat kein Compress-Binding; `ca` ist yzg's
-    /// Chord in der freien `c`-Familie.)
+    /// `ca`: open the archive name prompt (prefilled: cursor name without
+    /// extension). Enter commits the name as `Action::Compress`.
+    /// (Current yazi has no compress binding; `ca` is yzg's
+    /// chord in the free `c` family.
     CompressPrompt,
-    /// Auswahl (Marks/Visual/Cursor — `focused_paths`) in EINEM Archiv
-    /// im cwd komprimieren. `archive` ist ein Name relativ zum cwd oder
-    /// ein absoluter Pfad; das Format kommt aus der Extension
-    /// (`.zip`, `.7z`, `.tar.xz`, …), ohne Extension wird `.zip`
-    /// angehängt.
+    /// Compress the selection (Marks/Visual/Cursor — `focused_paths`) into ONE
+    /// archive in the cwd. `archive` is a name relative to the cwd or
+    /// an absolute path; the format comes from the extension
+    /// (`.zip`, `.7z`, `.tar.xz`, …), without an extension `.zip`
+    /// is appended.
     Compress {
         archive: PathBuf,
     },
-    /// `cx` bzw. Enter auf einem Archiv (yazi-Parität: die Open-Table
-    /// macht aus Enter auf Archiv ein Extract): den Eintrag unter dem
-    /// Cursor in seinem Elternverzeichnis (== cwd) entpacken.
+    /// `cx` or Enter on an archive (yazi parity: the open table
+    /// turns Enter on an archive into an Extract): extract the entry under the
+    /// cursor into its parent directory (== cwd).
     Extract,
-    /// `i`: Datei-Infos-Dialog für den Eintrag unter dem Cursor öffnen
-    /// (Modus, Owner/Gruppe, Zeitstempel, Inode, Symlink-Ziel, …).
-    /// Die UI sammelt die Fakten asynchron (FileOps-Lane) und zeigt sie
-    /// in einem modalen Dialog.
+    /// `i`: open the file info dialog for the entry under the cursor
+    /// (mode, owner/group, timestamp, inode, symlink target, …).
+    /// The UI collects the facts asynchronously (FileOps lane) and shows them
+    /// in a modal dialog.
     FileInfo,
     Quit,
 }
 
-/// Seiteneffekt, den die UI ausführen muss (Worker-Job, Fenster schließen).
+/// Side effect that the UI must run (worker job, close window).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     LoadDirectory {
@@ -190,108 +190,108 @@ pub enum Effect {
     Yank {
         paths: Vec<PathBuf>,
     },
-    /// Dateioperationen: Quellen → Zielverzeichnis. `cut=true` = Verschieben,
-    /// `force=true` = Ziel bei Konflikt überschreiben.
+    /// File operations: sources → destination directory. `cut=true` = move,
+    /// `force=true` = overwrite destination on conflict.
     Paste {
         sources: Vec<PathBuf>,
         dst: PathBuf,
         cut: bool,
         force: bool,
     },
-    /// `from` wird zu `to` umbenannt (Ziel ist absoluter Pfad).
+    /// `from` is renamed to `to` (target is an absolute path).
     Rename {
         from: PathBuf,
         to: PathBuf,
     },
-    /// Datei oder Verzeichnis anlegen (ist_dir entscheidet).
+    /// Create a file or directory (ist_dir decides).
     Create {
         path: PathBuf,
         is_dir: bool,
     },
-    /// Dateien/Verzeichnisse löschen (bestätigt). `permanently = false`
-    /// bedeutet Papierkorb, `true` unwiderrufliches Entfernen.
+    /// Delete files/directories (confirmed). `permanently = false`
+    /// means trash, `true` permanent removal.
     Remove {
         paths: Vec<PathBuf>,
         permanently: bool,
     },
-    /// Die sichtbare Liste hat sich geändert (z. B. Filter gelöscht per
-    /// Esc im Normalmodus). Die UI soll die Liste neu befüllen, ohne
-    /// etwas anderes anzufassen.
+    /// The visible list has changed (e.g. filter cleared via
+    /// Esc in normal mode). The UI should refill the list without
+    /// touching anything else.
     RefreshList,
-    /// „Öffnen mit …“-Dialog für diesen Pfad: UI listet Apps und öffnet
-    /// nach Auswahl. (Nicht aus dem Worker — braucht `gio::AppInfo`.)
+    /// "Open with …" dialog for this path: the UI lists apps and opens
+    /// after selection. (Not from the worker — needs `gio::AppInfo`).
     OpenInteractive {
         path: PathBuf,
     },
-    /// `zoxide add <path>`: wird nach jeder Verzeichnis-Navigation in einer
-    /// Background-Task abgesetzt, damit zoxide die neue CWD lernt.
+    /// `zoxide add <path>`: is queued in a background task after each directory
+    /// navigation, so zoxide learns the new CWD.
     ZoxideTrack {
         path: PathBuf,
     },
-    /// Aufforderung an die UI, den zoxide-Prompt mit Live-Query zu präsentieren.
-    /// Kommt aus `Action::ZoxideQuery`; der eigentliche Query läuft in der UI,
-    /// die zoxide-process-Calls macht.
+    /// Request to the UI to present the zoxide prompt with live query.
+    /// Comes from `Action::ZoxideQuery`; the actual query runs in the UI,
+    /// which makes the zoxide process calls.
     ZoxidePrompt,
-    /// Aufforderung an die UI, den fzf-artigen Jump-Dialog zu präsentieren.
-    /// Der Walk läuft via `yzg_jump::JumpWalker` im Hintergrund; das UI
-    /// filtert clientseitig über den bisher gesammelten Buffer.
+    /// Request to the UI to present the fzf-like jump dialog.
+    /// The walk runs in the background via `yzg_jump::JumpWalker`; the UI
+    /// filters client-side over the buffer collected so far.
     JumpPrompt,
-    /// Aufforderung an die UI, den Tab-Rename-Inline-Prompt mit dem
-    /// aktuellen Titel des aktiven Tabs vorbefüllt zu öffnen. Enter
-    /// dispatched `Action::TabRenameCommit`.
+    /// Request to the UI to open the tab rename inline prompt prefilled
+    /// with the current title of the active tab. Enter
+    /// dispatches `Action::TabRenameCommit`.
     TabRenamePrompt,
-    /// Aufforderung an die UI, das Task-Manager-Overlay zu öffnen
-    /// (Liste laufender Datei-Ops, j/k + x wie yazi `w`).
+    /// Request to the UI to open the task manager overlay
+    /// (list of running file ops, j/k + x like yazi `w`).
     TasksOverlay,
-    /// Aufforderung an die UI, den Shell-Such-Dialog zu öffnen
-    /// (Query-Entry + Live-Liste, via fd oder rg).
+    /// Request to the UI to open the shell search dialog
+    /// (query entry + live list, via fd or rg).
     SearchOverlay {
         by_content: bool,
     },
-    /// Externes Kommando ausführen (yazi `spawn`-Binding). Die UI führt
-    /// `sh -c command` detached im `cwd` aus und setzt die
-    /// Umgebungsvariablen PWD (cwd), SELECTED (markierte Pfade,
-    /// Shell-quoted) und CURRENT (Cursor-Pfad, Shell-quoted; leer wenn
-    /// keine Datei). Fehler (sh nicht erreichbar, Command nicht
-    /// gefunden) landen in einem Toast.
+    /// Run an external command (yazi `spawn` binding). The UI runs
+    /// `sh -c command` detached in `cwd` and sets the
+    /// environment variables PWD (cwd), SELECTED (marked paths,
+    /// shell-quoted) and CURRENT (cursor path, shell-quoted; empty if
+    /// no file). Errors (sh not reachable, command not
+    /// found) land in a toast.
     Shell {
         command: String,
         cwd: PathBuf,
         selected: Vec<PathBuf>,
         current: Option<PathBuf>,
     },
-    /// Aufforderung an die UI, das interaktive Shell-Prompt (`>`-Inline-
-    /// Prompt) zu öffnen. Enter übernimmt den eingegebenen Text als
+    /// Request to the UI to open the interactive shell prompt (`>` inline
+    /// prompt). Enter takes the entered text as
     /// `Action::Shell` (yazi `;` / `shell --interactive`).
     ShellPrompt,
-    /// Aufforderung an die UI, das Archiv-Namen-Prompt (`?`-Inline-Prompt
-    /// bzw. Kompress-Prefix) vorbefüllt mit dem Cursor-Namen ohne
-    /// Extension zu öffnen. Enter dispatcht `Action::Compress`.
+    /// Request to the UI to open the archive name prompt (`?` inline
+    /// prompt respectively compress prefix) prefilled with the cursor name without
+    /// extension. Enter dispatches `Action::Compress`.
     CompressPrompt {
         default_name: String,
     },
-    /// Auswahl in EINEM Archiv im `dst` (== cwd) komprimieren. `archive`
-    /// ist das Ziel-Archiv als `PathBuf` (absolut oder relativ zu `dst`);
-    /// das Format leitet die UI aus der Extension ab.
+    /// Compress the selection into ONE archive in `dst` (== cwd). `archive`
+    /// is the target archive as a `PathBuf` (absolute or relative to `dst`);
+    /// the UI derives the format from the extension.
     Compress {
         sources: Vec<PathBuf>,
         dst: PathBuf,
         archive: PathBuf,
     },
-    /// `src` (ein Archiv im cwd) in sein Elternverzeichnis (== cwd)
-    /// entpacken. Die UI legt — wie yazi — erst einen Temp-Ordner an und
-    /// „tidyt" das Ergebnis (einzelner Eintrag → rename, mehrere →
-    /// Ordner `<trim_ext(name)>/`).
+    /// Extract `src` (an archive in the cwd) into its parent directory (== cwd).
+    /// The UI — like yazi — first creates a temp directory and
+    /// "tidies" the result (single entry → rename, multiple →
+    /// directory `<trim_ext(name)>/`).
     Extract {
         src: PathBuf,
         dst: PathBuf,
     },
-    /// Datei-Infos anzeigen (`i`). `paths` = `focused_paths`
-    /// (Marks > Visual > Cursor), mindestens ein Eintrag. Einzel-Pfad
-    /// zeigt die Details (`yzg_fs::fileinfo::query`), mehrere zeigen die
-    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
-    /// `yzg_fs::fileinfo::common_rows`). Die UI sammelt die Fakten
-    /// asynchron (FileOps-Lane) und zeigt sie in einem modalen
+    /// Show file info (`i`). `paths` = `focused_paths`
+    /// (Marks > Visual > Cursor), at least one entry. A single path
+    /// shows the details (`yzg_fs::fileinfo::query`), multiple show the
+    /// combined info (count, kind, total size — yazi parity,
+    /// `yzg_fs::fileinfo::common_rows`). The UI collects the facts
+    /// asynchronously (FileOps lane) and shows them in a modal
     /// `adw::Dialog`.
     FileInfo {
         paths: Vec<PathBuf>,
@@ -299,19 +299,19 @@ pub enum Effect {
     Quit,
 }
 
-/// Übersetzt die Aktionen einer Yazi-Bindung in Kern-Actions.
+/// Translates the actions of a yazi binding into core actions.
 ///
-/// Unbekannte Aktionen (Plugins, Shell, Suche) werden für die erste
-/// vertikale Scheibe ignoriert. `cwd` und `home` dienen der Expansion von
-/// relativen `cd`-Argumenten und `~`.
+/// Unknown actions (plugins, shell, search) are ignored for the first
+/// vertical slice. `cwd` and `home` serve the expansion of
+/// relative `cd` arguments and `~`.
 pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) -> Vec<Action> {
     let mut out = Vec::new();
     for action in &binding.actions {
         if action.name == "noop" {
             continue;
         }
-        // `spawn` wird separat gehandhabt: er braucht den ROHEN Run-String
-        // (Quotes, `$VARS`), nicht die tokenisierte Arg-Liste.
+        // `spawn` is handled separately: it needs the RAW run string
+        // (quotes, `$VARS`), not the tokenized arg list.
         if action.name == "spawn" {
             if let Some(shell) = action.raw.trim().strip_prefix("spawn") {
                 let command = shell.trim();
@@ -323,10 +323,10 @@ pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) 
             }
             continue;
         }
-        // `shell` wie `spawn`: braucht den ROHEN String (Quotes, $VARS).
-        // `shell --interactive` (yazi `;`) öffnet den Prompt;
-        // `shell --orphan/--confirm <cmd>` führt <cmd> detached aus
-        // (Flags werden gefiltert, der Rest ist das Kommando).
+        // `shell` like `spawn`: needs the RAW string (quotes, $VARS).
+        // `shell --interactive` (yazi `;`) opens the prompt;
+        // `shell --orphan/--confirm <cmd>` runs <cmd> detached
+        // (flags are filtered, the rest is the command).
         if action.name == "shell" {
             let rest = action.raw.trim().strip_prefix("shell").unwrap_or("").trim();
             let command = rest
@@ -364,15 +364,15 @@ pub(crate) fn map_action(
         "arrow" => match first {
             Some("prev") => Some(Action::MovePrev),
             Some("next") => Some(Action::MoveNext),
-            // Yazi-Parität: `arrow N` = N Schritte (N>0 runter, N<0 rauf).
-            // Wird in `<Space>` (`["toggle", "arrow 1"]`) benutzt.
+            // Yazi parity: `arrow N` = N steps (N>0 down, N<0 up).
+            // Used in `<Space>` (`["toggle", "arrow 1"]`).
             Some("top") => Some(Action::MoveTop),
             Some("bot") => Some(Action::MoveBottom),
             Some("-50%") | Some("-100%") => Some(Action::PageUp),
             Some("50%") | Some("100%") => Some(Action::PageDown),
             Some(arg) => match arg.parse::<isize>() {
-                Ok(n) if n > 0 => Some(Action::MoveNext), // grob
-                Ok(n) if n < 0 => Some(Action::MovePrev), // grob
+                Ok(n) if n > 0 => Some(Action::MoveNext), // approx
+                Ok(n) if n < 0 => Some(Action::MovePrev), // approx
                 _ => None,
             },
             None => None,
@@ -387,7 +387,7 @@ pub(crate) fn map_action(
             }
         }
         "yank" => {
-            // `yank --cut` = Yazis x-Binding.
+            // `yank --cut` = yazi's x binding.
             if args.iter().any(|a| a == "--cut") {
                 Some(Action::Cut)
             } else {
@@ -410,12 +410,12 @@ pub(crate) fn map_action(
         "hidden" if first == Some("toggle") => Some(Action::ToggleHidden),
         "visual_mode" => Some(Action::VisualToggle),
         "escape" => Some(Action::ExitVisual),
-        // Selektion: `<Space>` togglet, `<C-a>` alles, `<C-r>` invertiert.
-        // `toggle_all --state=on` wird wie `toggle_all` ohne Args gehandhabt
-        // (wir selektieren ohnehin über dem Sichtbaren).
+        // Selection: `<Space>` toggles, `<C-a>` all, `<C-r>` inverts.
+        // `toggle_all --state=on` is handled like `toggle_all` without args
+        // (we select over the visible anyway).
         "toggle" => Some(Action::ToggleSelection),
-        // Tab-Verwaltung (yazi `t t` / `1..9` / `[`/`]` / `{`/`}` /
-        // `<C-c>` im mgr-Kontext).
+        // Tab management (yazi `t t` / `1..9` / `[`/`]` / `{`/`}` /
+        // `<C-c>` in the mgr context).
         "tab_create" => Some(Action::TabNew),
         "tab_switch" => {
             let raw = args.first()?;
@@ -431,8 +431,8 @@ pub(crate) fn map_action(
             raw.parse().ok().map(Action::TabSwap)
         }
         "tab_rename" => {
-            // Yazi: `tab_rename <name>` setzt direkt, `--interactive`
-            // oeffnet den Prompt. Wir unterstuetzen beides.
+            // Yazi: `tab_rename <name>` sets directly, `--interactive`
+            // opens the prompt. We support both.
             if args.iter().any(|a| a == "--interactive") {
                 Some(Action::TabRenamePrompt)
             } else {
@@ -440,18 +440,18 @@ pub(crate) fn map_action(
                     .map(|name| Action::TabRenameCommit((*name).to_string()))
             }
         }
-        // Yazi `<C-c>` im mgr: „Close the current tab, or quit if it's last".
-        // Im tasks-Kontext wird `close` vom Overlay abgefangen, bevor eine
-        // Action entsteht — dieser Arm ist der mgr-Fall.
+        // Yazi `<C-c>` in mgr: "Close the current tab, or quit if it's last".
+        // In the tasks context `close` is intercepted by the overlay before an
+        // action is created — this arm is the mgr case.
         "close" => Some(Action::TabClose),
-        // Task-Manager-Anzeige: `w` trägt in yazi `tasks:show`
-        // (neuere Syntax), ältere Configs nutzen `show --tasks`.
-        // Wir akzeptieren beide.
+        // Task manager display: `w` carries `tasks:show` in yazi
+        // (newer syntax), older configs use `show --tasks`.
+        // We accept both.
         "show" if args.iter().any(|a| a == "--tasks") => Some(Action::TasksShow),
         "tab_tasks" => Some(Action::TasksShow),
         "tasks:show" => Some(Action::TasksShow),
         "tasks_show" => Some(Action::TasksShow),
-        // Yazi s/S: search --via=fd (Dateiname) bzw. --via=rg (Inhalt).
+        // Yazi s/S: search --via=fd (file name) respectively --via=rg (content).
         "search" => {
             let via = args
                 .iter()
@@ -463,13 +463,13 @@ pub(crate) fn map_action(
                 _ => None,
             }
         }
-        // `z` in yazi-default: führt `plugin zoxide` aus. Wir haben zoxide
-        // hart eingebaut — das Mapping geht direkt auf unsere Action.
+        // `z` in yazi-default: runs `plugin zoxide`. We have zoxide
+        // hard built in — the mapping goes directly to our action.
         "zoxide" => Some(Action::ZoxideQuery),
         "toggle_all" => {
-            // Argumentformen: `--state=on` = alles wählen; kein weiteres
-            // Argument = invertieren. Yazis Variante mit `--state=off`
-            // (alles abwählen) ist ein Randfall — wir mappen das auf
+            // Argument forms: `--state=on` = select all; no further
+            // argument = invert. Yazi's variant with `--state=off`
+            // (deselect all) is an edge case — we map it to
             // ClearSelection.
             match first {
                 Some("on") | Some("--state=on") => Some(Action::SelectAll),
@@ -482,20 +482,20 @@ pub(crate) fn map_action(
             let raw = first?;
             Some(Action::Jump(expand_path(raw, cwd, home)?))
         }
-        // `plugin <name>`: wir haben zwei Plugins fest eingebaut, die in
-        // yazi externe Lua-Skripte sind.
+        // `plugin <name>`: we have two plugins hard built in, which are
+        // external Lua scripts in yazi.
         "plugin" => match first {
             Some("fzf") => Some(Action::JumpQuery),
             Some("zoxide") => Some(Action::ZoxideQuery),
             _ => None,
         },
-        // Archiv-Operationen: `compress` öffnet den Namen-Prompt,
-        // `extract` entpackt den Cursor-Eintrag (yazi `task create
+        // Archive operations: `compress` opens the name prompt,
+        // `extract` extracts the cursor entry (yazi `task create
         // --compress` / `--extract`).
         "compress" => Some(Action::CompressPrompt),
         "extract" => Some(Action::Extract),
-        // Datei-Infos: `fileinfo` öffnet den Inspector für den
-        // Cursor-Eintrag (yzg-eigen, yazi hat nur mediainfo für Medien).
+        // File info: `fileinfo` opens the inspector for the
+        // cursor entry (yzg's own, yazi has only mediainfo for media).
         "fileinfo" => Some(Action::FileInfo),
         _ => None,
     }
@@ -510,7 +510,7 @@ fn map_sort(args: &[String]) -> Option<Action> {
         "size" => SortBy::Size,
         _ => return None,
     };
-    // Häufige Änderung: Sortierungs-Toggle in `,sS` liefert `--reverse=yes`.
+    // Common change: the sorting toggle in `,sS` yields `--reverse=yes`.
     let reverse = args.iter().any(|arg| arg == "--reverse=yes");
     Some(Action::SetSort(
         by,
@@ -522,7 +522,7 @@ fn map_sort(args: &[String]) -> Option<Action> {
     ))
 }
 
-/// Expandiert `~`, absolute und relative Pfade; `None` bei leerem Argument.
+/// Expands `~`, absolute and relative paths; `None` for an empty argument.
 pub fn expand_path(raw: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
     if raw.is_empty() {
         return None;
@@ -573,9 +573,9 @@ mod tests {
         let spawn = |run: &str| {
             let action = yzg_config::Action::parse(run).unwrap();
             let mut binding = binding(&[("noop", &[])]);
-            // Den Noop durch den geparsten Spawn-Action ersetzen; `raw`
-            // trägt die Original-Run-Zeile (Quotes, $VARS) — das ist
-            // der entscheidende Unterschied zur Token-Ansicht.
+            // Replace the Noop with the parsed spawn action; `raw`
+            // carries the original run line (quotes, $VARS) — that is
+            // the decisive difference from the token view.
             binding.actions = vec![action];
             actions_from_binding(&binding, cwd, Some(home))
         };
@@ -585,15 +585,15 @@ mod tests {
                 command: r#"kitty --start-directory "$PWD""#.to_string()
             }]
         );
-        // Platzhalter für Selektion: `$SELECTED`/`$CURRENT` bleiben
-        // unverändert im String (die Shell expandiert sie).
+        // Placeholders for selection: `$SELECTED`/`$CURRENT` stay
+        // unchanged in the string (the shell expands them).
         assert_eq!(
             spawn(r#"spawn echo "$SELECTED" "$CURRENT""#),
             [Action::Shell {
                 command: r#"echo "$SELECTED" "$CURRENT""#.to_string()
             }]
         );
-        // Leeres spawn (nur Name) → kein Action.
+        // Empty spawn (name only) → no action.
         assert_eq!(spawn("spawn"), []);
     }
 
@@ -604,21 +604,21 @@ mod tests {
         let shell = |run: &str| {
             let action = yzg_config::Action::parse(run).unwrap();
             let mut binding = binding(&[("noop", &[])]);
-            // `raw` trägt die Original-Run-Zeile — für `shell` ebenso
-            // entscheidend wie für `spawn` (Quotes, $VARS).
+            // `raw` carries the original run line — just as
+            // decisive for `shell` as for `spawn` (quotes, $VARS).
             binding.actions = vec![action];
             actions_from_binding(&binding, cwd, Some(home))
         };
-        // yazi `T`-Binding aus der User-Keymap: Flags werden gefiltert,
-        // der Rest ist das Kommando für `sh -c`.
+        // yazi `T` binding from the user keymap: flags are filtered,
+        // the rest is the command for `sh -c`.
         assert_eq!(
             shell("shell --orphan --confirm kitty"),
             [Action::Shell { command: "kitty".to_string() }]
         );
-        // Bloßes `shell` (yazi `;` = `shell --interactive`) → Prompt.
+        // Bare `shell` (yazi `;` = `shell --interactive`) → prompt.
         assert_eq!(shell("shell"), [Action::ShellPrompt]);
         assert_eq!(shell("shell --interactive"), [Action::ShellPrompt]);
-        // Kommando mit internen Quotes: der rohe Rest bleibt 1:1 erhalten.
+        // Command with internal quotes: the raw rest stays 1:1 intact.
         assert_eq!(
             shell(r#"shell --orphan sh -c 'echo "$PWD"'"#),
             [Action::Shell {
@@ -701,8 +701,8 @@ mod tests {
 
     #[test]
     fn plugin_fzf_maps_to_jump_query() {
-        // yazi-z default: `plugin fzf` — in yzg haben wir das fest eingebaut
-        // als nativer Jump-Dialog.
+        // yazi-z default: `plugin fzf` — in yzg we have that hard built in
+        // as a native jump dialog.
         let cwd = Path::new("/work");
         let mapped = actions_from_binding(&binding(&[("plugin", &["fzf"])]), cwd, None);
         assert_eq!(mapped, [Action::JumpQuery]);
@@ -710,15 +710,15 @@ mod tests {
 
     #[test]
     fn multi_action_binding_keeps_order() {
-        // `<Space>` in Yazi: `[ "toggle", "arrow 1" ]` — also erst Selektion
-        // togglen, dann Cursor nach unten. Reihenfolge ist essenziell.
+        // `<Space>` in yazi: `[ "toggle", "arrow 1" ]` — i.e. first toggle the selection,
+        // then the cursor down. Order is essential.
         let cwd = Path::new("/work");
         let mapped =
             actions_from_binding(&binding(&[("toggle", &[]), ("arrow", &["1"])]), cwd, None);
         assert_eq!(
             mapped,
             [Action::ToggleSelection, Action::MoveNext],
-            "<Space>-Kette: toggle dann arrow down"
+            "<Space> chain: toggle then arrow down"
         );
     }
 }

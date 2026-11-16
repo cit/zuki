@@ -111,7 +111,7 @@ fn every_preset_key_roundtrips_through_gdk_keyval() {
 
 #[test]
 fn gdk_keyval_edge_cases() {
-    // Shift+Tab kommt auf X11/Wayland als ISO_Left_Tab an.
+    // Shift+Tab arrives on X11/Wayland as ISO_Left_Tab.
     assert_eq!(
         from_keyval(
             keymap_spike::key::gdk_keyval::ISO_LEFT_TAB,
@@ -119,10 +119,10 @@ fn gdk_keyval_edge_cases() {
         ),
         Some(key("<S-Tab>"))
     );
-    // Unicode oberhalb von Latin-1 nutzt das 0x01000000-Präfix.
+    // Unicode above Latin-1 uses the 0x01000000 prefix.
     assert_eq!(from_keyval(0x0100_20ac, Modifiers::empty()), Some(key("€")));
     assert_eq!(to_keyval(key("€")), 0x0100_20ac);
-    // Unbekannte Keyvals werden verworfen, statt zu raten.
+    // Unknown keyvals are discarded rather than guessed.
     assert_eq!(from_keyval(0x01ff_ffff, Modifiers::empty()), None);
 }
 
@@ -137,7 +137,7 @@ fn which_key_lists_continuations() {
         .iter()
         .map(|continuation| continuation.next.to_string())
         .collect::<Vec<_>>();
-    // Reihenfolge folgt der Preset-Datei, nicht dem Alphabet.
+    // The order follows the preset file, not the alphabet.
     assert_eq!(next, ["g", "h", "c", "d", "t", "<Space>", "f"]);
     assert_eq!(
         resolution.continuations[0].binding.desc.as_deref(),
@@ -266,7 +266,7 @@ append_keymap = [
         .iter()
         .map(Binding::chord_string)
         .collect::<Vec<_>>();
-    // y (prepend) + x (keymap) + z (append); das append-x kollidiert mit keymap.
+    // y (prepend) + x (keymap) + z (append); the append-x collides with keymap.
     assert_eq!(chords, ["y", "x", "z"]);
     assert_eq!(map.context_bindings(Context::Mgr).len(), 3);
 }
@@ -281,7 +281,7 @@ prepend_keymap = [{ on = "j", run = "plugin custom", desc = "Override" }]
     let mut map = preset();
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    // Der Preset-Slot 'j' wird ersetzt, nicht dupliziert.
+    // The preset slot 'j' is replaced, not duplicated.
     assert_eq!(map.context_bindings(Context::Mgr).len(), 116);
 
     let resolution = map.resolve(Context::Mgr, &[key("j")]);

@@ -1,4 +1,4 @@
-//! GTK4-/libadwaita-Oberfläche für Yazi GTK.
+//! GTK4/libadwaita frontend for Yazi GTK.
 
 pub mod window;
 
@@ -12,18 +12,18 @@ use libadwaita as adw;
 use yzg_config::KeymapConfig;
 use yzg_core::AppState;
 
-/// Optionen für den Aufbau des Hauptfensters.
+/// Options for building the main window.
 pub struct UiOptions {
     pub state: AppState,
     pub keymap: KeymapConfig,
     pub home: Option<PathBuf>,
-    /// Tasten, die nach dem initialen Laden automatisch gesendet werden.
+    /// Keys that are sent automatically after the initial load.
     pub smoke_keys: Vec<yzg_config::KeyEvent>,
-    /// Beendet die Anwendung nach `n` Millisekunden (UI-Smoke-Test).
+    /// Terminates the application after `n` milliseconds (UI smoke test).
     pub smoke_ms: Option<u64>,
 }
 
-/// Baut das Hauptfenster und startet das initiale Listing.
+/// Builds the main window and starts the initial listing.
 pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWindow {
     window::build(app, options)
 }

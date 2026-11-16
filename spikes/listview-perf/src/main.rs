@@ -1,12 +1,12 @@
-//! M0-Spike: Skalierung von `GtkListView` mit sehr großen Modellen.
+//! M0 spike: scaling of `GtkListView` with very large models.
 //!
-//! Misst:
-//! - Zeit bis zum ersten Frame (ab Prozessstart),
-//! - Aufbauzeit des Modells,
-//! - RSS nach First Paint und am Ende,
-//! - FPS und maximale Frame-Lücke beim programmatischen Scrollen.
+//! Measures:
+//! - time to the first frame (from process start),
+//! - model build time,
+//! - RSS after first paint and at the end,
+//! - FPS and maximum frame gap during programmatic scrolling.
 //!
-//! Das ist Wegwerf-Code, kein Produktcode.
+//! This is throwaway code, not production code.
 
 use gtk::prelude::*;
 use gtk::{
@@ -44,19 +44,19 @@ fn parse_args() -> Config {
         match arg.as_str() {
             "--items" => {
                 if let Some(v) = args.next() {
-                    cfg.items = v.parse().expect("--items braucht eine Zahl");
+                    cfg.items = v.parse().expect("--items requires a number");
                 }
             }
             "--no-scroll" => cfg.scroll = false,
             "--settle-ms" => {
                 if let Some(v) = args.next() {
-                    let ms: u64 = v.parse().expect("--settle-ms braucht eine Zahl");
+                    let ms: u64 = v.parse().expect("--settle-ms requires a number");
                     cfg.settle = Duration::from_millis(ms);
                 }
             }
             "--duration-ms" => {
                 if let Some(v) = args.next() {
-                    let ms: u64 = v.parse().expect("--duration-ms braucht eine Zahl");
+                    let ms: u64 = v.parse().expect("--duration-ms requires a number");
                     cfg.duration = Duration::from_millis(ms);
                 }
             }
@@ -67,7 +67,7 @@ fn parse_args() -> Config {
                 );
                 std::process::exit(0);
             }
-            other => eprintln!("Unbekanntes Argument: {other}"),
+            other => eprintln!("Unknown argument: {other}"),
         }
     }
 
@@ -236,7 +236,7 @@ fn main() -> glib::ExitCode {
 
         let window = ApplicationWindow::builder()
             .application(app)
-            .title(format!("GtkListView spike – {items} Einträge"))
+            .title(format!("GtkListView spike – {items} entries"))
             .default_width(1000)
             .default_height(700)
             .child(&scrolled)
@@ -244,8 +244,8 @@ fn main() -> glib::ExitCode {
 
         let metrics = Rc::new(Metrics::default());
 
-        // First-Paint messen. Der Tick-Callback wird danach entfernt (Break),
-        // damit die App im Leerlauf nicht dauerhaft Frames anfordert.
+        // Measure first paint. The tick callback is removed afterwards
+        // (Break) so the app does not keep requesting frames while idle.
         let first_metrics = metrics.clone();
         let first_cfg = cfg.clone();
         let first_app = app.clone();

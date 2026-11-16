@@ -1,23 +1,23 @@
-//! Reine Formatierung für den Datei-Infos-Dialog.
+//! Pure formatting for the file info dialog.
 //!
-//! Dieses Crate kennt kein I/O und keine Uhr — [`format_mode`] und
-//! [`format_unix_time_at`] sind deterministisch und damit unit-testbar.
-//! [`format_unix_time`] ist der Wrapper für die lokale Zeitzone.
+//! This crate knows no I/O and no clock — [`format_mode`] and
+//! [`format_unix_time_at`] are deterministic and thus unit-testable.
+//! [`format_unix_time`] is the wrapper for the local timezone.
 
 use crate::entry::EntryKind;
 use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
 
-/// Formatier-Template für absolute Zeitstempel (deterministisch, 'static).
-/// `format_description!` kennt Komponenten-Namen, keine %-Strftime-Codes.
+/// Formatting template for absolute timestamps (deterministic, 'static).
+/// `format_description!` knows component names, not %-strftime codes.
 const TIME_FORMAT: &[time::format_description::FormatItem<'_>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
 
-/// Formatieret den Permissions-Bits von `mode` (aus `st_mode`) als
-/// klassische 10-Char-Zeichenkette (`-rw-r--r--`, `drwxr-xr-x`, …).
-/// Symlinks zeigen immer `l` + `rwxrwxrwx` (das Ziel trägt die echten
-/// Rechte). Suid/Sgid/Sticky werden wie `ls -l` als `s`/`S`, `t`/`T`
-/// an der jeweiligen X-Position angezeigt.
+/// Formats the permission bits of `mode` (from `st_mode`) as a
+/// classic 10-character string (`-rw-r--r--`, `drwxr-xr-x`, …).
+/// Symlinks always show `l` + `rwxrwxrwx` (the target carries the real
+/// permissions). Suid/Sgid/Sticky are shown like `ls -l` as `s`/`S`, `t`/`T`
+/// at the respective X position.
 pub fn format_mode(mode: u32, kind: EntryKind) -> String {
     let first = match kind {
         EntryKind::Directory => 'd',
@@ -25,14 +25,14 @@ pub fn format_mode(mode: u32, kind: EntryKind) -> String {
         EntryKind::Symlink => 'l',
         EntryKind::Other => '?',
     };
-    // Symlink-Metadaten tragen die Rechte des Links (0o777), nicht des Ziels.
+    // Symlink metadata carries the permissions of the link (0o777), not of the target.
     let perm = if kind == EntryKind::Symlink { 0o777 } else { mode & 0o7777 };
 
     let mut out = String::with_capacity(10);
     out.push(first);
     // owner / group / other — Suid(0o4000)/Sgid(0o2000)/Sticky(0o1000)
-    // werden wie `ls -l` an der X-Position angezeigt: klein, wenn x
-    // gesetzt ist, sonst groß.
+    // are shown like `ls -l` at the X position: lowercase if x
+    // is set, otherwise uppercase.
     let special_bits = [mode & 0o4000 != 0, mode & 0o2000 != 0, mode & 0o1000 != 0];
     for (shift, special_set) in [(6, special_bits[0]), (3, special_bits[1]), (0, special_bits[2])] {
         let p = (perm >> shift) & 0o7;
@@ -58,15 +58,15 @@ pub fn format_mode(mode: u32, kind: EntryKind) -> String {
     out
 }
 
-/// Formatiert einen Unix-Timestamp (Sekunden) in der lokalen Zeitzone.
-/// Ungültige Timestamps liefern `-`.
+/// Formats a Unix timestamp (seconds) in the local timezone.
+/// Invalid timestamps yield `-`.
 pub fn format_unix_time(secs: i64) -> String {
     let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     format_unix_time_at(secs, offset)
 }
 
-/// Formatiert einen Unix-Timestamp (Sekunden) im festen `offset`.
-/// Deterministisch → unit-testbar.
+/// Formats a Unix timestamp (seconds) with a fixed `offset`.
+/// Deterministic → unit-testable.
 pub fn format_unix_time_at(secs: i64, offset: UtcOffset) -> String {
     match OffsetDateTime::from_unix_timestamp(secs).map(|dt| dt.to_offset(offset)) {
         Ok(local) => local.format(TIME_FORMAT).unwrap_or_else(|_| "-".into()),
@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn formats_directory_and_symlink_mode() {
         assert_eq!(format_mode(0o755, EntryKind::Directory), "drwxr-xr-x");
-        // Symlink: Rechte des Ziels sind egal, es stehen 0o777.
+        // Symlink: the target's permissions are irrelevant, 0o777 is shown.
         assert_eq!(
             format_mode(0o644, EntryKind::Symlink),
             "lrwxrwxrwx"
@@ -101,19 +101,19 @@ mod tests {
         assert_eq!(
             format_mode(0o4755, EntryKind::File),
             "-rwsr-xr-x",
-            "suid auf Datei"
+            "suid on file"
         );
         assert_eq!(
             format_mode(0o2755, EntryKind::Directory),
             "drwxr-sr-x",
-            "sgid auf Verzeichnis (x gesetzt → kleines s in der Group-Spalte)"
+            "sgid on directory (x set → lowercase s in the group column)"
         );
         assert_eq!(
             format_mode(0o1777, EntryKind::Directory),
             "drwxrwxrwt",
-            "sticky (z. B. /tmp)"
+            "sticky (e.g. /tmp)"
         );
-        // Suid ohne x → groß `S`.
+        // Suid without x → uppercase `S`.
         assert_eq!(
             format_mode(0o4644, EntryKind::File),
             "-rwSr--r--"
@@ -127,14 +127,14 @@ mod tests {
             format_unix_time_at(1_577_836_800, utc),
             "2020-01-01 00:00:00"
         );
-        // Schalttag.
+        // Leap day.
         assert_eq!(
             format_unix_time_at(951_782_400, utc),
             "2000-02-29 00:00:00"
         );
-        // Vor der Epoch.
+        // Before the epoch.
         assert_eq!(format_unix_time_at(-1, utc), "1969-12-31 23:59:59");
-        // Zeitzonen-Offset +2h.
+        // Timezone offset +2h.
         assert_eq!(
             format_unix_time_at(
                 1_577_836_800,

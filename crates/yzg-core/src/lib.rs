@@ -1,8 +1,8 @@
-//! Reine Kernlogik: Dateieinträge, Zustand, Actions und Reducer.
+//! Pure core logic: file entries, state, actions and reducer.
 //!
-//! Dieses Crate kennt kein GTK und keine Threads. Die UI sendet [`Action`]s,
-//! der Reducer verändert den [`AppState`] und liefert [`Effect`]s, die von der
-//! UI in Worker-Jobs übersetzt werden.
+//! This crate knows no GTK and no threads. The UI sends [`Action`]s,
+//! the reducer modifies the [`AppState`] and yields [`Effect`]s, which are
+//! translated by the UI into worker jobs.
 
 pub mod action;
 pub mod archive;

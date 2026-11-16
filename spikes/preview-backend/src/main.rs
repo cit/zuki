@@ -1,15 +1,15 @@
-//! Preview-Backend-Spike: Text, Bild, PDF, Archiv und Video in GTK4.
+//! Preview backend spike: text, image, PDF, archive, and video in GTK4.
 //!
-//! Jeder Lauf lädt genau eine Vorschau, zeigt sie in einem Fenster und
-//! protokolliert Ladezeit, First Tick und RSS. Der Prozess beendet sich nach
-//! dem ersten Frame selbst, sofern nicht `--hold` gesetzt ist.
+//! Each run loads exactly one preview, shows it in a window, and
+//! logs load time, first tick, and RSS. The process terminates after
+//! the first frame by itself, unless `--hold` is set.
 
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use gtk4 as gtk;
-// Re-exportiert auch `gtk::prelude::*`; daher kein separater GTK-Import.
+// Also re-exports `gtk::prelude::*`; hence no separate GTK import.
 use sourceview5::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::error::Error;
@@ -83,7 +83,7 @@ fn main() -> glib::ExitCode {
         .build();
     let options = Rc::new(options);
     app.connect_activate(move |app| activate(app, &options, started));
-    // Die Spike-Optionen sind bereits geparst; GTK darf sie nicht sehen.
+    // The spike options are already parsed; GTK must not see them.
     app.run_with_args::<&str>(&[])
 }
 
@@ -441,7 +441,7 @@ fn build_video(options: &Options) -> Result<(gtk::Widget, Metrics)> {
     video_bin.add(&caps)?;
     video_bin.add(&sink)?;
     gst::Element::link_many([&convert, &caps, &sink])?;
-    // playbin erwartet am video-sink einen Bin mit einem Sink-Pad.
+    // playbin expects a bin with a sink pad at the video-sink.
     let target = convert
         .static_pad("sink")
         .ok_or("videoconvert has no sink pad")?;
@@ -560,7 +560,7 @@ fn parse_args() -> std::result::Result<Options, String> {
             }
             "--file" => {
                 let value = next_value(&mut args, "--file")?;
-                // Poppler/GStreamer erwarten absolute Pfade bzw. URIs.
+                // Poppler/GStreamer expect absolute paths or URIs.
                 let path = std::path::absolute(&value)
                     .map_err(|error| format!("invalid path '{value}': {error}"))?;
                 options.file = Some(path);

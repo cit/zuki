@@ -1,35 +1,35 @@
-//! Lesender und schreibender Zugriff auf die zoxide-Datenbank über den
-//! `zoxide`-CLI-Subprozess. Wir kapseln die Aufrufe hier, damit
-//! yzg-ui keine Pipes und Parser kennen muss — und damit das Ganze
-//! isoliert mit Test-Fixtures statt echtem zoxide getestet werden kann.
+//! Read and write access to the zoxide database via the
+//! `zoxide` CLI subprocess. We encapsulate the calls here, so that
+//! yzg-ui does not need to know pipes and parsers — and so the whole
+//! thing can be tested in isolation with test fixtures instead of a real zoxide.
 //!
-//! Design-Entscheidungen:
+//! Design decisions:
 //!
-//! - **`zoxide query --list --score [keywords]`** liefert pro Zeile
-//!   `<float> <absoluter Pfad>`. Wir parsen tolerant (Score optional) —
-//!   das macht uns robust gegen Versionsunterschiede.
-//! - **`zoxide add <path>`** wird nach jeder Verzeichnis-Navigation
-//!   asynchron abgesetzt; Fehler schlucken wir (zoxide deinstalliert,
-//!   Exclude-Liste greift, BFD) und melden sie nur dem User bei explizitem
-//!   Aufruf.
-//! - Kein Caching: zoxide ist schnell (Subprozess-Start ~10–20 ms), ein
-//!   Zwischen-Cache würde die Auto-Add-Semantik hintergehen.
+//! - **`zoxide query --list --score [keywords]`** delivers per line
+//!   `<float> <absolute path>`. We parse tolerantly (score optional) —
+//!   that makes us robust against version differences.
+//! - **`zoxide add <path>`** is submitted asynchronously after every directory
+//!   navigation; we swallow errors (zoxide uninstalled,
+//!   exclude list applies, BFD) and only report them to the user on explicit
+//!   call.
+//! - No caching: zoxide is fast (subprocess start ~10–20 ms), an
+//!   intermediate cache would undermine the auto-add semantics.
 
 use std::path::Path;
 use std::process::Command;
 
-/// Ein Treffer aus `zoxide query --list --score`.
+/// A hit from `zoxide query --list --score`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZoxideEntry {
-    /// zoxide „frecency“-Score (höher = relevanter). Kann `None` sein,
-    /// wenn der Aufruf ohne `--score` lief (Kompatibilitätspfad).
+    /// zoxide "frecency" score (higher = more relevant). Can be `None`,
+    /// when the call ran without `--score` (compatibility path).
     pub score: Option<f64>,
-    /// Absoluter Pfad aus der Datenbank.
+    /// Absolute path from the database.
     pub path: String,
 }
 
 impl ZoxideEntry {
-    /// Kompakte Anzeige für die UI: Score gerundet, Pfad als Rest.
+    /// Compact display for the UI: score rounded, path as the rest.
     pub fn display_label(&self) -> String {
         match self.score {
             Some(score) if score > 0.0 => format!("{:.1}  {}", score, self.path),
@@ -38,17 +38,17 @@ impl ZoxideEntry {
     }
 }
 
-/// Parst die Ausgabe von `zoxide query --list --score`. Das Format seit
-/// zoxide 0.9 ist `<score> <path>`, wir tolerieren aber auch Zeilen ohne
-/// Score (reine Pfade, von `--list` ohne `--score`).
+/// Parses the output of `zoxide query --list --score`. The format since
+/// zoxide 0.9 is `<score> <path>`, but we tolerate lines without a
+/// score (pure paths, from `--list` without `--score`).
 pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| {
-            // Format: "<score> <path>" — Score endet am ersten Space,
-            // Rest ist der Pfad. Wir trimmen die Zeile erst beidseitig,
-            // dann splitten am ersten Whitespace.
+            // Format: "<score> <path>" — the score ends at the first space,
+            // the rest is the path. We trim the line on both sides first,
+            // then split at the first whitespace.
             if let Some(space_idx) = line.find(' ') {
                 let (left, right) = line.split_at(space_idx);
                 if let Ok(score) = left.trim().parse::<f64>() {
@@ -58,7 +58,7 @@ pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
                     };
                 }
             }
-            // Kein parsebarer Score: gesamte Zeile als Pfad.
+            // No parseable score: whole line as path.
             ZoxideEntry {
                 score: None,
                 path: line.to_string(),
@@ -67,12 +67,12 @@ pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
         .collect()
 }
 
-/// Listet alle bekannten Verzeichnisse aus der zoxide-Datenbank, die auf
-/// die gegebenen `keywords` matchen. Bei leeren Keywords kommt die volle
-/// Liste (absteigend nach Score sortiert).
+/// Lists all known directories from the zoxide database that match
+/// the given `keywords`. With empty keywords the full
+/// list comes back (sorted descending by score).
 ///
-/// Fehler liefert `Err(String)` — etwa wenn zoxide nicht installiert ist
-/// oder der Aufruf fehlschlägt.
+/// Errors are delivered as `Err(String)` — e.g. when zoxide is not installed
+/// or the call fails.
 pub fn query_list(keywords: &[&str]) -> Result<Vec<ZoxideEntry>, String> {
     let mut cmd = Command::new("zoxide");
     cmd.arg("query").arg("--list").arg("--score");
@@ -86,9 +86,9 @@ pub fn query_list(keywords: &[&str]) -> Result<Vec<ZoxideEntry>, String> {
     Ok(parse_query_output(&text))
 }
 
-/// Trägt `path` in die zoxide-Datenbank ein („add“). Fehler werden
-/// bewusst geschluckt und nur als String gemeldet — der Aufrufer
-/// entscheidet, ob er Toast/Status zeigen will.
+/// Registers `path` in the zoxide database ("add"). Errors are
+/// deliberately swallowed and only reported as a string — the caller
+/// decides whether to show a toast/status.
 pub fn add(path: &Path) -> Result<(), String> {
     let output = Command::new("zoxide")
         .arg("add")

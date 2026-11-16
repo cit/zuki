@@ -1,4 +1,4 @@
-//! Einstiegspunkt: GTK-Anwendung, Konfiguration und Fensteraufbau.
+//! Entry point: GTK application, configuration and window construction.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -37,10 +37,10 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("io.github.yazi_gtk.Yzg")
         .flags(if options.smoke_ms.is_some() {
-            // Smoke-Tests laufen im Xvfb und sollen sich nicht an eine evtl.
-            // laufende Instanz des Users klammern (Single-Instance würde
-            // sonst nur das Fenster dorthin routen und unser Run würde
-            // sofort ohne Output beendet).
+            // Smoke tests run in Xvfb and should not cling to a possibly
+            // running user instance (single instance would
+            // otherwise only route the window there and our run would
+            // end immediately without output).
             gio::ApplicationFlags::NON_UNIQUE
         } else {
             gio::ApplicationFlags::empty()
@@ -58,8 +58,8 @@ fn main() -> glib::ExitCode {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/"));
-        // Absolute, symlinkfreie Pfade halten die History und die Elternspalte
-        // konsistent (sonst hätte z. B. "." kein sinnvolles Elternverzeichnis).
+        // Absolute, symlink-free paths keep the history and the parent column
+        // consistent (otherwise, e.g., "." would have no meaningful parent directory).
         let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
 
         let window = yzg_ui::build(
@@ -75,7 +75,7 @@ fn main() -> glib::ExitCode {
         window.present();
     });
 
-    // GTK bekommt nur die Argumente, die es kennt (Programmname + GTK-Flags).
+    // GTK only gets the arguments it knows (program name + GTK flags).
     app.run_with_args(&gtk_args(&argv))
 }
 
@@ -111,7 +111,7 @@ fn gtk_args(argv: &[String]) -> Vec<String> {
                 args.push(flag.to_string());
                 index += 1;
             }
-            // Startverzeichnis und andere Positional-Argumente gehören uns.
+            // The start directory and other positional arguments belong to us.
             _ => index += 1,
         }
     }
@@ -128,29 +128,29 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
                 index += 1;
                 let value = args
                     .get(index)
-                    .ok_or_else(|| "--smoke-ms erwartet Millisekunden".to_string())?;
+                    .ok_or_else(|| "--smoke-ms expects milliseconds".to_string())?;
                 options.smoke_ms = Some(
                     value
                         .parse()
-                        .map_err(|_| format!("--smoke-ms: ungültige Zahl '{value}'"))?,
+                        .map_err(|_| format!("--smoke-ms: invalid number '{value}'"))?,
                 );
             }
             "--path" => {
                 index += 1;
                 let value = args
                     .get(index)
-                    .ok_or_else(|| "--path erwartet ein Verzeichnis".to_string())?;
+                    .ok_or_else(|| "--path expects a directory".to_string())?;
                 options.path = Some(PathBuf::from(value));
             }
             "--smoke-keys" => {
                 index += 1;
                 let value = args
                     .get(index)
-                    .ok_or_else(|| "--smoke-keys erwartet Tasten".to_string())?;
+                    .ok_or_else(|| "--smoke-keys expects keys".to_string())?;
                 options.smoke_keys = parse_smoke_keys(value)?;
             }
             flag if flag.starts_with('-') => {
-                // GTK-Flags (z. B. --display=…) werden durchgereicht.
+                // GTK flags (e.g. --display=…) are passed through.
             }
             value => options.path = Some(PathBuf::from(value)),
         }
@@ -167,7 +167,7 @@ fn parse_smoke_keys(value: &str) -> Result<Vec<KeyEvent>, String> {
             continue;
         }
         let key = parse_key(part)
-            .map_err(|error| format!("--smoke-keys: ungültige Taste '{part}': {error}"))?;
+            .map_err(|error| format!("--smoke-keys: invalid key '{part}': {error}"))?;
         keys.push(key);
     }
     Ok(keys)
@@ -176,15 +176,15 @@ fn parse_smoke_keys(value: &str) -> Result<Vec<KeyEvent>, String> {
 fn usage(program: &str) {
     println!(
         concat!(
-            "{program} [OPTIONEN] [VERZEICHNIS]\n",
+            "{program} [OPTIONS] [DIRECTORY]\n",
             "\n",
-            "Yazi GTK – nativer Dateimanager\n",
+            "Yazi GTK – native file manager\n",
             "\n",
-            "Optionen:\n",
-            "  --path DIR       Startverzeichnis\n",
-            "  --smoke-ms N     Nach N Millisekunden beenden (UI-Smoke-Test)\n",
-            "  --smoke-keys K   Kommagetrennte Tasten nach dem Laden senden\n",
-            "  -h, --help       Diese Hilfe anzeigen"
+            "Options:\n",
+            "  --path DIR       start directory\n",
+            "  --smoke-ms N     exit after N milliseconds (UI smoke test)\n",
+            "  --smoke-keys K   send comma-separated keys after loading\n",
+            "  -h, --help       show this help"
         ),
         program = program
     );

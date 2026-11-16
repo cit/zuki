@@ -1,4 +1,4 @@
-//! Sammelt Scheduler-Ereignisse und ordnet sie den eingereichten Jobs zu.
+//! Collects scheduler events and assigns them to the submitted jobs.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::job::{Event, JobId, Outcome};
 use crate::scheduler::JobHandle;
 
-/// Beobachteter Lebenslauf eines Jobs.
+/// Observed lifecycle of a job.
 #[derive(Clone, Copy, Debug)]
 pub struct Observation {
     pub submitted: Instant,
@@ -17,7 +17,7 @@ pub struct Observation {
 }
 
 impl Observation {
-    /// Endzeitpunkt, egal ob fertig oder abgebrochen.
+    /// End timestamp, whether finished or cancelled.
     pub fn finished_at(&self) -> Option<Instant> {
         self.terminal.map(|(at, _)| at).or(self.queued_cancelled)
     }
@@ -36,8 +36,8 @@ impl Collector {
         }
     }
 
-    /// Muss direkt nach `submit` aufgerufen werden, damit kein Ereignis
-    /// verloren geht (Ereignisse werden erst beim Sammeln gelesen).
+    /// Must be called directly after `submit` so that no event is lost
+    /// (events are only read when collecting).
     pub fn track(&mut self, handle: &JobHandle) {
         self.jobs.insert(
             handle.id(),
@@ -50,8 +50,8 @@ impl Collector {
         );
     }
 
-    /// Liest Ereignisse, bis `expected` Jobs einen Endzustand haben.
-    /// Rückgabe: Anzahl der Jobs ohne Endzustand (0 = vollständig).
+    /// Reads events until `expected` jobs have a terminal state.
+    /// Returns: number of jobs without a terminal state (0 = complete).
     pub fn drain_until(&mut self, expected: usize, timeout: Duration) -> usize {
         let deadline = Instant::now() + timeout;
         loop {

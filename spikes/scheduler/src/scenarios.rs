@@ -1,5 +1,5 @@
-//! Messszenarien: Preview-Sturm, Priorisierung, Lane-Isolation und
-//! Abbruch-Latenz.
+//! Benchmark scenarios: preview storm, prioritization, lane isolation, and
+//! cancellation latency.
 
 use std::collections::HashMap;
 use std::thread;
@@ -13,9 +13,9 @@ use crate::work::simulate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolModel {
-    /// Dateioperationen, Listing und Preview haben getrennte Lanes.
+    /// File operations, listing, and preview have dedicated lanes.
     Dedicated,
-    /// Alle Jobs teilen sich einen Pool.
+    /// All jobs share one pool.
     Shared,
 }
 
@@ -27,12 +27,12 @@ pub struct StormConfig {
     pub user_work: Duration,
     pub user_interval: Duration,
     pub listing_work: Duration,
-    /// Nicht-unterbrechbare Arbeitseinheit.
+    /// Non-preemptible work unit.
     pub chunk: Duration,
     pub preview_workers: usize,
     pub file_workers: usize,
     pub listing_workers: usize,
-    /// `true` belegt die CPU statt zu schlafen (CPU-Konkurrenz).
+    /// `true` occupies the CPU instead of sleeping (CPU contention).
     pub spin: bool,
     pub timeout: Duration,
 }
@@ -42,8 +42,8 @@ impl Default for StormConfig {
         Self {
             hovers: 120,
             hover_interval: Duration::from_millis(10),
-            // 100 Hover/s gegen 5 Worker à 80 ms ⇒ 62,5 Jobs/s: Der Rückstau
-            // wächst, sobald nicht abgebrochen wird.
+            // 100 hovers/s against 5 workers at 80 ms ⇒ 62.5 jobs/s: the
+            // backlog grows as soon as jobs are not cancelled.
             preview_work: Duration::from_millis(80),
             user_work: Duration::from_millis(8),
             user_interval: Duration::from_millis(25),
@@ -63,7 +63,7 @@ pub struct StormVariant {
     pub label: &'static str,
     pub model: PoolModel,
     pub prioritize: bool,
-    /// Übersprungene Hover-Anfragen werden aktiv abgebrochen.
+    /// Skipped hover requests are actively cancelled.
     pub cancel: bool,
 }
 
@@ -91,31 +91,31 @@ enum Category {
 pub fn default_variants() -> Vec<StormVariant> {
     vec![
         StormVariant {
-            label: "dediziert + cancel",
+            label: "dedicated + cancel",
             model: PoolModel::Dedicated,
             prioritize: true,
             cancel: true,
         },
         StormVariant {
-            label: "dediziert, ohne cancel",
+            label: "dedicated, no cancel",
             model: PoolModel::Dedicated,
             prioritize: true,
             cancel: false,
         },
         StormVariant {
-            label: "shared + Priorität + cancel",
+            label: "shared + priority + cancel",
             model: PoolModel::Shared,
             prioritize: true,
             cancel: true,
         },
         StormVariant {
-            label: "shared + Priorität, ohne cancel",
+            label: "shared + priority, no cancel",
             model: PoolModel::Shared,
             prioritize: true,
             cancel: false,
         },
         StormVariant {
-            label: "shared + FIFO, ohne cancel",
+            label: "shared + FIFO, no cancel",
             model: PoolModel::Shared,
             prioritize: false,
             cancel: false,
@@ -164,7 +164,7 @@ pub fn run_storm(cfg: &StormConfig, variant: &StormVariant) -> StormResult {
             }
         }
 
-        // Deterministisches Jitter: 80–120 % der Basisarbeit.
+        // Deterministic jitter: 80–120 % of the base work.
         let jitter = 0.8 + 0.4 * (((u64::from(step) * 37) % 100) as f64 / 100.0);
         let work = cfg.preview_work.mul_f64(jitter).max(cfg.chunk * 2);
         let handle = scheduler.submit(
@@ -273,7 +273,7 @@ pub fn run_matrix(cfg: &StormConfig) -> Vec<StormResult> {
         .collect()
 }
 
-/// Ein Job aus `total` Arbeit, zerlegt in `chunk`-Stücke.
+/// A job of `total` work, split into `chunk` pieces.
 fn job_work(
     total: Duration,
     chunk: Duration,
@@ -284,15 +284,15 @@ fn job_work(
     move |token| simulate(chunks, chunk, spin, token)
 }
 
-// ------------------------------------------------------------ Abbruch-Latenz
+// ------------------------------------------------------------ Cancellation latency
 
 pub struct CancelRow {
     pub chunk_ms: u64,
     pub ack: Summary,
 }
 
-/// Misst, wie lange ein laufender Job nach `cancel()` bis zum Chunk-Rand
-/// braucht. Erwartung: Die Latenz liegt in der Größenordnung der Chunk-Dauer.
+/// Measures how long a running job needs after `cancel()` until the chunk
+/// boundary. Expectation: the latency is on the order of the chunk duration.
 pub fn cancel_granularity(repeats: usize) -> Vec<CancelRow> {
     let mut rows = Vec::new();
     for chunk_ms in [1u64, 4, 16, 64] {
@@ -310,8 +310,8 @@ pub fn cancel_granularity(repeats: usize) -> Vec<CancelRow> {
                 ),
             );
             collector.track(&handle);
-            // Unterschiedliche Phase im Chunk treffen, damit nicht zufällig
-            // immer kurz vor dem Rand abgebrochen wird.
+            // Hit different phases within the chunk so that cancellation
+            // is not randomly always just before the boundary.
             let phase = (repeat as u64 * 7) % chunk_ms;
             thread::sleep(Duration::from_millis(20 + phase));
             let cancelled_at = Instant::now();
@@ -334,7 +334,7 @@ pub fn cancel_granularity(repeats: usize) -> Vec<CancelRow> {
     rows
 }
 
-/// Misst das Entfernen eines noch wartenden Jobs aus der Queue.
+/// Measures removing a still-waiting job from the queue.
 pub fn queued_cancel(repeats: usize) -> Option<Summary> {
     let mut acks = Vec::new();
     for _ in 0..repeats {
@@ -367,12 +367,12 @@ pub fn queued_cancel(repeats: usize) -> Option<Summary> {
     Summary::of(&acks)
 }
 
-// ------------------------------------------------------------ Darstellung
+// ------------------------------------------------------------ Display
 
 pub fn storm_table(results: &[StormResult]) -> String {
     let mut out = String::new();
     out.push_str(
-        "| Variante | User p50 | User p99 | User-Start p50 | Preview gestartet | fertig | verworfen | Cancel-Ack p50 | Cancel-Ack p99 | Listing | Makespan |\n",
+        "| Variant | User p50 | User p99 | User-Start p50 | Preview started | finished | discarded | Cancel-Ack p50 | Cancel-Ack p99 | Listing | Makespan |\n",
     );
     out.push_str("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for result in results {

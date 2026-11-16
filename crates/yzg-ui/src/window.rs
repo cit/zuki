@@ -1,4 +1,4 @@
-//! Hauptfenster: Miller Columns, Preview, Statusleiste und Keymap-Controller.
+//! Main window: Miller Columns, Preview, status bar and keymap controller.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ const MAX_DISPLAY_CHARS: usize = 512 * 1024;
 const LIST_PAGE_NAMES: [&str; 2] = ["list-0", "list-1"];
 const LIST_TRANSITION: Duration = Duration::from_millis(140);
 
-/// Eine der beiden Listenflächen für den Crossfade beim Verzeichniswechsel.
+/// One of the two list surfaces for the crossfade on directory change.
 #[derive(Clone)]
 struct ListPage {
     store: gio::ListStore,
@@ -67,51 +67,51 @@ enum WorkerMsg {
         generation: u64,
         preview: Preview,
     },
-    /// Nicht-störende Meldung als Toast: `(Text, ist_Fehler)`. Fehler bleiben
-    /// länger stehen und zusätzlich in der (roten) Statuszeile sichtbar.
+    /// Non-intrusive message as a toast: `(text, is_error)`. Errors stay
+    /// up longer and are additionally visible in the (red) status line.
     Toast {
         text: String,
         error: bool,
     },
-    /// Nach einer Datei-Op: cwd sollte erneut geladen werden.
+    /// After a file op: cwd should be reloaded.
     ReloadDirectory {
         path: PathBuf,
     },
-    /// FS-Watch: Datei im watched-dir wurde erstellt/geloescht/verschoben.
+    /// FS watch: file in the watched dir was created/deleted/moved.
     /// Controller debounced + re-loads via `Effect::ReloadCurrentDir`.
     WatchEvent {
         path: PathBuf,
     },
-    /// Fortschritt einer Datei-Op: `done` Einheiten von `total` fertig.
-    /// Gesendet pro verarbeitetem Item (Copy/Move/Delete sind chunkweise).
+    /// Progress of a file op: `done` units of `total` finished.
+    /// Sent per processed item (Copy/Move/Delete are chunked).
     TaskProgress {
         task_id: u64,
         done: usize,
         total: usize,
     },
-    /// Task ist regulär zu Ende (beendet oder abgebrochen) — der
-    /// TaskManager-Dialog markiert die Zeile als fertig.
+    /// Task has finished normally (completed or aborted) — the
+    /// Task-Manager dialog marks the row as done.
     TaskFinished {
         task_id: u64,
     },
-    /// Datei-Infos (aus der FileOps-Lane) sind bereit. `paths` muss zu
-/// dem offenen Dialog passen (der kann inzwischen geschlossen
-/// worden sein, wenn der Nutzer schnell weitergemacht hat).
+    /// File info (from the FileOps lane) is ready. `paths` must match
+/// the open dialog (it may have been closed in the meantime
+/// if the user moved on quickly).
     FileInfo {
         paths: Vec<PathBuf>,
         rows: Result<Vec<(String, String)>, String>,
     },
 }
 
-/// Laufende oder kürzlich gelaufene Datei-Op im Task-Manager.
+/// A running or recently run file op in the Task-Manager.
 struct TaskRecord {
-    /// Anzeige (bereits markup-escaped), z. B. „Copy 2 items → /tmp".
+    /// Display text (already markup-escaped), e.g. "Copy 2 items → /tmp".
     label: String,
     handle: JobHandle,
     done: Option<usize>,
     total: Option<usize>,
     running: bool,
-    /// Monoton steigende Sichtbarkeits-Reihenfolge (ältere zuerst).
+    /// Monotonically increasing visibility order (older first).
     seq: u64,
 }
 
@@ -136,7 +136,7 @@ struct Controller {
     preview_buffer: gtk::TextBuffer,
     preview_stack: gtk::Stack,
     preview_picture: gtk::Picture,
-    /// Toast-Overlay für nicht-störende Erfolg-/Fehlermeldungen von Datei-Ops.
+    /// Toast overlay for non-intrusive success/error messages of file ops.
     toast_overlay: adw::ToastOverlay,
     pending_keys: Vec<KeyEvent>,
     pending_at: Option<Instant>,
@@ -148,95 +148,95 @@ struct Controller {
     scheduler: Scheduler,
     tx: Sender<WorkerMsg>,
     updating: Rc<Cell<bool>>,
-    /// Inkrementell eintreffende Listing-Batches, die noch nicht im UI
-    /// verarbeitet wurden. Sie werden im 8-ms-Poll zu einem UI-Update
-    /// zusammengeführt, statt pro Message den Store komplett neu zu bauen.
+    /// Incrementally arriving listing batches that have not yet been
+    /// processed by the UI. They are merged in the 8 ms poll into
+    /// one UI update, instead of rebuilding the whole store per message.
     pending_batches: Vec<FsEntry>,
-    /// `true`, wenn bereits ein finaler Batch für den laufenden Load kam;
-    /// verhindert Doppel-Refresh beim Zusammenführen.
+    /// `true` if a final batch for the running load already arrived;
+    /// prevents a double refresh when merging.
     batch_dirty: bool,
-    /// Pfad der laufenden inkrementellen Load; beim Abschluss (`done`)
-    /// finalisieren wir State + UI.
+    /// Path of the running incremental load; on completion (`done`)
+    /// we finalize state + UI.
     batch_path: Option<PathBuf>,
-    /// Schwache Referenz auf den eigenen Controller, um aus Callbacks &
-    /// Dialogen heraus Aktionen dispatchen zu können, ohne Zyklen zu bauen.
+    /// Weak reference to our own controller so callbacks &
+    /// dialogs can dispatch actions without building reference cycles.
     myself: Option<Weak<RefCell<Controller>>>,
-    /// Row-Position zuletzt per linkem Mausklick gedrueckt auf der aktiven
-    /// Listing-Page (via factory_row-GestureClick mit Set-Data-Tag aus
-    /// connect_bind). DragSource::prepare priorisiert das gegenueber
-    /// state.cursor — Nautilus-Paritaet (Drag impliziert Click). None wenn
-    /// noch nie geklickt oder nach inaktivem Seiten-Wechsel (Wert dann
-    /// unbrauchbar).
+    /// Row position of the last left-mouse press on the active
+    /// listing page (via the factory_row GestureClick with the
+    /// set_data tag from connect_bind). DragSource::prepare prefers
+    /// this over state.cursor — Nautilus parity (drag implies
+    /// click). None if never clicked or after an inactive page
+    /// switch (the value would be unusable then).
     drag_press_pos: Option<usize>,
-    /// Zählt aktuell offene modale Dialoge (Prompts/Alerts). Während Dialoge
-    /// offen sind, darf der globale Key-Controller keine Tasten verarbeiten —
-    /// sonst landet Enter o. ä. doppelt (Dialog + Listing).
+    /// Counts currently open modal dialogs (prompts/alerts). While
+    /// dialogs are open, the global key controller must not process
+    /// keys — otherwise Enter etc. would land twice (dialog + listing).
     open_dialogs: usize,
-    /// Inline-Prompt unten (Find `/`/`?` oder Filter `f`). Wenn offen,
-    /// werden Tasten von handle_key zurückgewiesen — sie gehören dem Entry.
+    /// Inline prompt at the bottom (Find `/`/`?` or Filter `f`). When
+    /// open, keys are rejected by handle_key — they belong to the entry.
     inline_prompt: InlinePrompt,
-    /// Was der Prompt gerade tut; steuert, welche Action beim Tippen geht.
+    /// What the prompt is doing right now; controls which action goes on typing.
     inline_prompt_kind: PromptKind,
-    /// Solange ein Remove-Confirm-Dialog offen ist, halten wir Dialog UND
-    /// seine Argumente — Smoke-Tests lösen die Default-Response direkt aus,
-    /// ohne durch das echte Fenster-System zu gehen.
+    /// While a remove-confirm dialog is open, we hold the dialog AND
+    /// its arguments — smoke tests trigger the default response directly,
+    /// without going through the real window system.
     active_remove: Option<ActiveRemove>,
-    /// Analogen Handles für den Search-Dialog (fd/rg): Ermöglicht Smoke-
-    /// Tests das Schließen per Esc-Injection und (später) Tippen ins
-    /// Query-Entry ohne echtes Gdk-Fokus-System.
+    /// Analog handles for the search dialog (fd/rg): lets smoke
+    /// tests close it via Esc injection and (later) type into the
+    /// query entry without a real Gdk focus system.
     active_search: Option<SearchDialogHandles>,
-    /// Datei-Infos-Dialog (`i`): Dialog + Grid-Container (Zeilen werden
-    /// asynchron via WorkerMsg::FileInfo eingefügt) + zugehöriger Pfad
-    /// (Race-Guard: verspätete Infos für einen anderen Pfad werden
-    /// verworfen) + MIME-Label (wird via gio in der FileOps-Lane
-    /// nachgeliefert).
+    /// File-info dialog (`i`): dialog + grid container (rows are
+    /// inserted asynchronously via WorkerMsg::FileInfo) + the associated
+    /// path (race guard: late info for a different path is
+    /// discarded) + MIME label (delivered via gio in the FileOps lane
+    /// afterwards).
     active_fileinfo: Option<FileInfoDialogHandles>,
-    /// zoxide-Prompt-Zustand: Zähler für die laufende Query (Race-Schutz)
-    /// und Verweise auf die UI-Elemente des offenen Dialogs.
+    /// Zoxide prompt state: counter for the running query (race
+    /// protection) and references to the UI elements of the open dialog.
     zoxide_query_id: Rc<Cell<u64>>,
     zoxide_list: Option<gtk::ListBox>,
     zoxide_entry: Option<gtk::Entry>,
     zoxide_dialog: Option<adw::Dialog>,
     zoxide_results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
-    /// Tab-Leisten-Container in der Header-Bar: wird bei jedem `sync_ui`
-    /// neu befüllt mit Buttons pro Tab (Titel = cwd-Basename + Index).
+    /// Tab-strip container in the header bar: re-filled on every
+    /// `sync_ui` with one button per tab (title = cwd basename + index).
     tab_bar: gtk::Box,
-    /// Task-Manager (yazi `w`): Overlay + Registry laufender/kürzlich
-    /// gelaufener Datei-Ops. Schlüssel ist eine lokale, monoton
-    /// steigende Task-ID (nicht die Scheduler-JobId), damit wir die
-    /// Holdings-Struktur frei von `yzg-scheduler`-Typen halten.
+    /// Task-Manager (yazi `w`): overlay + registry of running/recently
+    /// run file ops. The key is a local, monotonically increasing
+    /// task ID (not the scheduler job ID), so we keep the holding
+    /// structure free of `yzg-scheduler` types.
     tasks_overlay: TasksOverlay,
     tasks: Vec<TaskRecord>,
     next_task_seq: u64,
-    /// Filesystem-Monitor auf dem cwd des aktiven Tabs: ruft bei
-    /// Create/Delete/Move/Change eine Debounced Reload-Dispatch an.
-    /// Wird bei jedem `load_directory` (Nav + Reload + Tab-Switch)
-    /// ersetzt; das Drop des alten Monitors stopt das Watchen
-    /// (RAII seitens gio::FileMonitor).
+    /// Filesystem monitor on the active tab's cwd: on Create/Delete/
+    /// Move/Change it dispatches a debounced reload.
+    /// Replaced on every `load_directory` (nav + reload + tab switch);
+    /// dropping the old monitor stops the watching (RAII on the
+    /// gio::FileMonitor side).
     watch: Option<gio::FileMonitor>,
-    /// Debounce-Generation: Erhöht sich bei jedem Watch-Event; der
-    /// Poll prueft 150ms spaeter, ob die Generation seitdem stabil
-    /// blieb — nur dann wird ein Reload gefeuert (Event-Sturm-Guard
-    /// gegen unzaehlige fsnotify-Events bei .tar-Extract o. ae.).
+    /// Debounce generation: incremented on every watch event; the
+    /// poll checks 150 ms later whether the generation has stayed
+    /// stable since then — only then is a reload fired (event-storm
+    /// guard against countless fsnotify events during .tar extraction etc.).
     watch_generation: u64,
-    /// FS-Watch-Reload Flag: bei in-Place Reload (Watch-Event) wollen wir
-    /// den Page-Flip vermeiden, damit ScrolledWindow-Viewport und
-    /// Cursor stabil bleiben. Wird beim Watch-Event gesetzt und in
-    /// apply_directory_batch konsumiert.
+    /// FS-watch reload flag: for in-place reloads (watch events) we
+    /// want to avoid the page flip so the ScrolledWindow viewport and
+    /// the cursor stay stable. Set on the watch event and consumed in
+    /// apply_directory_batch.
     pending_reload_in_place: bool,
 }
 
-/// Bundle für den offenen Remove-Dialog: Referenz plus Nutzdaten, damit
-/// Smoke-Paths ohne GTK-Eingabe-mails bestätigen können.
+/// Bundle for the open remove dialog: reference plus payload, so
+/// smoke tests can confirm without GTK input events.
 struct ActiveRemove {
     dialog: adw::AlertDialog,
     paths: Vec<PathBuf>,
     permanently: bool,
 }
 
-/// Handles des offenen Search-Dialogs (fd/rg). Wird von `open_search_prompt`
-/// gesetzt und im `connect_closed`-Callback auf None geräumt. Smoke-Tests
-/// greifen darüber zu (Esc schließt, Enter wählt die aktuelle Selektion).
+/// Handles of the open search dialog (fd/rg). Set by `open_search_prompt`
+/// and cleared to None in the `connect_closed` callback. Smoke tests
+/// access it through these (Esc closes, Enter selects the current selection).
 #[derive(Clone)]
 struct SearchDialogHandles {
     dialog: adw::Dialog,
@@ -245,9 +245,9 @@ struct SearchDialogHandles {
     hits: Rc<RefCell<Vec<yzg_search::SearchHit>>>,
 }
 
-/// Handles des offenen Datei-Infos-Dialogs (`i`). `rows_box` ist der
-/// Box, in den die Zeilen asynchron eingefügt werden; `paths` dient
-/// als Race-Guard (verschoben/geschlossener Dialog wird übersprungen).
+/// Handles of the open file-info dialog (`i`). `rows_box` is the box
+/// into which rows are inserted asynchronously; `paths` serves as a
+/// race guard (a moved/closed dialog is skipped).
 #[derive(Clone)]
 struct FileInfoDialogHandles {
     dialog: adw::Dialog,
@@ -255,7 +255,7 @@ struct FileInfoDialogHandles {
     paths: Vec<PathBuf>,
 }
 
-/// Baut das Fenster; die zurückgegebene Referenz gehört der Anwendung.
+/// Builds the window; the returned reference belongs to the application.
 pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWindow {
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -281,9 +281,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .icon_name("view-reveal-symbolic")
         .tooltip_text("Toggle hidden files (.)")
         .build();
-    // Header-Bar-Inhalt: links Back/Forward, mitte Tab-Leiste + Pfad,
-    // rechts Reload/Hidden. Wir bauen die Tab-Leiste als horizontale
-    // „Pillen"-Leiste linker-hand; der Pfad kommt darunter.
+    // Header bar contents: left Back/Forward, middle tab strip + path,
+    // right Reload/Hidden. We build the tab strip as a horizontal row
+    // of "pills" on the left; the path goes below it.
     let path_label = gtk::Label::builder()
         .ellipsize(gtk::pango::EllipsizeMode::Middle)
         .build();
@@ -292,8 +292,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     tab_row.set_halign(gtk::Align::Center);
     let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     tab_bar.set_halign(gtk::Align::Center);
-    // Eigenes Styling via CSS; siehe `install_css` — Pille mit abgerundeten
-    // Ecken, aktiver Tab prominent.
+    // Own styling via CSS; see `install_css` — pill with rounded
+    // corners, active tab prominent.
     tab_bar.add_css_class("yzg-tab-bar");
     tab_row.append(&tab_bar);
     header_center.append(&tab_row);
@@ -315,8 +315,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         row.set_margin_start(4);
         row.set_margin_end(10);
 
-        // Erster Slot: Marker für persistente Selektion. Ein festes,
-        // breites Label („●" oder leer), damit der Text nicht springt.
+        // First slot: marker for persistent selection. A fixed, wide
+        // label ("●" or empty) so the text doesn't jump.
         let marker = gtk::Label::new(None);
         marker.set_width_chars(2);
         marker.set_xalign(0.5);
@@ -336,17 +336,17 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         row.append(&detail);
         item.set_child(Some(&row));
 
-        // Click-Gesture: merkt sich die Row-Position beim Maus-Press. Das
-        // laeuft VOR DragSource::prepare — damit kann prepare beim Drag
-        // die Mauszeile verwenden statt der Tastatur-Selection. Die
-        // Row-Position steht im qdata-Tag ROW_POS_KEY (in connect_bind
-        // mitgesetzt); kein Introspection auf interne GTK-Typen noetig
-        // (gelernt aus 18f4f96/0216006: GtkListItemWidget hat kein
-        // 'item'-Property more). Wir konsumieren den Click nicht — das
-        // SelectionModel bekommt ihn weiterhin.
+        // Click gesture: remembers the row position on mouse press. This
+        // runs BEFORE DragSource::prepare — so prepare can use the
+        // mouse row during the drag instead of the keyboard selection.
+        // The row position lives in the qdata tag ROW_POS_KEY (set along
+        // in connect_bind); no introspection on internal GTK types needed
+        // (learned from 18f4f96/0216006: GtkListItemWidget has no
+        // 'item' property at all). We do not consume the click — the
+        // SelectionModel still receives it.
         //
-        // Controller-Zugriff haengt in einem Weak an ROW_CLICK_CONTROLLER_KEY —
-        // gesetzt NACH Controller-Init via install_row_click_gesture_in_factory.
+        // Controller access hangs in a weak at ROW_CLICK_CONTROLLER_KEY —
+        // set AFTER controller init via install_row_click_gesture_in_factory.
         let click = gtk::GestureClick::new();
         click.set_button(1); // linke Maustaste
         click.connect_pressed(move |gesture, _n_press, _x, _y| {
@@ -356,15 +356,15 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             else {
                 return;
             };
-            // Controller weak aus qdata: das Rc-Objekt selbst wird ins
-            // qdata gesteckt (glib kann Weak halten). Wenn noch nicht
-            // gesetzt → kein Update.
+            // Controller weak from qdata: the Rc object itself is put
+            // into qdata (glib can hold a weak). If not set yet →
+            // no update.
             let weak = unsafe { row.data::<Weak<RefCell<Controller>>>(ROW_CLICK_CONTROLLER_KEY) }
                 .map(|w| unsafe { (*w.as_ref()).clone() });
             let Some(weak) = weak else { return; };
-            // qdata aus connect_bind lesen. Safety: wir setzen u32 selbst
-            // in connect_bind — Typ konsistent, Key eindeutig, keine
-            // Aliasing-Probleme (immutable snapshot).
+            // Read qdata from connect_bind. Safety: we set the u32
+            // ourselves in connect_bind — type consistent, key unique,
+            // no aliasing problems (immutable snapshot).
             let pos = unsafe { row.data::<u32>(ROW_POS_KEY) }
                 .map(|p| unsafe { *p.as_ref() } as usize);
             let Some(pos) = pos else { return; };
@@ -374,11 +374,11 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
                 return;
             };
-            // WICHTIG: Position ist nur verwertbar wenn die Row auf der
-            // AKTIVEN Page liegt. bind auf inaktiver (Hintergrund-)Page
-            // schreibt zwar denselben ROW_POS_KEY-Tag, aber das Position-
-            // Semantik ist anders — active_page muss mit der Row's Page
-            // matchen. Wir finden die Row's Page via Ancestor-Traversal.
+            // IMPORTANT: the position is only usable if the row is on the
+            // ACTIVE page. A bind on an inactive (background) page
+            // writes the same ROW_POS_KEY tag, but the position
+            // semantics differ — active_page must match the row's page
+            // to match. We find the row's page via ancestor traversal.
             let mut page_idx = None;
             let mut w = row.parent();
             while let Some(widget) = w {
@@ -421,14 +421,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         else {
             return;
         };
-        // Row-Position im qdata-Tag sichern, damit der Click-Gesture sie
-        // spaeter ohne Introspection findet. `set_data` wird beim Gtk-
-        // Destroy des Rows automatisch freigegeben (g_object_set_qdata_full
-        // mit destroy-Notify, siehe glib::object::ObjectExt::set_data).
+        // Store the row position in the qdata tag so the click gesture
+        // can find it later without introspection. `set_data` is
+        // automatically freed on the row's Gtk destroy (g_object_set_qdata_full
+        // with a destroy notify, see glib::object::ObjectExt::set_data).
         unsafe {
             row.set_data(ROW_POS_KEY, item.position());
         }
-        // Kinder in Reihenfolge: marker, icon, name, detail.
+        // Children in order: marker, icon, name, detail.
         let marker = row
             .first_child()
             .and_then(|widget| widget.downcast::<gtk::Label>().ok());
@@ -445,20 +445,20 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             .and_then(|widget| widget.next_sibling())
             .and_then(|widget| widget.downcast::<gtk::Label>().ok());
 
-        // Marker: dickes gefülltes Quadrat (wie Yazis „* " für selektiert).
-        // Das Marker-Label zeichnet unabhängig vom CSS-Support; Pango-
-        // Styling via Markup kommt ohne CssProvider aus.
+        // Marker: bold filled square (like Yazi's "* " for selected).
+        // The marker label renders independently of CSS support; Pango
+        // styling via markup works without a CssProvider.
         if let Some(marker) = marker {
             if entry.selected {
-                // Akzentfarbe über die CSS-Klasse, sonst default. Marker ist
-                // breiter als das Symbol, damit nachfolgende Inhalte nicht
-                // springen.
+                // Accent color via the CSS class, otherwise default. The
+                // marker is wider than the symbol so subsequent content
+                // does not jump.
                 marker.set_markup("<span weight='900' size='large'>●</span>");
             } else {
                 marker.set_text("");
             }
         }
-        // Zusätzlich CSS-Klasse auf der ganzen Row-Box für User-Theming.
+        // Additionally a CSS class on the whole row box for user theming.
         if entry.selected {
             row.add_css_class("yzg-selected");
         } else {
@@ -479,8 +479,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         }
     });
 
-    // Zwei identische Listenflächen; beim Verzeichniswechsel wird die
-    // inaktive Fläche neu befüllt und per Crossfade eingeblendet.
+    // Two identical list surfaces; on directory change the
+    // inactive surface is refilled and revealed with a crossfade.
     let list_pages = [
         build_list_page(&factory, PAGE_TAG_LEFT),
         build_list_page(&factory, PAGE_TAG_RIGHT),
@@ -494,8 +494,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     list_stack.add_named(&list_pages[1].scroll, Some(LIST_PAGE_NAMES[1]));
     list_stack.set_visible_child_name(LIST_PAGE_NAMES[0]);
 
-    // Linke Miller-Spalte: Inhalt des Elternverzeichnisses. Der aktuelle
-    // Ordner ist markiert; ein Klick springt in das gewählte Verzeichnis.
+    // Left Miller column: contents of the parent directory. The current
+    // folder is marked; a click jumps into the chosen directory.
     let parent_store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let parent_selection = gtk::SingleSelection::new(Some(parent_store.clone()));
     parent_selection.set_autoselect(false);
@@ -643,12 +643,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     paned.set_start_child(Some(&parent_scroll));
     paned.set_end_child(Some(&inner_paned));
 
-    // Die Elternspalte bleibt optisch zurückhaltend, damit der Fokus auf der
-    // mittleren Spalte liegt (wie bei Yazi).
+    // The parent column stays visually restrained so the focus stays on
+    // the middle column (as in Yazi).
     let which_key = BottomMenu::new();
     let inline_prompt = InlinePrompt::new();
-    // Handle für Einmal-Verdrahtung der Signals in `build()` — `inline_prompt`
-    // selbst wandert in den Controller, wir brauchen den Entry getrennt.
+    // Handle for one-time wiring of the signals in `build()` — `inline_prompt`
+    // itself moves into the controller, we need the entry separately.
     let inline_prompt_handle = inline_prompt.clone();
     let css = gtk::CssProvider::new();
     css.load_from_string(
@@ -667,10 +667,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
              padding: 2px 7px;\n\
              font-weight: 700;\n\
          }\n\
-         /* Persistente Multi-Selection (Space/C-a/C-r): deutlich abgesetzt\n\
-            mit kräftigem Hintergrund + dickem Akzent-Border. Unser Zeilen-\n\
-            Widget ist eine GtkBox (child des ListItem); der ListItem-\n\
-            Hintergrund gehört GTK. Wir zeichnen deshalb explizit die Box. */\n\
+         /* Persistent multi-selection (Space/C-a/C-r): clearly offset\n\
+            with a strong background + thick accent border. Our row widget\n\
+            is a GtkBox (child of the ListItem); the ListItem background\n\
+            belongs to GTK. So we explicitly draw the box. */\n\
          box.yzg-selected {\n\
              background-color: alpha(@accent_bg_color, 0.30);\n\
              border-radius: 6px;\n\
@@ -761,7 +761,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let tasks_overlay = TasksOverlay::new();
     overlay.add_overlay(tasks_overlay.widget());
 
-    // Toasts für Datei-Ops-Ergebnisse: klein, unten, automatisch weg.
+    // Toasts for file op results: small, at the bottom, gone automatically.
     let toast_overlay = adw::ToastOverlay::new();
     toast_overlay.set_child(Some(&overlay));
 
@@ -840,20 +840,20 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
-    // Click-Gesture am Row-Widget aus der Shared-Factory installieren.
-    // Wir bauen eine frische Sub-Factory, deren setup den Controller-Zugriff
-    // in einer Weak klebt — Callbacks ueber Weak, damit kein RefCell-Zyklus.
-    // Die Existierende Factory ist statisch (connect_setup ohne Controller);
-    // wir ergaenzen um connect_setup mit Controller-kontextuierter Factory.
-    // Danach okay: connect_setup wird pro Row-Widget erneut aufgerufen.
+    // Install the click gesture on the row widget from the shared factory.
+    // We build a fresh sub-factory whose setup glues the controller access
+    // into a weak — callbacks over weak, so no RefCell cycle.
+    // The existing factory is static (connect_setup without controller);
+    // we add a connect_setup with a controller-contextualized factory.
+    // That is fine afterwards: connect_setup is called again per row widget.
     install_row_click_gesture_in_factory(&factory, Rc::downgrade(&controller));
 
-    // Drag&Drop (Minimum-Version):
-    //  - DragSource auf jeder ListPage: Drag des Cursor-Items als text/uri-list
-    //    raus (Multi-Selection bewusst weggelassen).
-    //  - DropTarget auf jeder ListPage: text/uri-list akzeptieren, Dateien
-    //    in cwd kopieren (nicht moven — wir fragen nicht erst nach).
-    //  Session-AGENTS.md sagt: Weak-Referenzen, try_borrow_mut.
+    // Drag & drop (minimum version):
+    //  - DragSource on every ListPage: drag the cursor item as text/uri-list
+    //    out (multi-selection deliberately omitted).
+    //  - DropTarget on every ListPage: accept text/uri-list, copy files
+    //    into cwd (not move — we don't ask first).
+    //  Session-AGENTS.md says: weak references, try_borrow_mut.
     for (page_idx, page) in list_pages.iter().enumerate() {
         // ---- DragSource ----
         let drag_source = gtk::DragSource::new();
@@ -862,18 +862,18 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         drag_source.connect_prepare(move |_src, _x, _y| {
             let ctl_lock = controller_weak.upgrade()?;
             let mut ctl = ctl_lock.try_borrow_mut().ok()?;
-            // Nur auf der aktiven Page ist Drag sinnvoll — auf der
-            // inaktiven gibt es kein sichtbares Feedback und der Cursor
-            // zeigt sonstwohin.
+            // Only on the active page is drag meaningful — on the
+            // inactive one there is no visible feedback and the cursor
+            // points elsewhere.
             if ctl.active_page != page_idx {
                 return None;
             }
-            // Hierarchie (yazi-Paritaet: Marks sind DIE Auswahl):
-            //   1) Space/Visual-Marks vorhanden → IMMER alle Marks,
-            //      egal auf welcher Zeile der Drag startet. Ein Drag
-            //      aendert die bestehende Markierung nicht implizit.
-            //   2) Keine Marks + Maus-Press → die Zeile unter der Maus
-            //   3) Keine Marks + kein Maus-Press → Tastatur-Cursor
+            // Hierarchy (Yazi parity: marks ARE the selection):
+            //   1) Space/visual marks present → ALWAYS all marks,
+            //      no matter which row the drag starts on. A drag
+            //      does not implicitly change the existing marks.
+            //   2) No marks + mouse press → the row under the mouse
+            //   3) No marks + no mouse press → keyboard cursor
             let press_pos = ctl.drag_press_pos.take(); // verbrauchen
             let paths: Vec<std::path::PathBuf> = if !ctl.state.selected.is_empty() {
                 ctl.state.selected.iter()
@@ -891,8 +891,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 return None;
             }
             drop(ctl);
-            // text/uri-list nach RFC 2483: eine URI pro Zeile, CRLF-Terminated,
-            // Kommentarzeilen mit # moeglich (hier keine).
+            // text/uri-list per RFC 2483: one URI per line, CRLF-terminated,
+            // comment lines with # possible (none here).
             let mut payload = String::new();
             for path in &paths {
                 let uri = glib::filename_to_uri(path, None).ok()?;
@@ -902,16 +902,16 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let bytes = glib::Bytes::from(payload.as_bytes());
             Some(gdk::ContentProvider::for_bytes("text/uri-list", &bytes))
         });
-        // Eigenes Drag-Icon bewusst weggelassen: korrektes Icon-Setup mit
-        // WidgetPaintable ist fehleranfaellig (realize-Status); Default-
-        // Icon des Systems ist ok für die Minimum-Version.
+        // Custom drag icon deliberately omitted: correct icon setup with
+        // WidgetPaintable is error-prone (realize status); the system
+        // default icon is fine for the minimum version.
         page.view.add_controller(drag_source);
 
         // ---- DropTarget ----
-        // Wir akzeptieren text/uri-list als gdk::FileList — das ist der
-        // uebliche Content-Type wenn GNOME-Apps Dateien draggen. Sobald
-        // etwas anderes (plain-String-URIs) ankommt, schlaegt der Value-
-        // Extract fehl — wir lassen den Drop dann einfach fehlschlagen.
+        // We accept text/uri-list as gdk::FileList — that is the
+        // usual content type when GNOME apps drag files. As soon as
+        // something else (plain string URIs) arrives, the value
+        // extract fails — we simply let the drop fail then.
         let drop_target = gtk::DropTarget::new(
             gdk::FileList::static_type(),
             gdk::DragAction::COPY,
@@ -931,9 +931,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 let Some(src) = file.path() else { continue };
                 let Some(name) = src.file_name() else { continue };
                 let dst = cwd.join(name);
-                // Gleiche-Datei / schon existiert → ueberspringen ohne
-                // Fehlerhoelle (yazi-Verhalten wuerde confirmen, lassen wir
-                // bewusst weg in Minimum-Version).
+                // Same file / already exists → skip without
+                // a wall of errors (Yazi behavior would confirm, we
+                // leave that out deliberately in the minimum version).
                 if src == dst || dst.exists() {
                     continue;
                 }
@@ -951,31 +951,31 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             if copied_any
                 && let Ok(mut ctl) = ctl_lock.try_borrow_mut()
             {
-                // Aktuelles Verzeichnis neu laden — Copy hat es
-                // veraendert. Nicht via Action::Navigate, sonst
-                // wuerden wir in die History schreiben.
+                // Reload the current directory — the copy changed it.
+                // Not via Action::Navigate, otherwise
+                // we would write into the history.
                 let cwd2 = ctl.state.cwd.clone();
                 ctl.load_directory(cwd2);
             }
             copied_any
         });
-        // Visuelles Feedback: DropTargetHighlighter ist Default-Handler.
-        // CSS-Indikator-Style im .yzg-drop-hover waere ein Nice-to-have;
-        // wir vertrauen GTKs Default-Highlight.
+        // Visual feedback: DropTargetHighlighter is the default handler.
+        // A CSS indicator style in .yzg-drop-hover would be a nice-to-have;
+        // we trust GTK's default highlight.
         page.view.add_controller(drop_target);
     }
 
 
-    // Find-Prompt-Signale einmalig verdrahten. Hintergrund: `open()` setzt
-    // den Entry-Text zurück, was synchron `changed` feuert — würden wir den
-    // Handler in `open_find_prompt` installieren, liefe er noch im selben
-    // Stack wie der auslösende `handle_key` und böre eine bereits gelockte
-    // RefCell (Panik). Nach außen defensiv: überall `try_borrow_mut`.
-    // Inline-Prompt einmalig verdrahten. Hintergrund: `open()` setzt den
-    // Entry-Text, was synchron `changed` feuert — würden wir den Handler
-    // erst beim Öffnen installieren, liefe er noch im selben Stack wie der
-    // auslösende `handle_key` und böre eine bereits gelockte RefCell
-    // (Panik). Nach außen defensiv: überall `try_borrow_mut`.
+    // Wire the find prompt signals once. Background: `open()` resets
+    // the entry text, which synchronously fires `changed` — if we installed
+    // the handler in `open_find_prompt`, it would still run in the same
+    // stack as the triggering `handle_key` and touch an already locked
+    // RefCell (panic). Defensive outwards: `try_borrow_mut` everywhere.
+    // Wire the inline prompt once. Background: `open()` sets the
+    // entry text, which synchronously fires `changed` — if we installed
+    // the handler only on open, it would still run in the same stack as
+    // the triggering `handle_key` and touch an already locked RefCell
+    // (panic). Defensive outwards: `try_borrow_mut` everywhere.
     {
         let entry = inline_prompt_handle.entry().clone();
         let weak = Rc::downgrade(&controller);
@@ -1005,18 +1005,18 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.dispatch_noteless(Action::Filter {
                         query: filter_query,
                     });
-                    // Die sichtbare Liste hat sich geändert — refresh nötig.
+                    // The visible list changed — refresh needed.
                     this.refresh_list();
                     this.request_preview();
                 }
-                // Rename hat kein Live-Update — der Name geht erst mit
-                // Enter in den Reducer (siehe connect_activate).
+                // Rename has no live update — the name only goes into
+                // the reducer with Enter (see connect_activate).
                 PromptKind::TabRename => {}
-                // Shell-Prompt hat ebenfalls kein Live-Update — erst
-                // Enter führt das eingegebene Kommando aus.
+                // The shell prompt also has no live update — only
+                // Enter executes the typed command.
                 PromptKind::Shell => {}
-                // Compress-Prompt: kein Live-Update — erst Enter
-                // committet den Namen.
+                // Compress prompt: no live update — only Enter
+                // commits the name.
                 PromptKind::Compress => {}
             }
         });
@@ -1029,22 +1029,22 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let Ok(mut this) = lock.try_borrow_mut() else {
                 return;
             };
-            // Enter im Rename-Prompt: Text committen, bevor wir schließen.
-            // Leerer Text löst im Reducer das Zurücksetzen auf den
-            // automatischen cwd-Titel aus (Yazi-Verhalten).
+            // Enter in the rename prompt: commit the text before we close.
+            // Empty text triggers a reset to the
+            // automatic cwd title in the reducer (Yazi behavior).
             if this.inline_prompt_kind == PromptKind::TabRename {
                 let name = entry.text().to_string();
                 this.dispatch_noteless(Action::TabRenameCommit(name));
             }
-            // Enter im Shell-Prompt: eingegebenes Kommando ausführen
-            // (leer = einfach schließen, nichts ausführen).
+            // Enter in the shell prompt: execute the entered command
+            // (empty = just close, execute nothing).
             if this.inline_prompt_kind == PromptKind::Shell {
                 let command = entry.text().to_string();
                 if !command.trim().is_empty() {
                     this.dispatch_noteless(Action::Shell { command });
                 }
             }
-            // Enter im Compress-Prompt: Namen committen (leer = cancel).
+            // Enter in the compress prompt: commit the name (empty = cancel).
             if this.inline_prompt_kind == PromptKind::Compress {
                 let name = entry.text().to_string();
                 if !name.trim().is_empty() {
@@ -1056,8 +1056,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             this.list_pages[this.active_page].view.grab_focus();
         });
 
-        // Esc innerhalb des Entries: Prompt schließen. Bei Find den State
-        // löschen, bei Filter die volle Liste wiederherstellen.
+        // Esc inside the entry: close the prompt. For Find, clear the state;
+        // for Filter, restore the full list.
         let key_controller = gtk::EventControllerKey::new();
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&controller);
@@ -1079,17 +1079,17 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     this.set_status("Find cancelled");
                 }
                 PromptKind::Filter => {
-                    // Filter-Cancel: volle Liste wiederherstellen.
+                    // Filter cancel: restore the full list.
                     this.dispatch_noteless(Action::Filter { query: None });
                     this.refresh_list();
                     this.request_preview();
                     this.set_status("Filter cleared");
                 }
-                // Rename-Cancel: nichts committen, nur schließen.
+                // Rename cancel: commit nothing, just close.
                 PromptKind::TabRename => {}
-                // Shell-Cancel (Esc): nichts ausführen, nur schließen.
+                // Shell cancel (Esc): execute nothing, just close.
                 PromptKind::Shell => {}
-                // Compress-Cancel (Esc): nichts ausführen, nur schließen.
+                // Compress cancel (Esc): execute nothing, just close.
                 PromptKind::Compress => {}
             }
             this.list_pages[this.active_page].view.grab_focus();
@@ -1098,7 +1098,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         entry.add_controller(key_controller);
     }
 
-    // Verzeichnis-Ergebnisse und Previews auf dem Main-Context einsammeln.
+    // Collect directory results and previews on the main context.
     {
         let controller = Rc::downgrade(&controller);
         glib::timeout_add_local(Duration::from_millis(8), move || {
@@ -1109,7 +1109,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             while let Ok(message) = rx.try_recv() {
                 controller.on_worker_message(message);
             }
-            // Coalescing: Wenn Batches hängen geblieben sind, einmal appenden.
+            // Coalescing: if batches are left over, append them once.
             controller.flush_listing_batches();
             controller.check_sequence_timeout();
             glib::ControlFlow::Continue
@@ -1194,12 +1194,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     {
         let controller = Rc::downgrade(&controller);
         window.connect_close_request(move |_| {
-            // `close_request` kann synchron ausgelöst werden, wenn wir selbst
-            // `window.close()` aus einem Action-Handler rufen — der Controller
-            // ist dann bereits geliehen (RefCell-Borrow). Wir räumen Jobs
-            // deshalb nur dann hier ab, wenn wir den Borrow bekommen; sonst
-            // passiert das beim Drop des Controllers ohnehin. `try_borrow`
-            // verhindert den RefCell-Crash.
+            // `close_request` can be triggered synchronously when we
+            // ourselves call `window.close()` from an action handler —
+            // the controller is then already borrowed (RefCell borrow).
+            // We clean up jobs here only if we get the borrow; otherwise
+            // that happens on controller drop anyway. `try_borrow`
+            // prevents the RefCell crash.
             if let Some(ctrl) = controller.upgrade()
                 && let Ok(mut controller) = ctrl.try_borrow_mut()
             {
@@ -1237,17 +1237,17 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
 
     for (index, event) in options.smoke_keys.into_iter().enumerate() {
         let controller = Rc::downgrade(&controller);
-        // Shift+Zeichen (z. B. `<S-7>` auf DE-Layout für '/'): GDK würde in
-        // echt den verschobenen Keyval '/' liefern plus SHIFT. Simulieren
-        // wir: kann das Zeichen durch Shift „erreicht“ werden, sende direkt
-        // das verschobene Zeichen plus SHIFT-Modifier — wie die echte
-        // Tastatur das täte.
+        // Shift+character (e.g. `<S-7>` on a DE layout for '/'): GDK would in
+        // reality deliver the shifted keyval '/' plus SHIFT. We simulate:
+        // if the character can be "reached" via Shift, send the shifted
+        // character plus the SHIFT modifier directly — as a real
+        // keyboard would do it.
         let (keyval_raw, modifiers) = match event {
             KeyEvent {
                 key: Key::Char(c),
                 mods,
             } if mods.contains(Modifiers::SHIFT) && c.is_ascii_digit() => {
-                // Layout-unabhängige Ziffer→Shift-Zeichen-Tabelle (DE/US üblich).
+                // Layout-independent digit→shifted-character table (common in DE/US).
                 let shifted = match c {
                     '1' => '!',
                     '2' => '"',
@@ -1265,28 +1265,28 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             }
             _ => (to_keyval(event), mods_to_gdk(event.mods)),
         };
-        // SAFETY: `to_keyval` liefert einen gültigen `GDK_KEY_*`-Keyval;
-        // `Key` ist nur ein Newtype um genau diesen Wert.
+        // SAFETY: `to_keyval` returns a valid `GDK_KEY_*` keyval;
+        // `Key` is only a newtype around exactly this value.
         let keyval = unsafe { gdk::Key::from_glib(keyval_raw) };
-        // Grösseres Intervall, damit Reloads zwischen sequenziellen
-        // Bindings (z. B. y → l → p) greifen können.
+        // Larger interval so reloads between sequential
+        // bindings (e.g. y → l → p) can kick in.
         let delay = Duration::from_millis(350 + index as u64 * 450);
         glib::timeout_add_local_once(delay, move || {
             let Some(controller_lock) = controller.upgrade() else {
                 return;
             };
-            // Search-Dialog-specifisch abfangen BEVOR die allgemeine
-            // "dialog_open + Enter → AlertDialog-Default"-Regel greift —
-            // sonst bekäme ein Search-Enter nie seinen Treffer.
+            // Catch the search-dialog-specific case BEFORE the general
+            // "dialog_open + Enter → AlertDialog default" rule kicks in —
+            // otherwise a search Enter would never get its hit.
             let search_active = controller_lock
                 .try_borrow()
                 .map(|c| c.active_search.is_some())
                 .unwrap_or(false);
-            // Datei-Infos-Dialog (`i`) offen? Dann schliessen Esc/Enter/w
-            // den Dialog. Vor der allgemeinen "dialog_open + Enter"-Regel
-            // abfangen, sonst würde `confirm_active_take_and_choose_default`
-            // das Enter frisst (die Remove-Confirm-Handles sind dann None,
-            // es passierte einfach nichts sichtbares — Dialog bliebe offen).
+            // File-info dialog (`i`) open? Then Esc/Enter/w close
+            // the dialog. Catch before the general "dialog_open + Enter" rule,
+            // otherwise `confirm_active_take_and_choose_default`
+            // would eat the Enter (the remove-confirm handles are None then,
+            // nothing visible would happen — the dialog would stay open).
             let fileinfo_active = controller_lock
                 .try_borrow()
                 .map(|c| c.active_fileinfo.is_some())
@@ -1298,8 +1298,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     || keyval == gdk::Key::ISO_Enter
                     || keyval == gdk::Key::w)
             {
-                // Kein borrow_mut halten: close feuert synchron `closed`,
-                // dessen Cleanup braucht try_borrow_mut auf denselben RefCell.
+                // Don't hold a borrow_mut: close fires `closed` synchronously,
+                // whose cleanup needs try_borrow_mut on the same RefCell.
                 let handles = controller_lock
                     .try_borrow()
                     .ok()
@@ -1312,9 +1312,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 return;
             }
-            // Modal-Dialog (Remove/Confirm/etc.) offen + Enter? Dann ist die
-            // Default-Response gemeint — Smoke injiziert nicht ins echte
-            // Input-System, darum route' ich Enter direkt auf den Dialog.
+            // Modal dialog (remove/confirm/etc.) open + Enter? Then the
+            // default response is meant — smoke does not inject into the
+            // real input system, so we route Enter directly to the dialog.
             let dialog_open = controller_lock
                 .try_borrow()
                 .map(|c| {
@@ -1328,36 +1328,36 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     || keyval == gdk::Key::KP_Enter
                     || keyval == gdk::Key::ISO_Enter)
             {
-                // Suche den obersten sichtbaren modalen Alert-Dialog und
-                // aktiviere seine Default-Response („remove“ bei Remove-
-                // Confirm, sonst generell die Default). List Toplevels nach
-                // vorne filtern: adw::AlertDialog ist kein gtk::Window, aber
-                // ChoiceDialog/AlertDialog liegen als adw::Dialog/WL
-                // vor — wir geben hier gezielt den Alert-Dialog der
-                // Remove-Confirm ein eigenes Objekt im Controller, das
-                // einfacher zu greifen ist.
+                // Find the topmost visible modal alert dialog and
+                // activate its default response ("remove" for the remove
+                // confirm, otherwise the default in general). List toplevels
+                // from the front and filter: adw::AlertDialog is no gtk::Window, but
+                // ChoiceDialog/AlertDialog sit as adw::Dialog/WL
+                // ahead — we deliberately hand the alert dialog of the
+                // remove confirm its own object in the controller that
+                // is easier to grab.
                 let mut ctl = controller_lock.borrow_mut();
                 ctl.confirm_active_take_and_choose_default();
                 return;
             }
-            // Inline-Prompt offen? Dann gehen Smoke-Keys ans Entry (simuliert
-            // echtes Tippen), erst wenn er zu ist, greift wieder handle_key.
+            // Inline prompt open? Then smoke keys go to the entry (simulates
+            // real typing); only when it is closed does handle_key apply again.
             let prompt_open = controller_lock
                 .try_borrow()
                 .map(|c| c.inline_prompt.is_open())
                 .unwrap_or(false);
-            // Search-Dialog offen? (oben gesetzt). Dann Smoke-Keys an seine
-            // Handles (Esc → close; Zeichen → ins Query-Entry; Enter → Row-
-            // Aktivierung via Action::SearchSelect). Der EventControllerKey
-            // im Dialog bekommt Smoke-Keys nicht zu sehen, weil wir direkt
-            // injecten.
+            // Search dialog open? (set above). Then smoke keys go to its
+            // handles (Esc → close; characters → into the query entry; Enter →
+            // row activation via Action::SearchSelect). The EventControllerKey
+            // in the dialog never sees the smoke keys because we
+            // inject directly.
             if search_active {
-                // Kein borrow_mut auf den Controller hier! Sonst schlaegt
-                // try_borrow_mut() im connect_closed-Callback fehl (derselbe
-                // RefCell, synchrones Signal) und der Dialog bliebe im
-                // State gezaehlt. Wir clonen die Handles und dispatchen
-                // die eigentliche Aktion via idle_add nach dem Borrow-
-                // Release.
+                // No borrow_mut on the controller here! Otherwise
+                // try_borrow_mut() in the connect_closed callback would fail (the
+                // same RefCell, synchronous signal) and the dialog would remain
+                // counted in state. We clone the handles and dispatch
+                // the actual action via idle_add after the borrow
+                // release.
                 let handles = controller_lock
                     .try_borrow()
                     .ok()
@@ -1389,8 +1389,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         if let Some((path, is_dir)) = sel {
                             glib::idle_add_local_once(move || {
                                 dialog.close();
-                                // Dispatch NACH close — closed-Callback muss
-                                // zuerst den Controller freigeben.
+                                // Dispatch AFTER close — the closed callback must
+                                // release the controller first.
                                 if let Some(lock) = controller.upgrade()
                                     && let Ok(mut c) = lock.try_borrow_mut()
                                 {
@@ -1450,11 +1450,11 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             ctl.request_preview();
                             ctl.set_status("Filter cleared");
                         }
-                        // Rename-Cancel im Smoke: nichts committen.
+                        // Rename cancel in smoke: commit nothing.
                         PromptKind::TabRename => {}
-                        // Shell-Cancel im Smoke: nichts ausführen.
+                        // Shell cancel in smoke: execute nothing.
                         PromptKind::Shell => {}
-                        // Compress-Cancel im Smoke: nichts ausführen.
+                        // Compress cancel in smoke: execute nothing.
                         PromptKind::Compress => {}
                     }
                     ctl.list_pages[ctl.active_page].view.grab_focus();
@@ -1464,10 +1464,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     || keyval == gdk::Key::KP_Enter
                     || keyval == gdk::Key::ISO_Enter
                 {
-                    // entry.activate() funktioniert im Smoke-Test zuverlässig
-                    // nicht (Focus/Context-Abhängigkeit). Direkt schließen —
-                    // aber vorher den gleichen Effekt wie der echte
-                    // activate-Handler auslösen: Rename committet den Text.
+                    // entry.activate() does not work reliably in the smoke test
+                    // (focus/context dependency). Close directly —
+                    // but first trigger the same effect as the real
+                    // activate handler: rename commits the text.
                     let mut ctl = controller_lock.borrow_mut();
                     if ctl.inline_prompt_kind == PromptKind::TabRename {
                         let name = entry.text().to_string();
@@ -1490,9 +1490,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     ctl.list_pages[ctl.active_page].view.grab_focus();
                     return;
                 }
-                // Backspace simulieren: Selektion löschen, sonst Zeichen
-                // vor dem Cursor. Damit sind Szenarien wie „Rename-Feld
-                // leeren + Enter = Auto-Titel" im Smoke abdeckbar.
+                // Simulate backspace: delete the selection, otherwise the character
+                // before the cursor. That covers scenarios like "rename field
+                // empty + Enter = auto title" in smoke.
                 if keyval == gdk::Key::BackSpace {
                     if entry.selection_bounds().is_some() {
                         entry.delete_selection();
@@ -1508,9 +1508,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 if let Some(c) = keyval.to_unicode()
                     && !c.is_control()
                 {
-                    // Wie echtes Tippen: eine bestehende Selektion
-                    // wird vom ersten Zeichen ersetzt (Rename-Prompt
-                    // öffnet vorselektiert).
+                    // Like real typing: an existing selection
+                    // is replaced by the first character (rename prompt
+                    // opens preselected).
                     if entry.selection_bounds().is_some() {
                         entry.delete_selection();
                     }
@@ -1529,7 +1529,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
 }
 
 impl Controller {
-    /// Gibt eine kompakte Zustandszusammenfassung für UI-Smoke-Tests aus.
+    /// Prints a compact state summary for UI smoke tests.
     fn current_page(&self) -> &ListPage {
         &self.list_pages[self.active_page]
     }
@@ -1540,8 +1540,8 @@ impl Controller {
             .current()
             .map(|entry| entry.name.as_str())
             .unwrap_or("<none>");
-        // Zusätzliche Selection-Sichtbarkeit im Smoke: Anzahl und Liste der
-        // selektierten Basenamen (kurz halten).
+        // Additional selection visibility in smoke: count and list of the
+        // selected basenames (keep it short).
         let sel_count = self.state.selected.len();
         let sel_names: Vec<String> = self
             .state
@@ -1561,9 +1561,9 @@ impl Controller {
         let parent_cursor = self
             .parent_selected_name()
             .unwrap_or_else(|| "<none>".into());
-        // Datei-Infos-Dialog (`i`): welche Einträge sind offen (Name
-        // bei Einzel, „N entries" bei mehreren) + wie viele Zeilen
-        // sind gefüllt (Platzhalter zählt als 1 Zeile „…").
+        // File-info dialog (`i`): which entries are open (the name
+        // for a single one, "N entries" for several) + how many rows
+        // are filled (the placeholder counts as 1 row "…").
         let (fileinfo, fileinfo_rows) = match &self.active_fileinfo {
             Some(h) => {
                 let mut n = 0u32;
@@ -1655,10 +1655,10 @@ impl Controller {
         self.handle_effect(effect);
     }
 
-    /// Tastatur im Task-Manager-Overlay. Liefert `true`, wenn die Taste
-    /// konsumiert wurde. Overlay ist exklusiv: keine Sequenzen, kein
-    /// Which-Key, kein Sequenz-Puffer; nur die Keys aus yazi `[tasks]`
-    /// plus Esc/C-c/w zum Schließen.
+    /// Keyboard in the Task-Manager overlay. Returns `true` if the key
+    /// was consumed. The overlay is exclusive: no sequences, no
+    /// Which-Key, no sequence buffer; only the keys from yazi `[tasks]`
+    /// plus Esc/C-c/w for closing.
     fn handle_tasks_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
         let rows = self.tasks.len();
         let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
@@ -1671,7 +1671,7 @@ impl Controller {
                 self.tasks_overlay.close();
                 true
             }
-            // Emacs-Konvention (`C-n`/`C-p`) wie in den anderen Dialogen.
+            // Emacs convention (`C-n`/`C-p`) as in the other dialogs.
             gdk::Key::n if ctrl => {
                 self.tasks_overlay.move_selection(false, rows);
                 self.render_tasks();
@@ -1694,8 +1694,8 @@ impl Controller {
             }
             gdk::Key::x => {
                 let sel = self.tasks_overlay.selection();
-                // Erst canceln + Label holen in einem engeren Borrow,
-                // danach UI-Calls mit freiem self.
+                // First cancel + fetch the label in a tighter borrow,
+                // then UI calls with a free self.
                 let cancelled_label = if let Some(task) = self.tasks.get_mut(sel) {
                     if task.running {
                         task.handle.cancel();
@@ -1713,26 +1713,26 @@ impl Controller {
                 }
                 true
             }
-            // Enter == Inspect ist yazi — haben wir nicht; konsumieren
-            // wir still, sonst fiele die Taste an's Listing durch.
+            // Enter == Inspect in yazi — we don't have that; we
+            // consume it silently, otherwise the key would fall through to the listing.
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => true,
             _ => false,
         }
     }
 
     fn handle_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
-        // Solange ein modaler Dialog (Prompt/Alert) oder der Inline-Prompt
-        // (Find/Filter) offen ist, gehören Tasten ihm — sonst landet Enter
-        // o. ä. doppelt (Dialog + Listing).
+        // While a modal dialog (prompt/alert) or the inline prompt
+        // (find/filter) is open, keys belong to it — otherwise Enter
+        // etc. lands twice (dialog + listing).
         if self.open_dialogs > 0 || self.inline_prompt.is_open() {
             return false;
         }
 
-        // Task-Manager-Overlay hat eigene Tasten (yazi `[tasks]`):
-        // j/k/↑/↓ navigieren, x bricht ab, Esc/w schließen; C-c erreicht
-        // uns hier als Keyval 'c' mit Ctrl-Modifier — wird auch zum
-        // Schließen akzeptiert. Solange das Overlay offen ist, geht nichts
-        // ans globale Keymap (Yazi-Parität, own modal context `[tasks]`).
+        // The Task-Manager overlay has its own keys (yazi `[tasks]`):
+        // j/k/↑/↓ navigate, x aborts, Esc/w close; C-c reaches
+        // us here as keyval 'c' with the Ctrl modifier — also
+        // accepted for closing. While the overlay is open, nothing
+        // goes to the global keymap (Yazi parity, own modal context `[tasks]`).
         if self.tasks_overlay.is_open() {
             return self.handle_tasks_key(keyval, modifiers);
         }
@@ -1742,8 +1742,8 @@ impl Controller {
             return false;
         };
 
-        // Esc bricht eine laufende Sequenz ab, bevor die normale Escape-
-        // Bindung greift. Ohne laufende Sequenz bleibt Esc yazi-`escape`.
+        // Esc aborts a running sequence before the regular escape
+        // binding kicks in. Without a running sequence, Esc stays yazi `escape`.
         if event.key == Key::Esc && !self.pending_keys.is_empty() {
             self.cancel_sequence();
             self.set_status("Sequence cancelled");
@@ -1785,8 +1785,8 @@ impl Controller {
             self.which_key.hide();
             let actions = actions_from_binding(&binding, &self.state.cwd, self.home.as_deref());
             if actions.is_empty() {
-                // Fall-Back: Kern kennt die Yazi-Aktion nicht, aber wir können
-                // sie UI-seitig abfangen (a/r-Prompts etc.).
+                // Fallback: the core does not know the Yazi action, but we can
+                // catch it on the UI side (a/r prompts etc.).
                 if !self.run_ui_fallback(&binding) {
                     self.set_status(format!("Not implemented: {}", binding.action_string()));
                 }
@@ -1814,11 +1814,11 @@ impl Controller {
         false
     }
 
-    /// UI-seitiges Fallback für Yazi-Aktionen ohne Kern-Mapping: Rename-/
-    /// Create-Prompts werden als `AdwDialog` mit Eingabefeld gebaut und
-    /// dispatchen eine echte Kern-Action nach der Bestätigung.
+    /// UI-side fallback for Yazi actions without a core mapping: rename/
+    /// create prompts are built as `AdwDialog` with an input field and
+    /// dispatch a real core action after confirmation.
     ///
-    /// Gibt `true` zurück, wenn die Bindung behandelt wurde.
+    /// Returns `true` if the binding was handled.
     fn run_ui_fallback(&mut self, binding: &yzg_config::Binding) -> bool {
         let primary_action = binding.actions.first().map(|a| a.name.as_str());
         match primary_action {
@@ -1858,7 +1858,7 @@ impl Controller {
                 true
             }
             Some("find") => {
-                // Bindings: `find --smart` (von /) oder `find --previous --smart` (von ?).
+                // Bindings: `find --smart` (from /) or `find --previous --smart` (from ?).
                 let previous = binding
                     .actions
                     .first()
@@ -1879,29 +1879,29 @@ impl Controller {
         }
     }
 
-    /// Öffnet den Inline-Prompt (Find/Filter). Die Signal-Verdrahtung
-    /// passierte einmalig in `build()` — `connect_changed`-Handler, die wir
-    /// pro Öffnen registrieren würden, bekämen das von `open()` ausgelöste
-    /// `set_text("")` direkt synchron auf den Sender zurück und würden den
-    /// gerade gelockten Controller doppelt borgen (RefCell-Panik).
+    /// Opens the inline prompt (find/filter). The signal wiring
+    /// happened once in `build()` — `connect_changed` handlers that we
+    /// would register per open would get the `set_text("")`
+    /// triggered by `open()` back synchronously on the sender and would
+    /// borrow the just-locked controller twice (RefCell panic).
     fn open_inline_prompt(&mut self, kind: PromptKind) {
         self.inline_prompt_kind = kind;
         self.inline_prompt.open(kind);
     }
 
-    /// Schwache Referenz auf den Controller; null, bevor `build()` fertig ist.
+    /// Weak reference to the controller; null before `build()` is done.
     fn myself_weak(&self) -> Weak<RefCell<Controller>> {
         self.myself
             .clone()
             .expect("controller myself not wired; build() must set it")
     }
 
-    /// Kleiner Prompt mit Textfeld; bei Bestätigung wird `on_ok(controller, text)`
-    /// aufgerufen. `initial` vorbefüllt das Feld; der Cursor landet vor der
-    /// Dateiendung (Yazi: `--cursor=before_ext`).
+    /// Small prompt with a text field; on confirmation `on_ok(controller, text)`
+    /// is called. `initial` prefills the field; the cursor lands before the
+    /// file extension (Yazi: `--cursor=before_ext`).
     ///
-    /// Bestätigt wird per Enter im Feld **oder** OK-Button; beide Wege teilen
-    /// sich denselben Dispatch. Der Fokus steht direkt im Textfeld.
+    /// Confirmed via Enter in the field **or** the OK button; both paths
+    /// share the same dispatch. Focus is directly in the text field.
     fn prompt_for_path<F>(&mut self, title: &str, placeholder: &str, initial: &str, on_ok: F)
     where
         F: Fn(&mut Controller, String) + Clone + 'static,
@@ -1939,16 +1939,16 @@ impl Controller {
         toolbar.set_content(Some(&entry));
         dialog.set_child(Some(&toolbar));
 
-        // Cursor vor die Endung setzen (Yazi-Parität); ohne Punkt ans Ende.
+        // Set the cursor before the extension (Yazi parity); without a dot, to the end.
         let cursor = match initial.rfind('.') {
             Some(dot) if dot > 0 => dot,
             _ => initial.chars().count(),
         } as i32;
         entry.set_position(cursor);
 
-        // Fokus ins Textfeld, sobald der Dialog gemappt ist. Der Idle-Callback
-        // läuft erst nach dem vollständigen Present, wenn der Dialog fähig ist,
-        // den Fokus zu übernehmen.
+        // Focus into the text field as soon as the dialog is mapped. The idle
+        // callback only runs after the complete present, when the dialog is
+        // able to take over the focus.
         entry.connect_map(|entry| {
             let target = entry.clone();
             glib::idle_add_local_once(move || {
@@ -1956,9 +1956,9 @@ impl Controller {
             });
         });
 
-        // Geteilter Bestätigungspfad: Text holen, Dialog schließen, Controller
-        // borgen und dispatchen. Ein kleiner Helfer-Closure vermeidet Duplikat
-        // zwischen Enter- und OK-Button-Weg.
+        // Shared confirmation path: fetch the text, close the dialog, borrow
+        // the controller and dispatch. A small helper closure avoids
+        // duplicating between the Enter and OK button paths.
         let myself = self.myself_weak();
         let confirm = |entry: &gtk::Entry,
                        dialog: &adw::Dialog,
@@ -1969,16 +1969,16 @@ impl Controller {
             let Some(lock) = myself.upgrade() else {
                 return;
             };
-            // Defensiv wie alle anderen Callbacks: Bei re-entranten
-            // Fenster-Schließungen darf das Programm nicht in eine
-            // RefCell-Panik laufen.
+            // Defensive like all other callbacks: on re-entrant
+            // window close events the program must not run into a
+            // RefCell panic.
             let Ok(mut this) = lock.try_borrow_mut() else {
                 return;
             };
             on_ok(&mut this, text);
         };
 
-        // Enter im Feld bestätigt.
+        // Enter in the field confirms.
         {
             let entry = entry.clone();
             let dialog = dialog.clone();
@@ -1989,7 +1989,7 @@ impl Controller {
                 confirm(entry, &dialog, myself, &on_ok);
             });
         }
-        // OK-Button bestätigt ebenfalls.
+        // The OK button confirms as well.
         {
             let entry = entry.clone();
             let dialog = dialog.clone();
@@ -2000,7 +2000,7 @@ impl Controller {
                 confirm(&entry, &dialog, myself, &on_ok);
             });
         }
-        // Cancel bricht ab, ohne zu dispatchen.
+        // Cancel aborts without dispatching.
         {
             let dialog = dialog.clone();
             cancel_button.connect_clicked(move |_| {
@@ -2008,8 +2008,8 @@ impl Controller {
             });
         }
 
-        // Track open/close für den Tastatur-Guard (globale Keys dürfen
-        // nicht greifen, solange der Dialog offen ist).
+        // Track open/close for the keyboard guard (global keys must
+        // not kick in while the dialog is open).
         self.open_dialogs += 1;
         {
             let myself = self.myself_weak();
@@ -2024,13 +2024,13 @@ impl Controller {
         dialog.present(Some(&self.window));
     }
 
-    /// Bestätigungsdialog für `d`/`D`: listet die betroffenen Pfade und
-    /// dispatchet bei OK die eigentliche `Action::Remove`.
+    /// Confirmation dialog for `d`/`D`: lists the affected paths and
+    /// dispatches the actual `Action::Remove` on OK.
     fn confirm_remove(&mut self, permanently: bool) {
-        // Zielmenge kommt aus dem Kern (persistente Selektion > Visual-
-        // Bereich > Cursor). `focused_paths` liefert bereits die richtige
-        // Mengen — wir müssen hier nur noch die Namen für die Anzeige
-        // aus dem Pfad ableiten.
+        // Target set comes from the core (persistent selection > visual
+        // range > cursor). `focused_paths` already delivers the right
+        // set — we only need to derive the display names
+        // from the path here.
         let paths = self.state.focused_paths();
         if paths.is_empty() {
             self.set_status("Nothing to remove");
@@ -2071,7 +2071,7 @@ impl Controller {
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("remove", verb);
-        // Destruktive Antwort in Rot (unterstreicht die Gefahr).
+        // Destructive response in red (underscores the danger).
         dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
 
         let myself = self.myself_weak();
@@ -2092,10 +2092,10 @@ impl Controller {
                 permanently,
             });
         });
-        // Track open/close für den Tastatur-Guard (globale Keys dürfen
-        // nicht greifen, solange der Dialog offen ist); zusätzlich merken
-        // wir uns Dialog+Nutzdaten, damit Smoke-Tests direkt bestätigen
-        // können (ohne den echten X11/Wayland-Input-Stack).
+        // Track open/close for the keyboard guard (global keys must
+        // not kick in while the dialog is open); additionally we remember
+        // dialog+payload so smoke tests can confirm directly
+        // (without the real X11/Wayland input stack).
         self.open_dialogs += 1;
         {
             let myself = self.myself_weak();
@@ -2116,17 +2116,17 @@ impl Controller {
         dialog.present(Some(&self.window));
     }
 
-    /// Smoke-Test-Hilfe: aktuell offenen Remove-Dialog bestätigen, als
-    /// hätte der Nutzer die Default-Response aktiviert. Schließt den Dialog
-    /// und dispatchet die eigentliche `Remove`-Action mit den gemerkten
-    /// Pfaden.
+    /// Smoke test helper: confirm the currently open remove dialog as
+    /// if the user had activated the default response. Closes the dialog
+    /// and dispatches the actual `Remove` action with the remembered
+    /// paths.
     fn confirm_active_take_and_choose_default(&mut self) {
         let Some(active) = self.active_remove.take() else {
             return;
         };
-        // Dialog schließen (löst `closed` aus → open_dialogs wird dort
-        // bereits dekrementiert und active_remove auf None gesetzt — keine
-        // doppelte Buchführung hier).
+        // Close the dialog (fires `closed` → open_dialogs is already
+        // decremented there and active_remove set to None — no
+        // double bookkeeping here).
         active.dialog.close();
         self.dispatch_noteless(Action::Remove {
             paths: active.paths,
@@ -2134,7 +2134,7 @@ impl Controller {
         });
     }
 
-    /// Vereinfachter Dispatcher ohne Status-Feedback (z. B. aus Dialogen).
+    /// Simplified dispatcher without status feedback (e.g. from dialogs).
     fn dispatch_noteless(&mut self, action: Action) {
         let previous = self.state.current().map(|entry| entry.path.clone());
         let effects = reduce(&mut self.state, action);
@@ -2148,14 +2148,14 @@ impl Controller {
         }
     }
 
-    /// Verwirft eine laufende Tastenfolge samt Which-Key-Menü.
+    /// Discards a running key sequence along with its Which-Key menu.
     fn cancel_sequence(&mut self) {
         self.pending_keys.clear();
         self.pending_at = None;
         self.which_key.hide();
     }
 
-    /// Blendet das Which-Key-Menü aus, wenn die Sequenz zu lange offen blieb.
+    /// Hides the Which-Key menu if the sequence stayed open too long.
     fn check_sequence_timeout(&mut self) {
         if self
             .pending_at
@@ -2170,21 +2170,21 @@ impl Controller {
     }
 
     fn run_action(&mut self, action: Action) {
-        // Löschen läuft bewusst über einen Dialog: die Request-Action wird
-        // hier abgefangen und bei Bestätigung als `Action::Remove` erneut
-        // dispatchet.
+        // Deleting deliberately goes through a dialog: the request action
+        // is caught here and on confirmation re-dispatched as
+        // `Action::Remove`.
         if let Action::RemoveRequest { permanently } = action {
             self.confirm_remove(permanently);
             return;
         }
-        // Welche Actions muessen den sichtbaren Store aktualisieren?
-        // - ToggleSelection betrifft aktuell nur EINE Zeile: wir patchen
-        //   gezielt statt die ganze Liste neu zu laden (sonst wuerde der
-        //   Viewport seine Scroll-Position verlieren — Symptom: Datei
-        //   springt beim Selektieren nach oben).
-        // - Alle anderen Mutierenden (SelectAll, Invert, Visual-Commit,
-        //   Clear) betreffen viele Zeilen → Full-Refresh, weil der Store
-        //   neu aufgebaut werden muss.
+        // Which actions must update the visible store?
+        // - ToggleSelection currently affects only ONE row: we patch
+        //   it precisely instead of reloading the whole list (otherwise
+        //   the viewport would lose its scroll position — symptom: the
+        //   file jumps up on selecting).
+        // - All other mutating ones (SelectAll, Invert, visual commit,
+        //   Clear) affect many rows → full refresh, because the store
+        //   has to be rebuilt.
         let (is_toggle, needs_refresh) = match &action {
             Action::ToggleSelection => (true, false),
             Action::SelectAll
@@ -2193,9 +2193,9 @@ impl Controller {
             | Action::ClearSelection => (false, true),
             _ => (false, false),
         };
-        // Bei Toggle: die zu aendernde Zeile VOR dem Reducer merken, weil
-        // `arrow 1` danach den Cursor verschiebt — wir wollen den
-        // GETHOGGELTEN Eintrag ueberarbeiten, nicht den neuen Cursor.
+        // For toggle: remember the row to change BEFORE the reducer,
+        // because `arrow 1` then moves the cursor — we want the
+        // previously selected entry, not the new cursor.
         let toggle_target = if is_toggle {
             Some(self.state.cursor)
         } else {
@@ -2233,12 +2233,12 @@ impl Controller {
             Effect::Create { path, is_dir } => self.run_create(path, is_dir),
             Effect::Remove { paths, permanently } => self.run_remove(paths, permanently),
             Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
-            // Sicht hat sich geändert (z. B. Filter per Esc gelöscht oder
-            // Tab gewechselt) — Liste neu befüllen, Preview folgt dem Cursor.
-            // Bei Tab-Wechsel sind zusätzlich laufende Listing-/Preview-Jobs
-            // des ALTEN Tabs abzubrechen, damit deren Batches nicht im
-            // neuen Tab landen. Wir erhöhen die Generationen — späte
-            // Completions erkennen diese und droppen ihre Ergebnisse.
+            // Visibility changed (e.g. filter deleted via Esc or
+            // tab switched) — refill the list, preview follows the cursor.
+            // On tab switch, running listing/preview jobs of the
+            // OLD tab must be aborted so their batches don't land in
+            // the new tab. We bump the generations — late
+            // completions recognize this and drop their results.
             Effect::RefreshList => {
                 if let Some(job) = self.listing_job.take() {
                     job.cancel();
@@ -2256,14 +2256,14 @@ impl Controller {
                 self.request_parent_list();
                 self.request_preview();
             }
-            // Zoxide-Prompt-Bedarf: UI zeigt Dialog mit Live-Query.
+            // Zoxide prompt need: the UI shows the dialog with a live query.
             Effect::ZoxidePrompt => self.open_zoxide_prompt(),
-            // Jump-Prompt („z", fzf-artig): UI öffnet Dialog und startet
-            // den Hintergrund-Walker für den cwd-Subtree.
+            // Jump prompt ("z", fzf-like): the UI opens the dialog and
+            // starts the background walker for the cwd subtree.
             Effect::JumpPrompt => self.open_jump_prompt(),
-            // Tab-Rename: Inline-Prompt mit aktuellem Titel vorbefüllt
-            // öffnen. Enter committet via `Action::TabRenameCommit`,
-            // Esc schließt ohne Änderung.
+            // Tab rename: open the inline prompt prefilled with the current
+            // title. Enter commits via `Action::TabRenameCommit`,
+            // Esc closes without change.
             Effect::TabRenamePrompt => {
                 let current = self.state.active().title();
                 self.inline_prompt_kind = PromptKind::TabRename;
@@ -2271,14 +2271,14 @@ impl Controller {
                     .open_with_initial(PromptKind::TabRename, &current);
             }
             Effect::ShellPrompt => {
-                // Yazi `;`/`shell --interactive`: `>`-Prompt öffnen;
-                // Enter committet den Text als `Action::Shell`.
+                // Yazi `;`/`shell --interactive`: open the `>` prompt;
+                // Enter commits the text as `Action::Shell`.
                 self.inline_prompt_kind = PromptKind::Shell;
                 self.inline_prompt.open(PromptKind::Shell);
             }
             Effect::CompressPrompt { default_name } => {
-                // `ca`: Archiv-Namen-Prompt mit dem Cursor-Namen ohne
-                // Extension vorbefüllen (vorselektiert → überschreiben).
+                // `ca`: archive-name prompt prefilled with the cursor name
+                // without extension (preselected → overwrite).
                 self.inline_prompt_kind = PromptKind::Compress;
                 self.inline_prompt.open_with_initial(PromptKind::Compress, &default_name);
             }
@@ -2288,9 +2288,9 @@ impl Controller {
                 archive,
             } => self.run_compress(sources, dst, archive),
             Effect::Extract { src, dst } => self.run_extract(src, dst),
-            // `i`: Datei-Infos-Dialog für `focused_paths` (Marks > Visual
-            // > Cursor). Einzel-Eintrag = Details, mehrere = gemeinsame
-            // Infos; die Fakten kommen asynchron (FileOps-Lane) per
+            // `i`: file-info dialog for `focused_paths` (marks > visual
+            // > cursor). Single entry = details, several = combined
+            // info; the facts arrive asynchronously (FileOps lane) via
             // WorkerMsg::FileInfo.
             Effect::FileInfo { paths } => self.open_fileinfo(paths),
             Effect::TasksOverlay => {
@@ -2300,24 +2300,24 @@ impl Controller {
             Effect::SearchOverlay { by_content } => {
                 self.open_search_prompt(by_content);
             }
-            // Yazi-`spawn`: externes Kommando im cwd ausführen. Detached —
-            // yzg blockiert nicht und wartet nicht (yazi `spawn` ist auch
-            // fire-and-forget; nur `shell --block` wartet, das haben wir
-            // bewusst nicht). Platzhalter: PWD (cwd, wird zusätzlich als
-            // Arbeitsverzeichnis gesetzt), SELECTED (markierte Pfade,
-            // einzeln Shell-quoted, leer wenn keine), CURRENT
-            // (Cursor-Datei, Shell-quoted; leer wenn Verzeichnis).
+            // Yazi `spawn`: run an external command in cwd. Detached —
+            // yzg does not block and does not wait (yazi `spawn` is also
+            // fire-and-forget; only `shell --block` waits, which we
+            // deliberately do not). Placeholders: PWD (cwd, additionally
+            // set as working directory), SELECTED (marked paths,
+            // individually shell-quoted, empty if none), CURRENT
+            // (cursor file, shell-quoted; empty if a directory).
             Effect::Shell {
                 command,
                 cwd,
                 selected,
                 current,
             } => self.run_shell_command(&command, &cwd, &selected, current.as_deref()),
-            // Nach erfolgreicher Navigation: zoxide lernt die cwd mit.
+            // After successful navigation: zoxide learns the cwd too.
             Effect::ZoxideTrack { path } => {
-                // Wir werfen das Ergebnis bewusst weg — wenn zoxide fehlt
-                // oder exclusion-Lists greifen, darf das keinen Toast
-                // produzieren; der Intention ist „still learning“.
+                // We deliberately discard the result — if zoxide is missing
+                // or exclusion lists kick in, that must not produce a toast;
+                // the intention is "silent learning".
                 self.scheduler
                     .submit(Lane::Process, Priority::Preload, move |token| {
                         let _ = yzg_zoxide::add(&path);
@@ -2328,8 +2328,8 @@ impl Controller {
         }
     }
 
-    /// Paste im FileOps-Lane: Kopieren oder Verschieben mehrerer Quellen.
-    /// Registriert einen Task im Task-Manager mit Fortschritt pro Item.
+    /// Paste in the FileOps lane: copy or move of multiple sources.
+    /// Registers a task in the Task-Manager with per-item progress.
     fn run_paste(&mut self, sources: Vec<PathBuf>, dst: PathBuf, cut: bool, force: bool) {
         if sources.is_empty() {
             self.set_status("Nothing to paste");
@@ -2341,7 +2341,7 @@ impl Controller {
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
         let verb_inf = if cut { "Move" } else { "Copy" };
-        // Label mit escaped Pfaden — kommt via set_markup ins Overlay.
+        // Label with escaped paths — comes into the overlay via set_markup.
         let label = format!(
             "{} {} item{} → {}",
             verb_inf,
@@ -2382,7 +2382,7 @@ impl Controller {
                         false,
                     )
                 } else {
-                    // Erste Fehlerursache in den Toast; Details zählen.
+                    // First error cause into the toast; details count.
                     let first = errors.first().cloned().unwrap_or_default();
                     (
                         format!(
@@ -2401,7 +2401,7 @@ impl Controller {
                     text: message,
                     error,
                 });
-                // Reload des aktuellen Ordners, damit Paste sichtbar wird.
+                // Reload of the current folder so the paste becomes visible.
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
@@ -2419,8 +2419,8 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Umbenennen: `from` → `to` im FileOps-Thread, dann reload.
-    /// Einstufiger Task: Fortschritt ist „…" bis Fertig.
+    /// Rename: `from` → `to` in the FileOps thread, then reload.
+    /// Single-step task: progress is "…" until done.
     fn run_rename(&mut self, from: PathBuf, to: PathBuf) {
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
@@ -2459,8 +2459,8 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Datei oder Verzeichnis anlegen mit anschließendem Reload.
-    /// Einstufiger Task.
+    /// Create a file or directory with a reload afterwards.
+    /// Single-step task.
     fn run_create(&mut self, path: PathBuf, is_dir: bool) {
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
@@ -2505,9 +2505,9 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Archiv erstellen (`ca`): Auswahl → EIN Archiv im cwd. Format kommt
-    /// aus der Extension des Namens (`.zip` Default, ohne Extension wird
-    /// `.zip` angehängt). Einstufiger Task.
+    /// Create an archive (`ca`): selection → ONE archive in cwd. Format
+    /// comes from the extension of the name (`.zip` default, without an
+    /// extension `.zip` is appended). Single-step task.
     fn run_compress(&mut self, sources: Vec<PathBuf>, dst: PathBuf, archive: PathBuf) {
         if sources.is_empty() {
             self.set_status("Nothing to compress");
@@ -2517,9 +2517,9 @@ impl Controller {
         let after = self.state.reload_effect();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        // Extension sicherstellen (Default `.zip`). Der Reducer übergibt
-        // schon absolute Pfade; die Extension wird unabhängig davon am
-        // Basenamen nachgezogen, dann der Pfad neu zusammengesetzt.
+        // Ensure the extension (default `.zip`). The reducer passes
+        // already absolute paths; the extension is attached to the
+        // basename regardless, then the path is reassembled.
         let archive_name = ensure_archive_ext(
             archive
                 .file_name()
@@ -2575,26 +2575,26 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Datei-Infos (`i`): modaler Dialog für `focused_paths`
-    /// (Marks > Visual > Cursor). Einzel-Pfad zeigt die Details
-    /// (`yzg_fs::fileinfo::query` + MIME via gio), mehrere zeigen die
-    /// gemeinsamen Infos (Anzahl, Art, Gesamtgröße — yazi-Parität,
-    /// `yzg_fs::fileinfo::common_rows`). Beides läuft in der FileOps-Lane;
-    /// das Ergebnis kommt per `WorkerMsg::FileInfo` zurück.
+    /// File info (`i`): modal dialog for `focused_paths`
+    /// (marks > visual > cursor). A single path shows the details
+    /// (`yzg_fs::fileinfo::query` + MIME via gio), several show the
+    /// combined info (count, kind, total size — Yazi parity,
+    /// `yzg_fs::fileinfo::common_rows`). Both run in the FileOps lane;
+    /// the result comes back via `WorkerMsg::FileInfo`.
     fn open_fileinfo(&mut self, paths: Vec<PathBuf>) {
-        // Nur ein Dialog gleichzeitig — neuen ersetzen.
+        // Only one dialog at a time — replace the old one.
         if let Some(old) = self.active_fileinfo.take() {
             old.dialog.close();
         }
         let title = match paths.len() {
             1 => format!(
-                "Datei-Infos — {}",
+                "File info — {}",
                 paths[0]
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| paths[0].display().to_string())
             ),
-            n => format!("Datei-Infos — {n} Einträge"),
+            n => format!("File info — {n} entries"),
         };
         let dialog = adw::Dialog::builder()
             .title(title)
@@ -2605,14 +2605,14 @@ impl Controller {
         toolbar.add_top_bar(&adw::HeaderBar::new());
         dialog.set_child(Some(&toolbar));
 
-        // Zeilen-Container: `(Feld, Wert)` als zwei Labels pro Zeile,
-        // Werte brechen nicht (Path-Zeile ist lang → Selectable-Label).
+        // Row container: `(field, value)` as two labels per row,
+        // values don't wrap (the path row is long → selectable label).
         let rows_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         rows_box.set_margin_top(8);
         rows_box.set_margin_bottom(8);
         rows_box.set_margin_start(12);
         rows_box.set_margin_end(12);
-        // Platzhalter, bis die Worker-Antwort da ist.
+        // Placeholder until the worker reply arrives.
         let loading_label = gtk::Label::builder()
             .label("…")
             .xalign(0.0)
@@ -2625,8 +2625,8 @@ impl Controller {
             .build();
         toolbar.set_content(Some(&scroller));
 
-        // Tastatur: Esc/Enter/w schließt (Capture-Phase, damit es auch
-        // ohne echten Fokus funktioniert — Smoke-injiziert).
+        // Keyboard: Esc/Enter/w closes (capture phase, so it works
+        // without real focus — smoke-injected).
         {
             let key = gtk::EventControllerKey::new();
             key.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -2651,8 +2651,8 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Worker: Einzel-Pfad → Details + MIME, mehrere → gemeinsame
-        // Infos. Beides in einer Lane-Call (stat-level, µs-schnell).
+        // Worker: single path → details + MIME, several → combined
+        // info. Both in one lane call (stat level, µs fast).
         let tx = self.tx.clone();
         let paths_worker = paths.clone();
         let single = paths_worker.len() == 1;
@@ -2666,8 +2666,8 @@ impl Controller {
                 let mut rows = yzg_fs::fileinfo::query(path, &display_name)
                     .map(|r| r.rows)
                     .map_err(|e| e.to_string());
-                // MIME an zweiter Stelle (nach Type) einhängen — nur
-                // wenn query erfolgreich war und ein Typ ermittelt.
+                // Insert the MIME in second position (after Type) — only
+                // if the query succeeded and a type was determined.
                 if let Ok(row_list) = &mut rows
                     && let Some(mime) = Self::mime_type_of(path)
                 {
@@ -2719,8 +2719,8 @@ impl Controller {
         dialog.present(Some(&self.window));
     }
 
-    /// MIME-Typ via gio (läuft in der FileOps-Lane; kein GApplication
-    /// nötig für `query_info` auf einer einfachen Datei).
+    /// MIME type via gio (runs in the FileOps lane; no GApplication
+    /// needed for `query_info` on a plain file).
     fn mime_type_of(path: &Path) -> Option<String> {
         let file = gio::File::for_path(path);
         let info = file
@@ -2734,8 +2734,8 @@ impl Controller {
             .map(|s| s.to_string())
     }
 
-    /// Archiv entpacken (`cx`/Enter): `src` in `dst` (== cwd) nach
-    /// yazi-`tidy`-Regeln. Einstufiger Task.
+    /// Extract an archive (`cx`/Enter): `src` into `dst` (== cwd) per
+    /// yazi `tidy` rules. Single-step task.
     fn run_extract(&mut self, src: PathBuf, dst: PathBuf) {
         let tx = self.tx.clone();
         let after = self.state.reload_effect();
@@ -2777,9 +2777,9 @@ impl Controller {
         self.render_tasks();
     }
 
-    /// Löschen im FileOps-Lane: `permanently = false` → Papierkorb via Gio
-    /// (mit Permanent-Fallback, falls der Trash nicht verfügbar ist),
-    /// `true` → unwiderrufliches Entfernen. Danach Reload der cwd.
+    /// Delete in the FileOps lane: `permanently = false` → trash via Gio
+    /// (with a permanent fallback if the trash is not available),
+    /// `true` → permanent removal. Then reload the cwd.
     fn run_remove(&mut self, paths: Vec<PathBuf>, permanently: bool) {
         if paths.is_empty() {
             return;
@@ -2884,13 +2884,13 @@ impl Controller {
             });
     }
 
-    /// „Öffnen mit …“-Dialog (`O` in yazi): listet alle Apps, die den MIME-
-    /// Typ kennen, plus eine „Generic“-Choice. Auswahl startet die App
-    /// asynchron mit der Datei.
+    /// "Open with …" dialog (`O` in yazi): lists all apps that know the MIME
+    /// type, plus a "generic" choice. The selection starts the app
+    /// asynchronously with the file.
     fn open_interactive_dialog(&mut self, path: PathBuf) {
-        // GIO-Abfrage muss auf dem Main-Thread laufen; das Dateisystem
-        // liefert den MIME-Typ synchron (bei normalen Dateien kein Regex,
-        // sondern ein Header-Sniff in gio).
+        // The GIO query must run on the main thread; the filesystem
+        // delivers the MIME type synchronously (for normal files no regex,
+        // but a header sniff in gio).
         let file = gio::File::for_path(&path);
         let info = match file.query_info(
             gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
@@ -2909,18 +2909,18 @@ impl Controller {
         let default_app = gio::AppInfo::default_for_type(&content_type, false);
         let apps = gio::AppInfo::all_for_type(&content_type);
 
-        // adw::Dialog statt adw::Window: SwayFX erkennt adw::Window nicht
-        // als transient zum Parent und dimmt den Dialog, obwohl er Fokus
-        // hat. `adw::Dialog` + `present(parent)` wird vom Compositor als
-        // Modaldialog erkannt und vom Inaktiv-Dimming ausgenommen.
+        // adw::Dialog instead of adw::Window: SwayFX does not recognize
+        // adw::Window as transient to the parent and dims the dialog
+        // even though it has focus. `adw::Dialog` + `present(parent)` is
+        // recognized by the compositor as a modal dialog and exempted from inactive dimming.
         let dialog = adw::Dialog::builder()
             .title("Open with …")
             .content_width(440)
             .content_height(420)
             .build();
         let toolbar = adw::ToolbarView::new();
-        // Header ohne die Fenster-Buttons; die kommen bei adw::Dialog oben
-        // rechts vom Fenster, die wollen wir hier nicht doppelt.
+        // Header without the window buttons; those come on adw::Dialog
+        // top right of the window, we don't want them doubled here.
         let header = adw::HeaderBar::builder()
             .show_end_title_buttons(false)
             .show_start_title_buttons(false)
@@ -2964,14 +2964,14 @@ impl Controller {
                 if let Some(desc) = app.description() {
                     row.set_subtitle(&desc);
                 }
-                // Closure: Klick aktiviert diese App mit der Datei.
+                // Closure: a click activates this app with the file.
                 let app = app.clone();
                 let file_uri = file.uri().to_string();
                 let dialog_weak = dialog.downgrade();
                 let tx = self.tx.clone();
                 row.connect_activated(move |_| {
-                    // launch_uris_async gibt `()` zurück; Fehler kommen im
-                    // Callback an. Signatur: &[&str].
+                    // launch_uris_async returns `()`; errors arrive in the
+                    // callback. Signature: &[&str].
                     app.launch_uris_async(
                         &[file_uri.as_str()],
                         None::<&gio::AppLaunchContext>,
@@ -2996,11 +2996,11 @@ impl Controller {
             }
         }
 
-        // Tastatursteuerung im Dialog (Yazi-Parität): `j`/`k` bewegen die
-        // Auswahl, `l`/Enter aktiviert sie, `h`/Esc schließt. Wir fangen
-        // die Keys in der Capture-Phase am Dialog ab, damit die ListBox
-        // sie nicht selbst verarbeitet (Pfeiltasten würden sonst doppelt
-        // bewegen).
+        // Keyboard control in the dialog (Yazi parity): `j`/`k` move the
+        // selection, `l`/Enter activates it, `h`/Esc closes. We catch
+        // the keys in the capture phase on the dialog so the ListBox
+        // doesn't process them itself (arrow keys would otherwise move
+        // twice).
         {
             let key = gtk::EventControllerKey::new();
             key.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -3027,9 +3027,9 @@ impl Controller {
                 if count == 0 {
                     return glib::Propagation::Proceed;
                 }
-                // Navigation (auswählen/scrollen) und Aktivierung/Schließen
-                // sind disjunkt: Ersteres geht mit j/k, C-n/C-p (Emacs) und
-                // Pfeiltasten; Letzteres mit l/Enter resp. h/Esc.
+                // Navigation (select/scroll) and activation/close are
+                // disjoint: the former via j/k, C-n/C-p (Emacs) and
+                // arrow keys; the latter via l/Enter resp. h/Esc.
                 let move_selection = |delta: i32| {
                     let next_idx = current
                         .map(|row| (row.index() + delta).clamp(0, count - 1))
@@ -3040,7 +3040,7 @@ impl Controller {
                     }
                 };
                 match keyval {
-                    // Emacs-Konvention wie im zoxide-/Jump-Prompt.
+                    // Emacs convention as in the zoxide/jump prompt.
                     gdk::Key::n if ctrl => {
                         move_selection(1);
                         glib::Propagation::Stop
@@ -3060,8 +3060,8 @@ impl Controller {
                     gdk::Key::l | gdk::Key::Return | gdk::Key::KP_Enter => {
                         if let Some(row) = list_handle.selected_row() {
                             row.activate();
-                            // activate() schließt den Dialog über die
-                            // connect_activated-Closure der Row.
+                            // activate() closes the dialog via the
+                            // row's connect_activated closure.
                         }
                         glib::Propagation::Stop
                     }
@@ -3075,9 +3075,9 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Dialog-Guard: modaler Dialog blockiert globale Keys. `adw::Dialog`
-        // hat `closed` (nicht `close-request` wie `adw::Window`); das Signal
-        // feuert nach dem Schliessen — wir dekrementieren open_dialogs da.
+        // Dialog guard: modal dialog blocks global keys. `adw::Dialog`
+        // has `closed` (not `close-request` like `adw::Window`); the signal
+        // fires after closing — we decrement open_dialogs there.
         self.open_dialogs += 1;
         let myself = self.myself_weak();
         dialog.connect_closed(move |_| {
@@ -3087,29 +3087,29 @@ impl Controller {
                 this.open_dialogs = this.open_dialogs.saturating_sub(1);
             }
         });
-        // Mit Parent present() — sonst faellt SwayFX-Dimming wieder auf
-        // den Dialog, weil ihn der Compositor nicht als transient zum
-        // Hauptfenster erkennt.
+        // present() with the parent — otherwise SwayFX dimming falls
+        // back on the dialog, because the compositor doesn't recognize it
+        // as transient to the main window.
         dialog.present(Some(&self.window));
-        // Erste Zeile direkt markieren, damit `l`/Enter ohne voriges `j`
-        // funktioniert (Yazi-Default: Default-App ist oben).
+        // Mark the first row directly so `l`/Enter works without a prior `j`
+        // (Yazi default: the default app is on top).
         if let Some(first) = list.row_at_index(0) {
             list.select_row(Some(&first));
         }
     }
 
-    /// Öffnet den fzf-artigen Jump-Dialog (yazi-`z`). Unterscheidet sich
-    /// vom zoxide-Prompt in der Datenquelle: statt Subprocess läuft unten
-    /// ein `yzg_jump::JumpWalker`-Thread, der den cwd-Subtree streamt.
-    /// Die UI filtert clientseitig — keine Latenz beim Tippen.
-    /// Shell-Suche (yazi `s` für Dateinamen via fd, `S` für Inhalt via rg).
-    /// Modal-Dialog mit Entry + Live-Trefferliste. Query-Aenderungen laufen
-    /// mit 150 ms Debounce als Subprocess; Ergebnisse von veralteten
-    /// Queries werden via Generation-Counter dropped.
+    /// Opens the fzf-like jump dialog (yazi `z`). Differs from
+    /// the zoxide prompt in the data source: instead of a subprocess,
+    /// a `yzg_jump::JumpWalker` thread below streams the cwd subtree.
+    /// The UI filters client-side — no latency while typing.
+    /// Shell search (yazi `s` for file names via fd, `S` for content via rg).
+    /// Modal dialog with entry + live hit list. Query changes run
+    /// as a subprocess with 150 ms debounce; results of stale
+    /// queries are dropped via a generation counter.
     ///
-    /// Tastatur: Pfeile + C-n/C-p navigieren Auswahl, Enter waehlt,
-    /// Esc/C-c schließt. Auswahl dispatched `Action::SearchSelect(path,
-    /// is_dir)` — der Reducer fuehrt den Sprung durch (`JumpTo`).
+    /// Keyboard: arrows + C-n/C-p navigate the selection, Enter picks,
+    /// Esc/C-c closes. The selection dispatches `Action::SearchSelect(path,
+    /// is_dir)` — the reducer performs the jump (`JumpTo`).
     fn open_search_prompt(&mut self, by_content: bool) {
         let (title, placeholder, tool) = if by_content {
             ("Search content — rg", "search file contents …", "rg")
@@ -3146,20 +3146,20 @@ impl Controller {
         main_box.append(&scroller);
         toolbar.set_content(Some(&main_box));
 
-        // Generation-Counter guardt gegen Race-Conditions durch den
-        // Debounce: Wenn die Query sich aendert bevor das Subprocess fertig
-        // ist, droppen wir den Outcome.
+        // The generation counter guards against race conditions from the
+        // debounce: if the query changes before the subprocess is done,
+        // we drop the outcome.
         let generation = Rc::new(Cell::new(0u64));
-        // Letzte Query + Ergebnis-Vec — wir halten ihn im Controller-State
-        // des Dialogs separat, nicht in AppState, weil er reiner UI-Zustand
-        // ist (anders als zoxide_query_id, der mehrfach benutzt wird).
+        // Last query + result vec — we hold it in the controller state
+        // of the dialog separately, not in AppState, because it is pure
+        // UI state (unlike zoxide_query_id, which is used multiple times).
         let hits: Rc<RefCell<Vec<yzg_search::SearchHit>>> = Rc::new(RefCell::new(Vec::new()));
         let cwd = self.state.cwd.clone();
         let show_hidden = self.state.show_hidden;
         let myself = self.myself_weak();
         let tx = self.tx.clone();
 
-        // Helper: Rendert hits + "querying …"-Zelle in die ListBox.
+        // Helper: renders hits + the "querying …" cell into the ListBox.
         fn render_hits(
             list: &gtk::ListBox,
             hits: &Rc<RefCell<Vec<yzg_search::SearchHit>>>,
@@ -3223,7 +3223,7 @@ impl Controller {
                     name
                 };
                 let subtitle = if hit.line > 0 && !hit.text.is_empty() {
-                    // rg: zeige den Treffer-Text.
+                    // rg: show the hit text.
                     hit.text.clone()
                 } else {
                     parent
@@ -3242,19 +3242,19 @@ impl Controller {
                 let row = gtk::ListBoxRow::builder().child(&label).build();
                 list.append(&row);
             }
-            // Erste Zeile vorselektieren.
+            // Preselect the first row.
             if let Some(first) = list.row_at_index(0) {
                 list.select_row(Some(&first));
             }
         }
 
-        // Initial: leerer Zustand.
+        // Initial: empty state.
         render_hits(&list, &hits, false);
 
-        // Spawn: Nach Debounce-Timeout läuft fd/rg in einem spawn_blocking,
-        // Ergebnis kommt via glib-channel zurueck. Wir verwenden einen
-        // mpsc::sync_channel — einfacher und direkter als die Scheduler-
-        // Lanes zu durchqueren.
+        // Spawn: after the debounce timeout fd/rg runs in a spawn_blocking,
+        // the result comes back via the glib channel. We use an
+        // mpsc::sync_channel — simpler and more direct than going
+        // through the scheduler lanes.
         let spawn_search = {
             let hits = hits.clone();
             let list = list.clone();
@@ -3282,13 +3282,13 @@ impl Controller {
                 let generation = generation.clone();
                 let tx = tx.clone();
                 let myself = myself.clone();
-                // Poll ob das Ergebnis da ist — 20 ms Intervall ist
-                // spuerbar nicht verzoegert, vermeidet aber Callback-
-                // Verschachtelung im Subprocess-Thread.
+                // Poll whether the result is there — the 20 ms interval does
+                // not perceptibly delay, but avoids callback
+                // nesting in the subprocess thread.
                 glib::timeout_add_local(Duration::from_millis(20), move || {
                     match search_rx.try_recv() {
                         Ok(result) => {
-                            // Nur uebernehmen, wenn Generation noch aktuell.
+                            // Only adopt if the generation is still current.
                             if generation.get() != gen_id {
                                 return glib::ControlFlow::Break;
                             }
@@ -3305,16 +3305,16 @@ impl Controller {
                                     render_hits(&list, &hits, false);
                                 }
                             }
-                            // Controller borrow-freundlich: wir rufen
-                            // NICHT in den Controller, sondern updaten nur
-                            // unsere Dialog-Widgets. Deshalb kein
-                            // myself-Upgrade noetig.
+                            // Controller-borrow friendly: we do NOT call
+                            // into the controller, we only update
+                            // our dialog widgets. Hence no
+                            // myself upgrade needed.
                             let _ = &myself; // keep weak alive
                             glib::ControlFlow::Break
                         }
                         Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            // Noch kein Ergebnis; weiter pollen, bis
-                            // Dialog weg ist.
+                            // No result yet; keep polling until
+                            // the dialog is gone.
                             if !list.is_mapped() {
                                 glib::ControlFlow::Break
                             } else {
@@ -3329,17 +3329,17 @@ impl Controller {
             }
         };
 
-        // Debounce 150 ms: Query nach jedem `changed`, aber erst nach
-        // Ruhe in den Subprocess. Pending-Flag zeigt ein „searching …"-
-        // Label in der Liste.
-        // Debounce 150 ms: Query nach jedem `changed`, aber erst nach
-        // Ruhe in den Subprocess. Pending-Flag zeigt ein „searching …"-
-        // Label in der Liste.
-        // Achtung: `timeout_add_local_once` entfernt die Source NACH dem
-        // Feuern automatisch. `src.remove()` auf eine bereits gefeuerte
-        // Source-ID wuerde paniken (GLib-CRITICAL → unwrap-Err). Deshalb
-        // tragen wir ein Shared-Flag, das die Closure selbst setzt, und
-        // ueberspringen `remove()` in dem Fall.
+        // Debounce 150 ms: query after each `changed`, but only
+        // after quiet in the subprocess. The pending flag shows a "searching …"
+        // label in the list.
+        // Debounce 150 ms: query after each `changed`, but only
+        // after quiet in the subprocess. The pending flag shows a "searching …"
+        // label in the list.
+        // Note: `timeout_add_local_once` removes the source AFTER the
+        // firing automatically. `src.remove()` on an already fired
+        // source ID would panic (GLib CRITICAL → unwrap Err). Therefore
+        // we carry a shared flag that the closure itself sets and
+        // skip `remove()` in that case.
         let debounce_source: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let debounce_fired = Rc::new(Cell::new(false));
         {
@@ -3349,9 +3349,9 @@ impl Controller {
             let debounce_slot = debounce_source.clone();
             let debounce_fired = debounce_fired.clone();
             entry.connect_changed(move |e| {
-                // Alte Pending-Source droppen, ABER nur wenn sie noch
-                // nicht gefeuert hat. Sonst ist die ID ungültig und
-                // src.remove() würde paniken.
+                // Drop the old pending source, BUT only if it has
+                // not fired yet. Otherwise the ID is invalid and
+                // src.remove() would panic.
                 let old = debounce_slot.borrow_mut().take();
                 if !debounce_fired.get()
                     && let Some(src) = old
@@ -3361,12 +3361,12 @@ impl Controller {
                 debounce_fired.set(false);
                 let query = e.text().to_string();
                 if query.trim().is_empty() {
-                    // Leer = Liste leeren, keine Suche feuern.
+                    // Empty = clear the list, don't fire a search.
                     hits_change.borrow_mut().clear();
                     render_hits(&list_change, &hits_change, false);
                     return;
                 }
-                // Pending markieren.
+                // Mark as pending.
                 render_hits(&list_change, &hits_change, true);
                 let spawn_search2 = spawn_search.clone();
                 let debounce_fired_inner = debounce_fired.clone();
@@ -3378,7 +3378,7 @@ impl Controller {
             });
         }
 
-        // Tastatur: C-n/C-p/Pfeile navigieren, Enter aktiviert, Esc/C-c schliesst.
+        // Keyboard: C-n/C-p/arrows navigate, Enter activates, Esc/C-c closes.
         {
             let list_key = list.clone();
             let hits_key = hits.clone();
@@ -3462,7 +3462,7 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Modal-Guard + Fokus ins Entry + Handles für Smoke auffangen.
+        // Modal guard + focus into the entry + catch the handles for smoke.
         self.open_dialogs += 1;
         self.active_search = Some(SearchDialogHandles {
             dialog: dialog.clone(),
@@ -3532,19 +3532,19 @@ impl Controller {
         main_box.append(&scroller);
         toolbar.set_content(Some(&main_box));
 
-        // Walker-State: alle bisher gesammelten Treffer im Original-
-        // Reihenfolge. Der Filter ist einfach Substring auf den relativen
-        // Pfad — cheap genug für >10k Einträge.
+        // Walker state: all hits collected so far in their original
+        // order. The filter is simply substring on the relative
+        // path — cheap enough for >10k entries.
         let all_entries: Rc<RefCell<Vec<yzg_jump::JumpEntry>>> = Rc::new(RefCell::new(Vec::new()));
-        // Visible projection: indices in all_entries. Treffer-Index-Liste
-        // ist light, clonen billig.
+        // Visible projection: indices into all_entries. The hit-index list
+        // is light, cloning is cheap.
         let visible: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
         let root = self.state.cwd.clone();
         let walker = Rc::new(yzg_jump::JumpWalker::start(root.clone()));
 
-        // Poll-Loop: Walker drainen, Liste aktualisieren. Solange der Walker
-        // noch nicht fertig ist, schedulen wir uns selbst neu. Sobald der
-        // Dialog geschlossen ist, bricht der Loop (weak-upgrade liefert None).
+        // Poll loop: drain the walker, update the list. While the walker
+        // is not done yet, we reschedule ourselves. As soon as the
+        // dialog is closed, the loop breaks (weak upgrade yields None).
         let tick = {
             let list = list.clone();
             let all = all_entries.clone();
@@ -3561,7 +3561,7 @@ impl Controller {
                     let mut guard = all.borrow_mut();
                     walker.drain_into(&mut guard)
                 };
-                // Re-filter bei neuen Treffern (nur wenn Entry nicht leer).
+                // Re-filter on new hits (only if the entry is not empty).
                 let query = entry_weak
                     .upgrade()
                     .map(|e| e.text().to_string())
@@ -3580,7 +3580,7 @@ impl Controller {
             }
         });
 
-        // Entry-Filter: instant, kein debounce nötig (keine I/O im Weg).
+        // Entry filter: instant, no debounce needed (no I/O in the way).
         {
             let list_ref = list.clone();
             let all_ref = all_entries.clone();
@@ -3592,7 +3592,7 @@ impl Controller {
             });
         }
 
-        // Enter im Entry: aktiviere markierte Row (oder erste).
+        // Enter in the entry: activate the marked row (or the first).
         let list_for_activate = list.clone();
         entry.connect_activate(move |_| {
             let row = list_for_activate
@@ -3603,8 +3603,8 @@ impl Controller {
             }
         });
 
-        // Row-Aktivierung per Klick/Enter: Treffer-Path aus all_entries
-        // über visible-Index.
+        // Row activation via click/Enter: hit path from all_entries
+        // via the visible index.
         let dialog_weak_for_row = dialog.downgrade();
         let myself_for_row = self.myself_weak();
         let all_for_row = all_entries.clone();
@@ -3638,8 +3638,8 @@ impl Controller {
             }
         });
 
-        // Tastatur: wie zoxide — Pfeile + C-n/C-p navigieren, Enter aktiviert,
-        // Esc schließt. Fokus bleibt im Entry; Scroll-Magic manuell.
+        // Keyboard: like zoxide — arrows + C-n/C-p navigate, Enter activates,
+        // Esc closes. Focus stays in the entry; scroll magic manual.
         let scroller_handle = scroller.clone();
         let list_handle = list.clone();
         {
@@ -3721,7 +3721,7 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // Dialog-Guard.
+        // Dialog guard.
         self.open_dialogs += 1;
         let myself_guard = self.myself_weak();
         dialog.connect_closed(move |_| {
@@ -3739,9 +3739,9 @@ impl Controller {
         entry.grab_focus();
     }
 
-    /// Substring-Filter über die gepufferte Treffer-Liste. Kein I/O, nur
-    /// Allocation für die neuen Zeilen-Widgets — das geht schnell genug
-    /// auch für 10k Treffer (bei ~100 sichtbaren).
+    /// Substring filter over the buffered hit list. No I/O, only
+    /// allocation for the new row widgets — that is fast enough
+    /// even for 10k hits (with ~100 visible).
     fn apply_jump_filter(
         list: &gtk::ListBox,
         all: &Rc<RefCell<Vec<yzg_jump::JumpEntry>>>,
@@ -3752,7 +3752,7 @@ impl Controller {
         let query_lower = query.to_lowercase();
         let keywords: Vec<&str> = query_lower.split_whitespace().collect();
 
-        // Liste leeren.
+        // Clear the list.
         while let Some(first) = list.first_child() {
             list.remove(&first);
         }
@@ -3767,8 +3767,8 @@ impl Controller {
             }
             let label = entry.display_label(root);
             let label_lower = label.to_lowercase();
-            // Substring-Match: jedes Keyword muss im Pfad auftauchen
-            // (fzf-artig, ohne Fuzzy-Score).
+            // Substring match: every keyword must appear in the path
+            // (fzf-like, without a fuzzy score).
             let matches = keywords.iter().all(|kw| label_lower.contains(kw));
             if !matches {
                 continue;
@@ -3813,25 +3813,25 @@ impl Controller {
                 .build();
             list.append(&row);
         }
-        // Ersten Treffer markieren — Enter ohne Pfeil springt direkt.
+        // Mark the first hit — Enter without arrows jumps directly.
         if let Some(first) = list.row_at_index(0) {
             list.select_row(Some(&first));
         }
     }
 
-    /// Öffnet den `zoxide`-Prompt: oben ein `Entry` für Keywords, darunter
-    /// eine mitgeloggte Ergebnis-Liste. Jeder Tastendruck (mit 100 ms
-    /// Debounce) feuert eine Hintergrund-Query; Enter springt zum markierten
-    /// Treffer. `j`/`k`/Pfeile bewegen die Auswahl, Esc schließt.
+    /// Opens the `zoxide` prompt: an `Entry` for keywords on top, below it
+    /// a logged result list. Every key press (with a 100 ms
+    /// debounce) fires a background query; Enter jumps to the marked
+    /// hit. `j`/`k`/arrows move the selection, Esc closes.
     ///
-    /// Wir merken uns `zoxide_query_id`, damit spät eintreffende Ergebnisse
-    /// ein früheres, bereits ersetztes Prompt nicht wiederbeschreiben.
+    /// We remember `zoxide_query_id` so that late-arriving results
+    /// do not rewrite an earlier, already replaced prompt.
     fn open_zoxide_prompt(&mut self) {
-        // `adw::Dialog` ist semantisch das richtige Widget für modale Hilfs-
-        // fenster: es sendet das xdg_toplevel-parent-Mapping sauber an den
-        // Compositor (manche Compositoren, z. B. SwayFX mit Inaktiv-Dim,
-        // respektieren `adw::Window`+transient_for nicht zuverlässig und
-        // zeigen das Fenster dann trotz Fokus ausgegraut).
+        // `adw::Dialog` is semantically the right widget for modal helper
+        // windows: it sends the xdg toplevel parent mapping cleanly to the
+        // compositor (some compositors, e.g. SwayFX with inactive dim,
+        // do not reliably respect `adw::Window`+transient_for and
+        // show the window greyed out despite focus).
         let dialog = adw::Dialog::builder()
             .title("zoxide — Jump to directory")
             .content_width(560)
@@ -3855,9 +3855,9 @@ impl Controller {
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
         list.add_css_class("boxed-list");
-        // Leere-State-Zeile, bis die ersten Ergebnisse da sind — als
-        // Label+ListBoxRow, damit update_zoxide_list überall denselben
-        // Widget-Typ erwartet.
+        // Empty-state row until the first results arrive — as
+        // Label+ListBoxRow so update_zoxide_list expects the same
+        // widget type everywhere.
         let empty_label = gtk::Label::builder()
             .label("Type to search zoxide database")
             .xalign(0.0)
@@ -3880,16 +3880,16 @@ impl Controller {
         main_box.append(&scroller);
         toolbar.set_content(Some(&main_box));
 
-        // Mutable UI-State für den Prompt. `list` und `entry` leben in den
-        // Closures, `results` halten wir im `Rc<RefCell<_>>`, weil mehrere
-        // Handler (changed, activate, row-activated) sie lesen müssen.
+        // Mutable UI state for the prompt. `list` and `entry` live in the
+        // closures, `results` we hold in an `Rc<RefCell<_>>` because several
+        // handlers (changed, activate, row-activated) must read them.
         let results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let query_counter: Rc<Cell<u64>> = Rc::new(Cell::new(0));
 
-        // Query aktualisieren bei jedem Edit. Wir debouncen 120 ms — sonst
-        // läuft bei jedem Tastendruck ein Subprozess, und das kostete spürbar
-        // Zeit (Subprozess-Start ~10–15 ms + 100 ActionRows bauen). Mit
-        // Debounce + Max-100-Cap bleibt das Dialog-Reopen flüssig.
+        // Update the query on every edit. We debounce 120 ms — otherwise
+        // a subprocess runs on every key press, and that cost perceptibly
+        // time (subprocess start ~10–15 ms + building 100 action rows).
+        // With debounce + the 100 max cap, reopening the dialog stays smooth.
         let counter_for_changed = query_counter.clone();
         let list_for_changed = list.clone();
         let results_for_changed = results.clone();
@@ -3902,7 +3902,7 @@ impl Controller {
             let results = results_for_changed.clone();
             let counter = counter_for_changed.clone();
             glib::timeout_add_local_once(Duration::from_millis(120), move || {
-                // Falls seitdem nochmal getippt wurde: dieser Schuss ist alt.
+                // If more was typed since: this shot is stale.
                 if counter.get() != my_query_id {
                     return;
                 }
@@ -3912,19 +3912,19 @@ impl Controller {
             });
         });
 
-        // Worker-Completion: wir empfangen in `handle_worker_msg` (unten).
-        // Das ist die einzige Stelle, die die `results` im State aktualisieren
-        // darf — deshalb braucht die UI keinen weiteren `RefCell<Vec<_>>`
-        // zwischenzuspeichern. Wir legen `results` hier trotzdem als
-        // Auth-Source für die Row-Callbacks an und füllen sie in
+        // Worker completion: we receive it in `handle_worker_msg` (below).
+        // That is the only place that may update the `results` in state,
+        // so the UI needs no further `RefCell<Vec<_>>`
+        // cache. We still lay down `results` here as the
+        // authoritative source for the row callbacks and fill it in
         // `handle_zoxide_results()`.
 
-        // UI-Activation: Enter im Entry aktiviert die aktuell markierte Row
-        // (oder die erste, wenn nichts markiert ist).
+        // UI activation: Enter in the entry activates the currently marked row
+        // (or the first, if nothing is marked).
         let list_for_activate = list.clone();
         entry.connect_activate(move |_| {
-            // Wir lösen `row-activated` auf der Liste aus, damit dieselbe
-            // Dispatch-Logik läuft wie bei echtem Klick.
+            // We emit `row-activated` on the list so the same
+            // dispatch logic runs as on a real click.
             let row = list_for_activate
                 .selected_row()
                 .or_else(|| list_for_activate.row_at_index(0));
@@ -3933,8 +3933,8 @@ impl Controller {
             }
         });
 
-        // Row-Aktivierung per Klick: wir lesen den Treffer-Index aus der
-        // Row-Position und springen dann per Reducer.
+        // Row activation via click: we read the hit index from the
+        // row position and then jump via the reducer.
         let dialog_weak_for_row = dialog.downgrade();
         let myself_for_row = self.myself_weak();
         let results_for_row = results.clone();
@@ -3960,16 +3960,16 @@ impl Controller {
             }
         });
 
-        // Tastatur: Pfeiltasten und `C-n`/`C-p` (Emacs-Konvention, GTK-üblich)
-        // navigieren durch die Trefferliste, Enter aktiviert, Esc schließt.
-        // `j`/`k`/etc. bleiben frei — sie gehören dem Entry, man will sie
-        // tippen können.
+        // Keyboard: arrow keys and `C-n`/`C-p` (Emacs convention, GTK-usual)
+        // navigate the hit list, Enter activates, Esc closes.
+        // `j`/`k`/etc. stay free — they belong to the entry, you want to
+        // type them.
         //
-        // Fokus-Verhalten: Standard-Pattern von fzf/Spotlight/GNOME-Shell-
-        // Search — Fokus bleibt IM Entry, die Auswahl wandert nur visuell.
-        // Damit kann man mitten in der Navigation weiter tippen/refinen, ohne
-        // dass der Cursor wegspringt. Das Auto-Scrolling der selektierten Row
-        // machen wir manuell über den ScrolledWindow-Viewport.
+        // Focus behavior: the standard pattern of fzf/Spotlight/GNOME Shell
+        // search — focus stays IN the entry, the selection only moves visually.
+        // That lets you keep typing/refining mid-navigation without
+        // the cursor jumping away. The auto-scrolling of the selected row
+        // we do manually via the ScrolledWindow viewport.
         let scroller_handle = scroller.clone();
         let list_handle = list.clone();
         {
@@ -3982,18 +3982,18 @@ impl Controller {
                 };
                 let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
                 let _ = keycode;
-                // Manueller Viewport-Scroll: wir rechnen die Y-Position der
-                // selektierten Row aus und setzen die Adjustment so, dass
-                // die Row mindestens sichtbar ist. Kein grab_focus(), damit
-                // das Tipp-Widget den Fokus behält.
+                // Manual viewport scroll: we compute the Y position of the
+                // selected row and set the adjustment so that
+                // the row is at least visible. No grab_focus(), so that
+                // the typing widget keeps the focus.
                 let scroll_to_row = |row: &gtk::ListBoxRow| {
                     let adjustment = scroller_handle.vadjustment();
-                    // Row → Viewport-Koordinaten. `translate_coordinates`
-                    // ist seit GTK 4.12 deprecated; `compute_point` liefert
-                    // dieselbe Umrechnung. Wir übersetzen zum Viewport-
-                    // Child des Scroller (das ist entweder die ListBox
-                    // direkt oder ein auto-generierter GtkViewport); der
-                    // Adjustment-Wert ist in ListBox-Koordinaten.
+                    // Row → viewport coordinates. `translate_coordinates`
+                    // is deprecated since GTK 4.12; `compute_point` delivers
+                    // the same conversion. We translate to the viewport
+                    // child of the scroller (that is either the ListBox
+                    // directly or an auto-generated GtkViewport); the
+                    // adjustment value is in ListBox coordinates.
                     let Some(viewport_child) = scroller_handle.child() else {
                         return;
                     };
@@ -4002,9 +4002,9 @@ impl Controller {
                     else {
                         return;
                     };
-                    // point.y() ist relativ zum sichtbaren Viewport — wir
-                    // rechnen damit direkt, ohne den Adjustment-Wert zu
-                    // normieren. Sichtbar heißt: 0 ≤ y ≤ page_size - height.
+                    // point.y() is relative to the visible viewport — we
+                    // compute with it directly, without normalizing the
+                    // adjustment value. Visible means: 0 ≤ y ≤ page_size - height.
                     let rel_y = point.y() as f64;
                     let row_height = row.height() as f64;
                     let page = adjustment.page_size();
@@ -4047,8 +4047,8 @@ impl Controller {
                         glib::Propagation::Stop
                     }
                     gdk::Key::Return | gdk::Key::KP_Enter => {
-                        // Enter aktiviert die markierte Row (oder die erste
-                        // sichtbare, wenn nichts markiert ist).
+                        // Enter activates the marked row (or the first
+                        // visible one, if nothing is marked).
                         let row = list_handle
                             .selected_row()
                             .or_else(|| list_handle.row_at_index(0));
@@ -4062,8 +4062,8 @@ impl Controller {
                         glib::Propagation::Stop
                     }
                     _ => {
-                        // Texteingabe fängt der Entry selbst ab — alles
-                        // andere an sein Default übergeben.
+                        // Text input is caught by the entry itself — everything
+                        // else is handed to its default.
                         glib::Propagation::Proceed
                     }
                 }
@@ -4071,24 +4071,24 @@ impl Controller {
             dialog.add_controller(key);
         }
 
-        // State für den Prompt: welche Query-ID ist aktiv, welche UI-Widgets
-        // gehören zum Prompt. Wir legen sie im Controller ab, damit
-        // `dispatch_noteless(Action::ZoxideJump)` den Dialog auch aus der
-        // `confirm_zoxide_current`-Closure sauber schließen kann.
+        // State for the prompt: which query ID is active, which UI widgets
+        // belong to the prompt. We keep them in the controller so that
+        // `dispatch_noteless(Action::ZoxideJump)` can also close the dialog from
+        // the `confirm_zoxide_current` closure cleanly.
         self.zoxide_query_id = query_counter.clone();
         self.zoxide_list = Some(list.clone());
         self.zoxide_entry = Some(entry.clone());
         self.zoxide_dialog = Some(dialog.clone());
         self.zoxide_results = results.clone();
 
-        // Dialog-Guard: open_dialogs muss auch dann wieder runter, wenn der
-        // Borrow gerade blockiert ist. Wir führen das Aufräumen über die
-        // Main-Loop aus, damit kein try_borrow_mut-Konflikt entsteht.
+        // Dialog guard: open_dialogs must go back down even if the
+        // borrow is currently blocked. We run the cleanup through the
+        // main loop so no try_borrow_mut conflict arises.
         self.open_dialogs += 1;
         let myself_guard = self.myself_weak();
         let results_for_close = results.clone();
-        // `adw::Dialog` hat `closed` (kein Signal-Return wie close_request) —
-        // daraus räumen wir auf, sobald der Dialog fertig ist.
+        // `adw::Dialog` has `closed` (no signal return like close_request) —
+        // from there we clean up as soon as the dialog is done.
         dialog.connect_closed(move |_| {
             let myself = myself_guard.clone();
             let results = results_for_close.clone();
@@ -4107,7 +4107,7 @@ impl Controller {
 
         dialog.present(Some(&self.window));
 
-        // Initiale Query: leerer String liefert die komplette Datenbank.
+        // Initial query: an empty string yields the whole database.
         query_counter.set(query_counter.get() + 1);
         let initial_id = query_counter.get();
         let initial_results = yzg_zoxide::query_list(&[]);
@@ -4123,10 +4123,10 @@ impl Controller {
         entry.grab_focus();
     }
 
-    /// Listbox im zoxide-Prompt mit den aktuellen Treffern neu befüllen.
-    /// Statische Hilfsfunktion, damit wir sie aus der `changed`-Closure
-    /// heraus aufrufen können (ohne `&mut self` durch den ganzen Callback-
-    /// Closure-State zu schleifen).
+    /// Refill the listbox in the zoxide prompt with the current hits.
+    /// Static helper function so we can call it from the `changed` closure
+    /// (without dragging `&mut self` through the whole callback
+    /// closure state).
     fn update_zoxide_list(
         list: &gtk::ListBox,
         results: &Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
@@ -4138,7 +4138,7 @@ impl Controller {
         if query_id != active_id.get() {
             return;
         }
-        // Alles entfernen (enthält die Leere-State-Zeile und alte Treffer).
+        // Remove everything (contains the empty-state row and old hits).
         while let Some(first) = list.first_child() {
             list.remove(&first);
         }
@@ -4146,10 +4146,10 @@ impl Controller {
 
         match new {
             Ok(entries) if !entries.is_empty() => {
-                // Performance: 100 `adw::ActionRow`s kosten ~150–200 ms Bauzeit.
-                // Plain `gtk::Label` in `gtk::ListBoxRow` ist ~10× schneller —
-                // bei 100 Treffern unter 20 ms für die ganze Liste. Das macht
-                // das Live-Typing spürbar snappier.
+                // Performance: 100 `adw::ActionRow`s cost ~150–200 ms build time.
+                // A plain `gtk::Label` in `gtk::ListBoxRow` is ~10× faster —
+                // under 20 ms for the whole list at 100 hits. That makes
+                // live typing perceptibly snappier.
                 const MAX_ROWS: usize = 100;
                 let total = entries.len();
                 results.borrow_mut().extend(entries.iter().cloned());
@@ -4191,7 +4191,7 @@ impl Controller {
                         .build();
                     list.append(&note_row);
                 }
-                // Ersten Treffer markieren — Enter ohne Pfeil springt direkt.
+                // Mark the first hit — Enter without arrows jumps directly.
                 if let Some(first) = list.row_at_index(0) {
                     list.select_row(Some(&first));
                 }
@@ -4254,11 +4254,11 @@ impl Controller {
         if let Some(job) = self.listing_job.take() {
             job.cancel();
         }
-        // FS-Watch (re)setzen: altes Monitor per RAII droppen lassen
-        // (Drop stopt den Watcher), dann auf das neue cwd monitoren.
-        // Bei Fern-Pfaden (smb://) oder Permissions failt das — wir
-        // loggen per stdout, aber die App bleibt nutzbar (nur ohne
-        // Auto-Reload), reload-Taste bleibt der Fallback.
+        // FS watch (re)set: let the old monitor be dropped via RAII
+        // (drop stops the watcher), then monitor the new cwd.
+        // For remote paths (smb://) or permissions that fails — we
+        // log via stdout, but the app stays usable (just without
+        // auto-reload), the reload button stays the fallback.
         self.watch = monitor_directory(&path, self.tx.clone());
         let options = ListingOptions {
             show_hidden: self.state.show_hidden,
@@ -4287,7 +4287,7 @@ impl Controller {
         self.listing_job = Some(job);
     }
 
-    /// Lädt das Elternverzeichnis für die linke Miller-Spalte.
+    /// Loads the parent directory for the left Miller column.
     fn request_parent_list(&mut self) {
         if let Some(job) = self.parent_job.take() {
             job.cancel();
@@ -4349,7 +4349,7 @@ impl Controller {
         self.sync_parent_selection();
     }
 
-    /// Markiert das aktuelle `cwd` in der Elternspalte und scrollt dorthin.
+    /// Marks the current `cwd` in the parent column and scrolls there.
     fn sync_parent_selection(&mut self) {
         let index = self.parent_index();
         self.updating.set(true);
@@ -4395,7 +4395,7 @@ impl Controller {
             return;
         };
         if !entry.is_dir() {
-            // Dateien in der Elternspalte sind keine Navigationsziele.
+            // Files in the parent column are not navigation targets.
             self.sync_parent_selection();
             return;
         }
@@ -4454,10 +4454,10 @@ impl Controller {
         self.preview_job = Some(job);
     }
 
-    /// Hilfsmethode: Finalbatch-Integration. Setzt `state.entries` aus dem
-    /// Gesamt-Listing neu (via `apply_event`) und aktualisiert das UI
-    /// (refresh_list, sync_ui, preview, parent). Zwischenbatches gehen hier
-    /// nicht herein — sie werden nur akkumuliert.
+    /// Helper method: final batch integration. Resets `state.entries` from
+    /// the whole listing (via `apply_event`) and updates the UI
+    /// (refresh_list, sync_ui, preview, parent). Intermediate batches
+    /// don't come in here — they are only accumulated.
     fn apply_directory_batch(&mut self, path: PathBuf, entries: Vec<FsEntry>, done: bool) {
         debug_assert!(done, "intermediate batch reached apply_directory_batch");
         let converted = entries.into_iter().map(file_entry).collect::<Vec<_>>();
@@ -4482,15 +4482,15 @@ impl Controller {
         self.set_status(format!("{} entries", self.state.entries.len()));
     }
 
-    /// Batches, die während des Polls noch hängen geblieben sind, werden
-    /// angehängt (kein Finale). Wird am Ende des 8-ms-Poll-Loops aufgerufen.
+    /// Batches that are still left over during the poll are
+    /// appended (not final). Called at the end of the 8 ms poll loop.
     fn flush_listing_batches(&mut self) {
         if !self.batch_dirty || self.batch_path.is_none() {
             return;
         }
-        // Wir sammeln nur noch — state.entries wird erst beim Finalbatch
-        // gesetzt. Hier nur eine Status-Vorschau, damit der Nutzer sieht,
-        // dass es lädt.
+        // We only collect anymore — state.entries is set only on the final
+        // batch. Here only a status preview so the user sees
+        // that it is loading.
         let collect = self.pending_batches.len();
         if collect > 0 {
             self.set_status(format!("… {} entries loaded", collect));
@@ -4504,22 +4504,22 @@ impl Controller {
                 entries,
                 done,
             } => {
-                // Inkrementelles Zusammenführen: Zwischenbatches werden
-                // *nur* akkumuliert. Erst der Finalbatch aktualisiert State
-                // und Store — das macht den 50k-Fall O(n) statt O(n²).
+                // Incremental merging: intermediate batches are
+                // *only* accumulated. Only the final batch updates state
+                // and store — that makes the 50k case O(n) instead of O(n²).
                 let path_changed = self.batch_path.as_ref() != Some(&path);
                 if path_changed {
-                    // Neuer Load: Akkumulator zurücksetzen.
+                    // New load: reset the accumulator.
                     self.batch_path = Some(path.clone());
                     self.pending_batches.clear();
                     self.batch_dirty = false;
                     if done {
-                        // Nur ein einziger Batch: direkt finalisieren.
+                        // Only a single batch: finalize directly.
                         self.batch_path = None;
                         self.apply_directory_batch(path, entries, true);
                         return;
                     }
-                    // Erster Zwischenbatch: anhäufen und Status-Update geben.
+                    // First intermediate batch: accumulate and give a status update.
                     self.pending_batches.extend(entries);
                     self.batch_dirty = true;
                     self.set_status(format!(
@@ -4529,10 +4529,10 @@ impl Controller {
                     return;
                 }
 
-                // Gleicher Lauf.
+                // Same run.
                 if done {
-                    // Der finale Batch kommt als *vollständig sortierte*
-                    // Gesamtliste zurück — der Akkumulator ist damit überflüssig.
+                    // The final batch comes back as a *fully sorted*
+                    // complete list — the accumulator is thus superfluous.
                     self.pending_batches.clear();
                     self.batch_path = None;
                     self.batch_dirty = false;
@@ -4586,12 +4586,12 @@ impl Controller {
             WorkerMsg::Toast { text, error } => self.show_toast(&text, error),
             WorkerMsg::ReloadDirectory { path } => self.load_directory(path),
             WorkerMsg::WatchEvent { path } => {
-                // Event hat sich ueber den Monitor-Callback eingefunden.
-                // Debounce: Generation erhöhen, und per timeout nach 150ms
-                // reload wenn Generation bis dahin stabil (kein neuer
-                // Event) geblieben ist. Dies fuehrt auch dann zum reload,
-                // wenn path != state.cwd ist (tab-swap) — der Reload
-                // entscheidet dann nach cwdConsistency selbst.
+                // An event has arrived via the monitor callback.
+                // Debounce: bump the generation, and via a 150 ms timeout
+                // reload if the generation stayed stable until then (no
+                // new event). This leads to a reload even
+                // when path != state.cwd (tab swap) — the reload
+                // then decides by cwd consistency itself.
                 if path != self.state.cwd {
                     return; // stale: Watch auf altem cwd
                 }
@@ -4611,9 +4611,9 @@ impl Controller {
                         if ctl.watch_generation == gen_now
                             && ctl.state.cwd == cwd_clone
                         {
-                            // In-Place Reload: kein Page-Flip, damit der
-                            // ScrolledWindow-Viewport (Scroll-Offset) und
-                            // die Cursor-Position stabil bleiben.
+                            // In-place reload: no page flip, so the
+                            // ScrolledWindow viewport (scroll offset) and
+                            // the cursor position stay stable.
                             ctl.pending_reload_in_place = true;
                             ctl.load_directory(cwd_clone);
                         }
@@ -4639,15 +4639,15 @@ impl Controller {
                 self.render_tasks();
             }
             WorkerMsg::FileInfo { paths, rows } => {
-                // Race-Guard: der Dialog kann inzwischen geschlossen oder
-                // durch einen neuen ersetzt worden sein (Pfad-Guard).
+                // Race guard: the dialog may have been closed or
+                // replaced by a new one in the meantime (path guard).
                 let Some(active) = self.active_fileinfo.clone() else {
                     return;
                 };
                 if active.paths != paths {
                     return;
                 }
-                // Platzhalter („…") und evtl. alte Kinder entfernen.
+                // Remove the placeholder ("…") and possibly old children.
                 let mut child = active.rows_box.first_child();
                 while let Some(c) = child {
                     let next = c.next_sibling();
@@ -4668,8 +4668,8 @@ impl Controller {
                                 .hexpand(true)
                                 .build();
                             if value.len() > 60 {
-                                // Lange Werte (v. a. Path) sind per Mouse
-                                // kopierbar und brechen statt zu laufen.
+                                // Long values (esp. the path) are copyable
+                                // by mouse and wrap instead of running on.
                                 value_label.set_selectable(true);
                                 value_label.set_wrap(true);
                                 value_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -4682,7 +4682,7 @@ impl Controller {
                     Err(message) => {
                         let label = gtk::Label::builder()
                             .label(format!(
-                                "Info konnte nicht geladen werden: {message}"
+                                "Info could not be loaded: {message}"
                             ))
                             .xalign(0.0)
                             .build();
@@ -4694,8 +4694,8 @@ impl Controller {
         }
     }
 
-    /// Baut das Task-Overlay neu aus der Registry. Läuft bei jeder
-    /// Task-Status-Änderung (Start, Progress, Finish, Cancel).
+    /// Rebuilds the task overlay from the registry. Runs on every
+    /// task status change (start, progress, finish, cancel).
     fn render_tasks(&mut self) {
         let rows: Vec<TaskRow> = self
             .tasks
@@ -4758,23 +4758,23 @@ impl Controller {
         self.refresh_list_inner(false);
     }
 
-    /// In-Place-Reload ohne Page-Flip: wird vom FS-Watch benutzt. Damit
-    /// bleibt ScrolledWindow-Viewport + alphabetic-placement konsistent;
-    /// der visuelle Uebergang ist ein sofortiger Swap (kein Crossfade).
+    /// In-place reload without page flip: used by the FS watch. That
+    /// keeps the ScrolledWindow viewport + alphabetic placement consistent;
+    /// the visual transition is an immediate swap (no crossfade).
     fn refresh_list_in_place(&mut self) {
-        // Viewport-Offset VOR dem Rebuild merken: `store.remove_all()`
-        // kollabiert die Listenhoehze auf 0, der ScrolledWindow-Adjustment
-        // wird darauf geclamped auf 0 — ohne Wiederherstellung bleibt
-        // die Ansicht nach einem FS-Watch-Reload oben.
+        // Remember the viewport offset BEFORE the rebuild: `store.remove_all()`
+        // collapses the list height to 0, the ScrolledWindow adjustment
+        // gets clamped to 0 — without restoration the view
+        // stays at the top after an FS watch reload.
         let page = &self.list_pages[self.active_page];
         let vadj = page.scroll.vadjustment();
         let offset = vadj.value();
         self.refresh_list_inner(true);
-        // Wiederherstellung asynchron: die Zeilen-Heights (und damit
-        // `upper`) sind erst nach dem naechsten Layout-Zyklus gemessen.
-        // Wir pollen per 16ms-Timeout, bis der Inhalt wieder hoehe genug
-        // ist (oder ~200ms verstrichen), dann set_value(offset).
-        // Ohne Polling wuerde set_value() sofort auf 0 geclamped.
+        // Restoration asynchronous: the row heights (and thus
+        // `upper`) are only measured after the next layout cycle.
+        // We poll via a 16 ms timeout until the content is tall
+        // enough again (or ~200 ms have passed), then set_value(offset).
+        // Without polling set_value() would be clamped to 0 immediately.
         let mut tries = 0u32;
         glib::timeout_add_local(Duration::from_millis(16), move || {
             tries += 1;
@@ -4792,9 +4792,9 @@ impl Controller {
         let next = 1 - self.active_page;
         let had_focus = self.current_page().view.is_focus();
 
-        // Bei aktivem Filter (`state.filter_query`) liefern wir nur die
-        // sichtbaren Einträge — die sichtbare Liste im UI spiegelt dann
-        // genau `state.visible_indices` wider.
+        // With an active filter (`state.filter_query`) we only serve the
+        // visible entries — the visible list in the UI then mirrors
+        // exactly `state.visible_indices`.
         self.updating.set(true);
         {
             let page = if in_place {
@@ -4804,9 +4804,9 @@ impl Controller {
             };
             page.store.remove_all();
             if !self.state.visible_is_empty() {
-                // Beim Neuaufbau den `selected`-Flag aus AppState::selected
-                // in die Entry-Klone projizieren — nur so sieht der Row-
-                // Binder den Zustand, ohne mit dem BTreeSet umzugehen.
+                // On rebuild, project the `selected` flag from AppState::selected
+                // into the entry clones — only then does the row
+                // binder see the state without dealing with the BTreeSet.
                 let selected = &self.state.selected;
                 let items: Vec<glib::Object> = self
                     .state
@@ -4827,7 +4827,7 @@ impl Controller {
         self.updating.set(false);
 
         if !in_place {
-            // Original-Verhalten: Page-Flip mit Crossfade beim Nav-Switch.
+            // Original behavior: page flip with crossfade on nav switch.
             self.active_page = next;
             self.list_stack
                 .set_visible_child_name(LIST_PAGE_NAMES[next]);
@@ -4835,19 +4835,19 @@ impl Controller {
                 self.list_pages[next].view.grab_focus();
             }
         } else if had_focus {
-            // In-place: aktive Seite wurde saptic-ed, Fokus bleibt aber.
+            // In-place: the active page was spliced, focus stays though.
             self.list_pages[self.active_page].view.grab_focus();
         }
         self.sync_selection();
     }
 
-    /// Aktualisiert genau EINE Zeile im Store, wenn sich ihr
-    /// `selected`-Flag geaendert hat (ToggleSelection per Space). Ersetzt
-    /// das full-refresh, das den Viewport-Scroll-State zerstoeren wuerde.
+    /// Updates exactly ONE row in the store if its
+    /// `selected` flag changed (toggle selection via space). Replaces
+    /// the full refresh that would destroy the viewport scroll state.
     ///
-    /// `idx` ist der Index in `state.entries` — bei aktivem Filter mappen
-    /// wir ueber `visible_indices` auf die Position im Store. Ist der
-    /// Index nicht sichtbar (weil ausgefiltert), ist nichts zu tun.
+    /// `idx` is the index into `state.entries` — with an active filter we
+    /// map via `visible_indices` to the position in the store. If the
+    /// index is not visible (filtered out), there is nothing to do.
     fn patch_row_selection(&mut self, idx: usize) {
         let visible_pos = self.state.visible_indices.iter().position(|&i| i == idx);
         let Some(visible_pos) = visible_pos else {
@@ -4866,8 +4866,8 @@ impl Controller {
             return; // nichts zu tun
         }
         entry.selected = should_selected;
-        // Replace: splice an derselben Position loescht+fuegt ein; GTK
-        // rendert nur diese Row neu, Viewport/Scroll bleiben stabil.
+        // Replace: a splice at the same position removes+inserts; GTK
+        // only re-renders this row, viewport/scroll stay stable.
         let items: Vec<glib::Object> = vec![glib::BoxedAnyObject::new(entry).upcast()];
         self.updating.set(true);
         page.store.splice(visible_pos as u32, 1, &items);
@@ -4892,9 +4892,9 @@ impl Controller {
     fn sync_ui(&mut self) {
         self.path_label
             .set_text(&self.state.cwd.display().to_string());
-        // Statuszeile: Modus ([VISUAL] / [SELECTED n]) + Kern-Status.
-        // Yazi-Parität: „N selected“ wird prominent vorangestellt, damit
-        // der Nutzer die aktive Multi-Selection immer im Blick hat.
+        // Status line: mode ([VISUAL] / [SELECTED n]) + core status.
+        // Yazi parity: "N selected" is prepended prominently so the
+        // user always has the active multi-selection in view.
         let n_sel = self.state.selected.len();
         let status_text = if let Some(anchor) = self.state.visual_anchor {
             let (lo, hi) = if anchor <= self.state.cursor {
@@ -4924,7 +4924,7 @@ impl Controller {
         } else {
             self.status_label.remove_css_class("error");
         }
-        // Visual Mode: Akzentfarbe für die Statusleiste.
+        // Visual mode: accent color for the status bar.
         if self.state.visual_active() {
             self.status_label.add_css_class("accent");
         } else {
@@ -4936,9 +4936,9 @@ impl Controller {
         self.window
             .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
 
-        // Tab-Leiste neu aufbauen: pro Tab eine Pille mit Titel und
-        // Close-X, am Ende ein „+"-Button für Neu. Veränderungen an den
-        // Tabs passieren ausschließlich über Reducer-Actions.
+        // Rebuild the tab strip: one pill per tab with title and
+        // close-X, and a "+" button at the end for new. Changes to the
+        // tabs happen exclusively via reducer actions.
         while let Some(first) = self.tab_bar.first_child() {
             self.tab_bar.remove(&first);
         }
@@ -4946,11 +4946,11 @@ impl Controller {
             let active = self.state.active_tab;
             let n_tabs = self.state.tabs.len();
             for (i, tab) in self.state.tabs.iter().enumerate() {
-                // Titel: benutzerdefinierter Name falls gesetzt (t r),
-                // sonst cwd-Basename — Logik in `TabState::title()`.
+                // Title: custom name if set (t r),
+                // otherwise cwd basename — logic in `TabState::title()`.
                 let name = tab.title();
-                // Pille: ein Box-Container mit Titel-Label und Close-X
-                // rechts. Der Titel-Button switchted, das X schliesst.
+                // Pill: a box container with the title label and close-X
+                // on the right. The title button switches, the X closes.
                 let pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 let title_button = gtk::Button::builder()
                     .label(format!("{} {}", i + 1, name))
@@ -4969,8 +4969,8 @@ impl Controller {
                 });
                 pill.append(&title_button);
 
-                // Close-X nur zeigen, wenn mehr als 1 Tab: verhindert
-                // Quit-Überraschung (yazi-Regel: letzter Tab = Quit).
+                // Only show the close-X when there is more than 1 tab: prevents
+                // a quit surprise (yazi rule: last tab = quit).
                 if n_tabs > 1 {
                     let close_button = gtk::Button::builder().label("×").build();
                     close_button.add_css_class("yzg-tab-close");
@@ -4980,10 +4980,10 @@ impl Controller {
                         if let Some(lock) = myself_for_close.upgrade()
                             && let Ok(mut this) = lock.try_borrow_mut()
                         {
-                            // Tab_Idx ist bekannt; wir dispatchen direkt
-                            // TabSwitch + TabClose, damit der Kern den
-                            // richtigen Index erwischt, auch wenn der
-                            // angeklickte Tab nicht der aktive ist.
+                            // The tab index is known; we dispatch
+                            // TabSwitch + TabClose directly, so the core
+                            // gets the right index, even if the
+                            // clicked tab is not the active one.
                             this.dispatch_noteless(Action::TabSwitch(i));
                             this.dispatch_noteless(Action::TabClose);
                         }
@@ -4993,7 +4993,7 @@ impl Controller {
                 self.tab_bar.append(&pill);
             }
 
-            // „+-Button am Ende für Neu-Tab (yazi `t t`).
+            // "+" button at the end for a new tab (yazi `t t`).
             let new_button = gtk::Button::builder().label("+").build();
             new_button.add_css_class("yzg-tab-new");
             new_button.set_tooltip_text(Some("New tab (t t)"));
@@ -5014,13 +5014,13 @@ impl Controller {
         self.status_label.set_text(self.state.status.text());
     }
 
-    /// Zeigt eine nicht-störende Toast-Meldung: Erfolge 3 s, Fehler 6 s mit
-    /// hoher Priorität (überschreibt laufende Toasts) und ⚠-Präfix.
-    /// Kein Markup: Pfade in Fehlermeldungen könnten sonst `%`-Zeichen
-    /// enthalten und die Anzeige verfälschen.
+    /// Shows a non-intrusive toast message: successes 3 s, errors 6 s with
+    /// high priority (overwrites running toasts) and a ⚠ prefix.
+    /// No markup: paths in error messages could otherwise contain
+    /// `%` characters and distort the display.
     fn show_toast(&mut self, text: &str, error: bool) {
-        // Fehler zusätzlich dauerhaft in der Statuszeile (rot) zeigen; der
-        // Toast selbst ist flüchtig.
+        // Show errors additionally persistently in the status line (red); the
+        // toast itself is fleeting.
         if error {
             self.state.status = yzg_core::Status::Error(text.to_string());
             self.status_label.set_text(text);
@@ -5043,15 +5043,15 @@ impl Controller {
         self.toast_overlay.add_toast(toast);
     }
 
-    /// Führt ein externes Kommando (yazi-`spawn`) detached via `sh -c`
-    /// aus. Die `sh`-Umwelt bekommt:
-    /// - `PWD`/`CWD` = aktives cwd (zusaetzlich als Arbeitsverzeichnis)
-    /// - `SELECTED` = markierte Pfade, shell-quoted (leer wenn keine)
-    /// - `CURRENT` = Cursor-Pfad, shell-quoted (leer wenn Verzeichnis)
+    /// Runs an external command (yazi `spawn`) detached via `sh -c`.
+    /// The `sh` environment gets:
+    /// - `PWD`/`CWD` = active cwd (additionally as working directory)
+    /// - `SELECTED` = marked paths, shell-quoted (empty if none)
+    /// - `CURRENT` = cursor path, shell-quoted (empty if a directory)
     ///
-    /// `Command::spawn` laesst die `sh` ohne Warten zurueck; sie wird
-    /// beim yzg-Exit nicht mitgewartet. Stdout/Err/In landen in
-    /// `/dev/null`, damit z. B. `kitty`-Spawns keine Pipe-Blocks
+    /// `Command::spawn` lets the `sh` go without waiting; it is
+    /// not waited for at yzg exit. Stdout/Err/In land in
+    /// `/dev/null`, so e.g. `kitty` spawns don't create pipe blocks.
     /// erzeugen.
     fn run_shell_command(
         &mut self,
@@ -5077,17 +5077,17 @@ impl Controller {
         match child {
             Ok(_) => {}
             Err(error) => {
-                let message = format!("spawn fehlgeschlagen: {error}");
+                let message = format!("spawn failed: {error}");
                 self.show_toast(&message, true);
             }
         }
     }
 }
 
-/// POSIX-einzel-quote: wickelt `value` in `'...'` und escapt eingebettete
-/// `'` als `'\''` — die einzige Shell-sichere Variante, die keine
-/// Interpretation durch `sh -c` anstoesst. Yazi macht es identisch
-/// (s. `quote` in yazi-core/src/fm/tasks/).
+/// POSIX single-quote: wraps `value` in '...' and escapes embedded
+/// ' as '\'' — the only shell-safe variant that does not
+/// trigger interpretation by `sh -c`. Yazi does it identically
+/// (see `quote` in yazi-core/src/fm/tasks/).
 fn shell_quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('\'');
@@ -5102,32 +5102,32 @@ fn shell_quote(value: &str) -> String {
     out
 }
 
-/// Qdata-Key auf dem [`gtk::ListView`] — speichert den Page-Index als
-/// &'static str-Tag ("0"/"1") fuer die Click-Gesture-Traversal.
+/// Qdata key on the [`gtk::ListView`] — stores the page index as a
+/// 'static str tag ("0"/"1") for the click gesture traversal.
 const PAGE_TAG_KEY: &str = "yzg-page-idx";
 const PAGE_TAG_LEFT: &str = "0";
 const PAGE_TAG_RIGHT: &str = "1";
 
-/// Qdata-Key auf dem Row-Widget (`gtk::Box` aus `factory.connect_setup`)
-/// — speichert `item.position()` (u32), gesetzt in `connect_bind`. Der
-/// Click-Handler liest den Wert ohne Introspection (siehe Crash-History
-/// 18f4f96/0216006 mit GtkListItemWidget).
+/// Qdata key on the row widget (`gtk::Box` from `factory.connect_setup`)
+/// — stores `item.position()` (u32), set in `connect_bind`. The
+/// click handler reads the value without introspection (see crash history
+/// 18f4f96/0216006 with GtkListItemWidget).
 const ROW_POS_KEY: &str = "yzg-position";
 
-/// Qdata-Key auf dem Row-Widget fuer die Weak-RefCell<Controller>-Huge.
-/// Connect_setup laeuft bevor der Controller existiert; wir setzen den
-/// Weak nach Controller-Init via install_row_click_gesture_in_factory.
+/// Qdata key on the row widget for the weak RefCell<Controller> ref.
+/// Connect_setup runs before the controller exists; we set the
+/// weak after controller init via install_row_click_gesture_in_factory.
 const ROW_CLICK_CONTROLLER_KEY: &str = "yzg-row-week-ctl";
 
-/// Installiert den Controller-Weak auf alle via der Factory gebauten
-/// Row-Widgets bei Bind-Time. Wird NACH Controller-Init einmal callsen;
-/// setzt Weak auf existierende (bind,) AND kuenftige (setup_2) Rows.
+/// Installs the controller weak on all row widgets built via the factory
+/// at bind time. Called once AFTER controller init;
+/// sets the weak on existing (bind-time) and future (setup_2) rows.
 fn install_row_click_gesture_in_factory(
     factory: &gtk::SignalListItemFactory,
     weak: Weak<RefCell<Controller>>,
 ) {
-    // --- Fuer existierende Rows: connect_bind wird direkt beim
-    // bind-time-Update geruht; wir haengen uns an via qdata-Property als
+    // --- For existing rows: connect_bind is hit directly at
+    // bind time; we hook in via the qdata property as
     // bindings.
     let weak2 = weak.clone();
     factory.connect_bind(move |_, object| {
@@ -5144,7 +5144,7 @@ fn install_row_click_gesture_in_factory(
             row.set_data(ROW_CLICK_CONTROLLER_KEY, weak2.clone());
         }
     });
-    // --- Fuer Rows die nach diesem Call gebaut werden: setup_2.
+    // --- For rows built after this call: setup_2.
     factory.connect_setup(move |_, object| {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
             return;
@@ -5161,10 +5161,10 @@ fn install_row_click_gesture_in_factory(
     });
 }
 
-/// Welche [`ListPage`] dieses Row-Widget hostet — "0" oder "1" als
-/// Tag-String (stabil). Wird in `build_list_page` an das `GtkListView`
-/// gesetzt und von der Factory-Click-Gesture via Ancestor-Traversal
-/// gelesen, um zwischen aktiver und Hintergrund-Page zu unterscheiden.
+/// Which [`ListPage`] this row widget hosts — "0" or "1" as a
+/// tag string (stable). Set on the `GtkListView` in `build_list_page`
+/// and read by the factory click gesture via ancestor traversal
+/// to distinguish between the active and the background page.
 fn build_list_page(factory: &gtk::SignalListItemFactory, tag: &'static str) -> ListPage {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::SingleSelection::new(Some(store.clone()));
@@ -5174,9 +5174,9 @@ fn build_list_page(factory: &gtk::SignalListItemFactory, tag: &'static str) -> L
 
     let view = gtk::ListView::new(Some(selection.clone()), Some(factory.clone()));
     view.add_css_class("navigation-sidebar");
-    // Tag-String am ListView verankern; Factory-Gesture liest spaeter.
-    // &'static str auf qdata: VALUE_PTR mit statischem String hat keine
-    // Allokation, nur Pointer-Kopie beim save/load.
+    // Anchor the tag string on the ListView; the factory gesture reads it later.
+    // 'static str on qdata: VALUE_PTR with a static string has no
+    // allocation, only a pointer copy on save/load.
     unsafe {
         view.set_data(PAGE_TAG_KEY, tag);
     }
@@ -5200,9 +5200,9 @@ fn open_with_default(path: &std::path::Path) -> Result<(), String> {    let file
         .map_err(|error| error.to_string())
 }
 
-/// Verschiebt den Pfad in den Papierkorb (Gio/GVFS-Trash). Fällt auf
-/// unwiderrufliches Entfernen zurück, wenn der Trash nicht verfügbar ist
-/// (z. B. Wechseldatenträger unter Linux ohne Trash-Unterstützung).
+/// Moves the path to the trash (Gio/GVFS trash). Falls back to
+/// permanent removal if the trash is not available
+/// (e.g. a removable drive under Linux without trash support).
 fn trash_entry(path: &std::path::Path) -> Result<(), String> {
     let file = gio::File::for_path(path);
     if file.trash(None::<&gio::Cancellable>).is_ok() {
@@ -5284,14 +5284,14 @@ fn truncate_for_display(text: &str) -> String {
     out
 }
 
-/// FS-Monitor fuer Auto-Reload: watcht genau ein Verzeichnis (nicht
-/// rekursiv). Bei Create/Delete/Move/Attribute-Change feuern wir ein
-/// `WorkerMsg::WatchEvent` durch den Controller-Channel; das Debounce
-/// laeuft in `Controller::on_worker_message`.
+/// FS monitor for auto-reload: watches exactly one directory (not
+/// recursively). On Create/Delete/Move/Attribute-Change we fire a
+/// `WorkerMsg::WatchEvent` through the controller channel; the debounce
+/// runs in `Controller::on_worker_message`.
 ///
-/// Fehler beim Monitoren (Netzwerk-Shares, fehlende Rechte) werden
-/// im Callback gelogst — App bleibt benutzbar, Auto-Reload fehlt
-/// einfach; der Reload-Button funktioniert weiter.
+/// Errors while monitoring (network shares, missing rights) are
+/// logged in the callback — the app stays usable, auto-reload is
+/// simply missing; the reload button keeps working.
 fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileMonitor> {
     let file = gio::File::for_path(path);
     let monitor = file
@@ -5309,10 +5309,10 @@ fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileM
         ) {
             return;
         }
-        // Pfad-Extraktion: changed_file zeigt auf die veraenderte Datei;
-        // wir melden das gemonitorverte Verzeichnis (path_captured), weil
-        // WatchEvent spaeter einen kompletten Reload ausloest — die
-        // Einzeldatei ist dafuer irrelevant.
+        // Path extraction: changed_file points to the changed file;
+        // we report the monitored directory (path_captured), because
+        // the watch event later triggers a complete reload — the
+        // individual file is irrelevant for that.
         let _ = tx_captured.send(WorkerMsg::WatchEvent {
             path: path_captured.clone(),
         });

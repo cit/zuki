@@ -1,4 +1,4 @@
-//! Tastennotation nach Yazi: `a`, `<C-a>`, `<S-Tab>`, `<C-[>`, Sequenzen.
+//! Key notation per Yazi: `a`, `<C-a>`, `<S-Tab>`, `<C-[>`, sequences.
 
 use bitflags::bitflags;
 use std::fmt;
@@ -34,7 +34,7 @@ pub enum Key {
 }
 
 impl Key {
-    /// Name innerhalb von `<...>`, z. B. `Space`, `Tab`, `lt`.
+    /// Name within `<...>`, e.g. `Space`, `Tab`, `lt`.
     pub fn name(self) -> String {
         match self {
             Key::Char(' ') => "Space".into(),
@@ -74,10 +74,10 @@ impl KeyEvent {
         event
     }
 
-    /// Kanonisiert `<S-a>` zu `A` bzw. `<C-S-a>` zu `<C-A>`.
+    /// Canonicalizes `<S-a>` to `A` and `<C-S-a>` to `<C-A>`.
     ///
-    /// Nur ASCII-Buchstaben werden umgewandelt; Unicode bleibt unangetastet,
-    /// weil `to_uppercase()` mehrere Zeichen erzeugen kann.
+    /// Only ASCII letters are converted; Unicode is left untouched,
+    /// because `to_uppercase()` can produce multiple characters.
     fn normalize(&mut self) {
         if self.mods.contains(Modifiers::SHIFT)
             && let Key::Char(c) = self.key
@@ -129,7 +129,7 @@ pub enum KeyParseError {
     MissingKey(String),
 }
 
-/// Parst eine einzelne Taste, nicht eine Sequenz.
+/// Parses a single key, not a sequence.
 pub fn parse_key(src: &str) -> Result<KeyEvent, KeyParseError> {
     if src.is_empty() {
         return Err(KeyParseError::Empty);
@@ -157,8 +157,8 @@ fn parse_angle(inner: &str, original: &str) -> Result<KeyEvent, KeyParseError> {
     let mut rest = inner;
     let mut mods = Modifiers::empty();
 
-    // Modifikatoren stehen als `C-`, `A-`, `S-`, `D-` am Anfang. `<C-->`
-    // ist Ctrl+Minus, daher wird nach dem Präfix weiter geparst.
+    // Modifiers appear as `C-`, `A-`, `S-`, `D-` at the start. `<C-->`
+    // is Ctrl+Minus, so parsing continues after the prefix.
     loop {
         let bytes = rest.as_bytes();
         if bytes.len() >= 2 && bytes[1] == b'-' {
@@ -191,7 +191,7 @@ fn parse_key_token(token: &str) -> Result<Key, KeyParseError> {
         return Ok(Key::Char(first));
     }
 
-    // Namen sind case-insensitiv; Einzelzeichen wurden oben bereits behandelt.
+    // Names are case-insensitive; single characters were already handled above.
     let lower = token.to_ascii_lowercase();
     let key = match lower.as_str() {
         "esc" | "escape" => Key::Esc,
@@ -255,11 +255,11 @@ fn parse_key_token(token: &str) -> Result<Key, KeyParseError> {
     Ok(key)
 }
 
-/// GDK-Keyval-Konstanten, die für Yazi-Bindings relevant sind.
+/// GDK keyval constants that are relevant for Yazi bindings.
 ///
-/// Keyvals für Sondertasten liegen im Bereich `0xff00..=0xffff`; Unicode-
-/// Zeichen übernehmen ihren Codepoint, oberhalb von `0xff` mit Präfix
-/// `0x01000000`. Damit lässt sich die Abbildung ohne Link gegen GTK testen.
+/// Keyvals for special keys lie in the range `0xff00..=0xffff`; Unicode
+/// characters take their code point, above `0xff` with prefix
+/// `0x01000000`. This way the mapping can be tested without linking GTK.
 pub mod gdk_keyval {
     pub const BACKSPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;
@@ -280,7 +280,7 @@ pub mod gdk_keyval {
     pub const UNICODE_PREFIX: u32 = 0x0100_0000;
 }
 
-/// Wandelt eine Taste in einen GDK-Keyval um.
+/// Converts a key to a GDK keyval.
 pub fn to_keyval(event: KeyEvent) -> u32 {
     match event.key {
         Key::Char(c) => {
@@ -310,10 +310,10 @@ pub fn to_keyval(event: KeyEvent) -> u32 {
     }
 }
 
-/// Wandelt einen GDK-Keyval plus Modifier in eine kanonische Yazi-Taste um.
+/// Converts a GDK keyval plus modifiers into a canonical Yazi key.
 ///
-/// Behandelt die X11-/Wayland-Eigenheit, dass Shift+Tab als
-/// `ISO_Left_Tab` ankommt. Nicht abbildbare Keyvals ergeben `None`.
+/// Handles the X11/Wayland quirk that Shift+Tab arrives as
+/// `ISO_Left_Tab`. Unmappable keyvals yield `None`.
 pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
     let mut mods = mods;
     let key = match keyval {
@@ -344,8 +344,8 @@ pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
     Some(KeyEvent::new(key, mods))
 }
 
-/// Kanonische Darstellung einer Sequenz. Tasten werden durch Leerzeichen
-/// getrennt; `<Space>` enthält selbst kein Leerzeichen, daher ist das eindeutig.
+/// Canonical representation of a sequence. Keys are separated by spaces;
+/// `<Space>` itself contains no space, so this is unambiguous.
 pub fn format_chord(keys: &[KeyEvent]) -> String {
     keys.iter()
         .map(ToString::to_string)

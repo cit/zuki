@@ -1,11 +1,11 @@
-//! Datei-Infos sammeln (reines I/O, läuft in der FileOps-Lane).
+//! Collecting file info (pure I/O, runs in the FileOps lane).
 //!
-//! [`query`] liefert die gezeigten Zeilen des Datei-Infos-Dialogs für
-//! einen einzelnen Pfad: Metadaten (Permissions, Owner/Gruppe,
-//! Zeitstempel, Inode, Hardlinks), Symlink-Ziel, Eintragsanzahl bei
-//! Verzeichnissen. Owner/Gruppen-Namen kommen aus `/etc/passwd` bzw.
-//! `/etc/group` (fehlende Einträge → numerische ID). Die Formatierung
-//! (Rechte-String, Zeitstempel) liegt in `yzg_core::fileinfo`.
+//! [`query`] provides the rows displayed in the file info dialog for
+//! a single path: metadata (permissions, owner/group,
+//! timestamps, inode, hard links), symlink target, entry count for
+//! directories. Owner/group names come from `/etc/passwd` resp.
+//! `/etc/group` (missing entries → numeric ID). The formatting
+//! (permission string, timestamps) lives in `yzg_core::fileinfo`.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -17,18 +17,18 @@ use yzg_core::EntryKind;
 
 use crate::{OpError, format_size};
 
-/// Ergebnis von [`query`]: die Zeilen des Datei-Infos-Dialogs.
+/// Result of [`query`]: the rows of the file info dialog.
 ///
-/// Jeder Eintrag ist `(Feldname, Wert)` in Anzeigereihenfolge; Felder,
-/// die für den Eintragstyp nicht zutreffen, fehlen (z. B. `Link target`
-/// nur bei Symlinks, `Entries` nur bei Verzeichnissen).
+/// Each entry is `(field name, value)` in display order; fields
+/// that do not apply to the entry type are missing (e.g. `Link target`
+/// only for symlinks, `Entries` only for directories).
 #[derive(Debug)]
 pub struct FileInfoRows {
     pub rows: Vec<(String, String)>,
 }
 
-/// Sammele die Metadaten für `path` (Symlinks werden NICHT gefolgt —
-/// `symlink_metadata`). `display_name` ist der Name wie in der UI.
+/// Collects the metadata for `path` (symlinks are NOT followed —
+/// `symlink_metadata`). `display_name` is the name as in the UI.
 pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
     let meta = fs::symlink_metadata(path)?;
     let kind = classify(&meta);
@@ -56,8 +56,8 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
 
     if kind == EntryKind::Symlink && let Ok(target) = fs::read_link(path) {
         rows.push(("Link target".into(), target.display().to_string()));
-        // Existiert das Ziel? (dangling → Hinweis). Relative Ziele
-        // auflösen relativ zum Verzeichnis des Links.
+        // Does the target exist? (dangling → note). Resolve relative
+        // targets relative to the directory of the link.
         let resolved = if target.is_absolute() {
             target.clone()
         } else {
@@ -84,8 +84,8 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
 
     match kind {
         EntryKind::Directory => {
-            // Kein „Size" für Verzeichnisse — metadaten-Size ist
-            // Dateisystem-abhängig und nichtssagend.
+            // No "size" for directories — the metadata size is
+            // filesystem-dependent and meaningless.
             let count = fs::read_dir(path).map(|rd| rd.count()).unwrap_or(usize::MAX);
             rows.push((
                 "Entries".into(),
@@ -116,10 +116,10 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
     Ok(FileInfoRows { rows })
 }
 
-/// Gemeinsame Infos für mehrere markierte Einträge (yazi-Parität:
-/// Anzahl + Gesamtgröße). Je Pfad nur `symlink_metadata` (kein
-/// Owner-Parse, keine Eintragszählung — bei 500 Markierungen zu
-/// teuer). Gesamtgröße zählt nur reguläre Dateien.
+/// Combined info for multiple marked entries (yazi parity:
+/// count + total size). Per path only `symlink_metadata` (no
+/// owner parsing, no entry counting — too expensive with 500 marks).
+/// Total size only counts regular files.
 pub fn common_rows(paths: &[PathBuf]) -> Vec<(String, String)> {
     let mut files = 0usize;
     let mut dirs = 0usize;
@@ -184,9 +184,9 @@ fn kind_label_of(is_symlink: bool, is_dir: bool, is_file: bool) -> &'static str 
     }
 }
 
-/// `std::fs::Metadata` → [`EntryKind`] (wie in `read_directory`).
-/// Symlink wird vor is_dir geprüft, weil `symlink_metadata` auf Links
-/// nicht auflöst.
+/// `std::fs::Metadata` → [`EntryKind`] (like in `read_directory`).
+/// Symlink is checked before is_dir, because `symlink_metadata` does not
+/// resolve links.
 fn classify(meta: &std::fs::Metadata) -> EntryKind {
     if meta.file_type().is_symlink() {
         EntryKind::Symlink
@@ -206,8 +206,8 @@ fn system_time_secs(st: Result<SystemTime, std::io::Error>) -> i64 {
         .unwrap_or(-1)
 }
 
-/// `/etc/passwd` → `[(uid, name)]`. Fehlt die Datei oder ist eine
-/// Zeile kaputt, liefern wir, was parsebar ist.
+/// `/etc/passwd` → `[(uid, name)]`. If the file is missing or a
+/// line is broken, we return what is parseable.
 pub(crate) fn passwd_table() -> Vec<(u32, String)> {
     read_file_lines("/etc/passwd")
         .map(|contents| parse_passwd(&contents))
@@ -362,7 +362,7 @@ mod tests {
         let table = parse_group(group);
         assert_eq!(table, vec![(0u32, "root".into()), (1000, "cit".into())]);
 
-        // Fehlende uid → numerisch.
+        // Missing uid → numeric.
         assert_eq!(name_or_id(&table, 4242), "4242");
         assert_eq!(name_or_id(&table, 0), "root");
     }
@@ -386,7 +386,7 @@ mod tests {
             map.contains(&("Of which", "2 files, 1 directory, 1 symlink")),
             "{map:?}"
         );
-        // Gesamtgröße nur reguläre Dateien: 5 + 8 = 13.
+        // Total size only regular files: 5 + 8 = 13.
         assert!(
             map.contains(&("Total size", format_size(13).as_str())),
             "{map:?}"
@@ -404,7 +404,7 @@ mod tests {
         let f = dir.join("only.bin");
         fs::write(&f, "0123456789").unwrap();
 
-        // Einzelner Eintrag: Plural sauber.
+        // Single entry: plural is clean.
         let rows = common_rows(&[f.clone()]);
         let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert!(map.contains(&("Entries", "1 entry")), "{map:?}");
@@ -414,7 +414,7 @@ mod tests {
             "{map:?}"
         );
 
-        // Fehlender Pfad → Unreadable-Zeile, kein Panic.
+        // Missing path → Unreadable row, no panic.
         let rows = common_rows(&[f, PathBuf::from("/nonexistent/yzg-fi-x")]);
         let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert!(map.contains(&("Entries", "2 entries")), "{map:?}");

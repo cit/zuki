@@ -1,11 +1,11 @@
-//! Compress/Extract für Archive (zip, tar, 7z, RAR, reine
-//! Dateikompression). Läuft nur in der FileOps-Lane.
+//! Compress/Extract for archives (zip, tar, 7z, RAR, pure
+//! file compression). Only runs in the FileOps lane.
 //!
-//! Semantik spiegelt Yazis eingebauten `extract`-Plugin: Extraktion geht
-//! erst in einen Temp-Ordner im Zielverzeichnis, dann „tidyt" das
-//! Ergebnis (einzelner Eintrag → dort hin umbenannt, mehrere → Ordner
-//! nach dem Archiv-Namen ohne Extension). Verachtelte tar-Kompressionen
-//! (`a.tar.gz` → `a.tar`) werden rekursiv aufgelöst.
+//! Semantics mirror Yazi's built-in `extract` plugin: extraction first
+//! goes into a temp folder in the target directory, then "tidys" the
+//! result (single entry → renamed there, multiple → folder
+//! after the archive name without extension). Doubly wrapped tar
+//! compressions (`a.tar.gz` → `a.tar`) are resolved recursively.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,9 +15,9 @@ use yzg_core::{ArchiveKind, trim_archive_ext};
 
 use crate::OpError;
 
-/// Komprimiert `sources` (alle Kinder von `dst`) in EIN Archiv
-/// `archive` (ebenfalls in `dst`). Das Format kommt aus der
-/// Extension des Archivnamens (`ArchiveKind::detect`).
+/// Compresses `sources` (all children of `dst`) into ONE archive
+/// `archive` (also in `dst`). The format comes from the
+/// extension of the archive name (`ArchiveKind::detect`).
 pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathBuf, OpError> {
     if sources.is_empty() {
         return Err(OpError::Io(std::io::Error::new(
@@ -38,8 +38,8 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
         )));
     }
 
-    // Alle sources liegen in dst (Selection/Cursor) → Basenamen als
-    // Relative Pfade, damit die Archiv-Einträge sauber bleiben.
+    // All sources are in dst (selection/cursor) → base names as
+    // relative paths, so the archive entries stay clean.
     let basenames: Vec<String> = sources
         .iter()
         .map(|p| {
@@ -49,13 +49,13 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
         })
         .collect();
 
-    // Vorhandenes Ziel-Archiv ersetzen (keine Mischarchive).
+    // Replace an existing target archive (no mixed archives).
     if archive.exists() {
         fs::remove_file(archive)?;
     }
 
     match kind {
-        // Reine Dateikompression: nur für EINE Datei.
+        // Pure file compression: only for ONE file.
         ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Zst | ArchiveKind::Bz2 => {
             if sources.len() != 1 {
                 return Err(OpError::Io(std::io::Error::new(
@@ -75,7 +75,7 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
             let (program, args) = compress_single_file_command(kind, &basenames[0], &name)?;
             run_with_stdout(&program, &args, Some(dst), archive)?;
         }
-        // Sammel-Formate: zip / tar / 7z.
+        // Collection formats: zip / tar / 7z.
         _ => {
             let (program, args) = compress_many_command(&basenames, &name, kind)?;
             run_tool(&program, &args, dst)?;
@@ -84,8 +84,8 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
     Ok(archive.to_path_buf())
 }
 
-/// Entpackt `src` (ein Archiv in `dst`) in `dst` nach yazi-`tidy`-Regeln.
-/// Liefert den Ziel-Pfad (Datei oder Ordner).
+/// Extracts `src` (an archive in `dst`) into `dst` according to yazi-`tidy` rules.
+/// Returns the target path (file or directory).
 pub fn extract(src: &Path, dst: &Path) -> Result<PathBuf, OpError> {
     let name = src
         .file_name()
@@ -102,24 +102,24 @@ pub fn extract(src: &Path, dst: &Path) -> Result<PathBuf, OpError> {
 
     let tmp = unique_path(&dst.join(format!(".yzg-extract-{}", std::process::id())));
     fs::create_dir(&tmp)?;
-    // Zuerst wirklich nach tmp entpacken, dann Tidy (einzelner Eintrag /
-    // mehrere / verachtelte tar-Kompression).
+    // First really extract into tmp, then tidy (single entry /
+    // multiple / doubly wrapped tar compression).
     let archive_name = name.clone();
     let result = (|| -> Result<PathBuf, OpError> {
         extract_into(src, &tmp)?;
         tidy(&tmp, dst, &archive_name)
     })();
-    // tmp ist nach einem erfolgreichen rename nicht mehr da — cleanup
-    // ist dann ein no-op.
+    // tmp is no longer there after a successful rename — cleanup
+    // is then a no-op.
     let _ = fs::remove_dir_all(&tmp);
     result
 }
 
-/// „Tidy" nach der Extraktion nach `cur` → `dst` (yazi `tidy`).
+/// "Tidy" after extraction from `cur` → `dst` (yazi `tidy`).
 fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> {
-    // Verachtelte tar-Kompression: `a.tar.gz` → in tmp `a.tar` →
-    // das wird weiter nach `cur2` entpackt, bis kein reines tar mehr
-    // übrig ist (yazi-Rekursion).
+    // Doubly wrapped tar compression: `a.tar.gz` → in tmp `a.tar` →
+    // that is further extracted into `cur2`, until no plain tar is
+    // left (yazi recursion).
     let mut cur = cur.to_path_buf();
     for _ in 0..8 {
         let entries = list_children(&cur)?;
@@ -154,7 +154,7 @@ fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> 
     }
 
     if entries.len() == 1 {
-        // Einzelner Eintrag (Datei oder Ordner): direkt nach dst rename.
+        // Single entry (file or directory): rename directly to dst.
         let only = &entries[0];
         let is_dir = only.is_dir();
         let target = unique_path_with_kind(
@@ -165,8 +165,8 @@ fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> 
         let _ = fs::remove_dir(&cur);
         Ok(target)
     } else {
-        // Mehrere Einträge: Temp-Ordner wird zum Ziel-Ordner nach dem
-        // Archiv-Namen ohne Extension (yazi `trim_ext`).
+        // Multiple entries: the temp folder becomes the target folder after the
+        // archive name without extension (yazi `trim_ext`).
         let target = unique_path(&dst.join(trim_archive_ext(archive_name)));
         fs::rename(&cur, &target)?;
         Ok(target)
@@ -180,7 +180,7 @@ fn is_plain_tar(name: &str) -> bool {
     )
 }
 
-/// Entpackt `src` nach `into` (ohne Tidy) mit Tool-Fallback.
+/// Extracts `src` into `into` (without tidy) with tool fallback.
 fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
     let name = src
         .file_name()
@@ -188,7 +188,7 @@ fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
         .to_string_lossy();
     let kind = ArchiveKind::detect(&name);
 
-    // Reine Dateikompression: Dekompressor mit stdout → Datei nach
+    // Pure file compression: decompressor with stdout → file into
     // `into/<trim_ext(name)>`.
     let single_file = matches!(
         kind,
@@ -201,7 +201,7 @@ fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
         return Ok(());
     }
 
-    // Primär-Tool; bei „Tool fehlt" fällt auf 7z zurück (fast alle Formate).
+    // Primary tool; on "tool missing" falls back to 7z (almost all formats).
     let (program, args) = primary_extract_command(src, into);
     match run_tool_prog(&program, &args, None) {
         Ok(()) => Ok(()),
@@ -213,9 +213,9 @@ fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
     }
 }
 
-// ---------- Command-Builder (rein & testbar) ----------
+// ---------- Command builder (pure & testable) ----------
 
-/// Kommando für Compress mehrerer Quellen (zip/tar/7z).
+/// Command for compressing multiple sources (zip/tar/7z).
 pub(crate) fn compress_many_command(
     basenames: &[String],
     archive_name: &str,
@@ -257,7 +257,7 @@ pub(crate) fn compress_many_command(
     let args = if kind == ArchiveKind::Zip || kind == ArchiveKind::SevenZip {
         args
     } else {
-        // tar: Quellen anhängen.
+        // tar: append the sources.
         let mut a = args;
         a.extend(basenames.iter().cloned());
         a
@@ -270,13 +270,13 @@ pub(crate) fn compress_many_command(
     Ok((program.to_string(), args))
 }
 
-/// Kommando für reine Dateikompression (einzige Quelle → Datei).
+/// Command for pure file compression (single source → file).
 pub(crate) fn compress_single_file_command(
     kind: ArchiveKind,
     source_name: &str,
     archive_name: &str,
 ) -> Result<(String, Vec<String>), OpError> {
-    // stdout wird vom Aufrufer in das Archiv geroutet.
+    // stdout is routed into the archive by the caller.
     let program = match kind {
         ArchiveKind::Gz => "gzip",
         ArchiveKind::Xz => "xz",
@@ -293,7 +293,7 @@ pub(crate) fn compress_single_file_command(
     Ok((program.to_string(), vec!["-c".to_string(), source_name.to_string()]))
 }
 
-/// Primär-Tool für Extract.
+/// Primary tool for extract.
 pub(crate) fn primary_extract_command(src: &Path, into: &Path) -> (String, Vec<String>) {
     let name = src
         .file_name()
@@ -324,10 +324,10 @@ fn decompress_command(kind: ArchiveKind, src: &Path) -> (String, Vec<String>) {
         ArchiveKind::Xz => ("xz".into(), vec!["-dc".into(), s]),
         ArchiveKind::Zst => ("zstd".into(), vec!["-dc".into(), s]),
         ArchiveKind::Bz2 => ("bzip2".into(), vec!["-dc".into(), s]),
-        _ => unreachable!("decompress_command nur für Gz/Xz/Zst/Bz2"),
+        _ => unreachable!("decompress_command is only for Gz/Xz/Zst/Bz2"),
     }
 }
-// ---------- Tool-Ausführung ----------
+// ---------- Tool execution ----------
 
 fn run_tool(program: &str, args: &[String], cwd: &Path) -> Result<(), OpError> {
     run_tool_prog(program, args, Some(cwd))
@@ -352,7 +352,7 @@ fn run_tool_prog(program: &str, args: &[String], cwd: Option<&Path>) -> Result<(
     Ok(())
 }
 
-/// Führt `program args` aus und schreibt den stdout nach `out`.
+/// Runs `program args` and writes the stdout to `out`.
 fn run_with_stdout(
     program: &str,
     args: &[String],
@@ -374,9 +374,9 @@ fn run_with_stdout(
     Ok(())
 }
 
-// ---------- Helfer ----------
+// ---------- Helpers ----------
 
-/// Alle direkten Kind-Pfade (inkl. Hidden), sortiert.
+/// All direct child paths (including hidden), sorted.
 fn list_children(dir: &Path) -> Result<Vec<PathBuf>, OpError> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -386,7 +386,7 @@ fn list_children(dir: &Path) -> Result<Vec<PathBuf>, OpError> {
     Ok(out)
 }
 
-/// `path`, wenn vorhanden → `name`, `name-1`, `name-2`, …
+/// `path`, if it does not exist → `name`, `name-1`, `name-2`, …
 fn unique_path(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
@@ -413,9 +413,9 @@ fn unique_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Wie [`unique_path`], aber die Existenzprüfung ist artabhängig
-/// (Ordner wird als Ordner erkannt, Datei als Datei) — verhindert, dass
-/// `a` (Datei) auf `a-1` schiebt, obwohl `a` ein Ordner wäre, usw.
+/// Like [`unique_path`], but the existence check is type-dependent
+/// (a directory is recognized as a directory, a file as a file) — prevents
+/// `a` (file) from shifting to `a-1` when `a` would be a directory, etc.
 fn unique_path_with_kind(path: &Path, is_dir: bool) -> PathBuf {
     let collides = |p: &Path| p.exists() && (is_dir == p.is_dir());
     if !collides(path) {
@@ -522,13 +522,13 @@ mod tests {
     fn unique_path_with_kind_preserves_extension() {
         let dir = std::env::temp_dir().join(format!("yzg-fs-uniquekind-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
-        // Vorhandene Datei `a.txt` → `a-1.txt` (Extension bleibt).
+        // Existing file `a.txt` → `a-1.txt` (extension is kept).
         fs::write(dir.join("a.txt"), "").unwrap();
         assert_eq!(
             unique_path_with_kind(&dir.join("a.txt"), false),
             dir.join("a-1.txt")
         );
-        // Ordner-Kollision: Datei `a` (Datei) kollidiert NICHT mit `a` (Ordner).
+        // Directory collision: file `a` (file) does NOT collide with `a` (directory).
         let _ = fs::remove_file(dir.join("a"));
         fs::write(dir.join("a"), "").unwrap();
         assert_eq!(unique_path_with_kind(&dir.join("a"), true), dir.join("a"));
@@ -555,15 +555,15 @@ mod tests {
         compress(&sources, &dir, &dir.join("out.zip")).unwrap();
         assert!(dir.join("out.zip").exists());
 
-        // Extract: out.zip → 2 Einträge (a.txt, sub/) → Ordner "out".
+        // Extract: out.zip → 2 entries (a.txt, sub/) → directory "out".
         let target = extract(&dir.join("out.zip"), &dir).unwrap();
         assert!(target.is_dir(), "expected dir, got {target:?}");
         assert!(target.join("a.txt").exists());
         assert!(target.join("sub").join("b.txt").exists());
 
-        // Extract Einzel-Datei-Archiv → Datei, nicht Ordner. Kollision
-        // mit der Quelldatei `one.txt` → Counter-Ziel `one-1.txt`
-        // (Extension bleibt erhalten).
+        // Extract single-file archive → file, not directory. Collision
+        // with the source file `one.txt` → counter target `one-1.txt`
+        // (extension is preserved).
         fs::write(dir.join("one.txt"), "one").unwrap();
         let one_src = vec![dir.join("one.txt")];
         compress(&one_src, &dir, &dir.join("one.zip")).unwrap();
@@ -576,7 +576,7 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&target).unwrap(), "one");
 
-        // Zweite Extraktion → nächster Counter `one-2.txt`.
+        // Second extraction → next counter `one-2.txt`.
         let target2 = extract(&dir.join("one.zip"), &dir).unwrap();
         assert!(target2.is_file(), "expected file, got {target2:?}");
         assert_eq!(
@@ -600,7 +600,7 @@ mod tests {
         compress(&sources, &dir, &dir.join("stuff.tar.gz")).unwrap();
 
         let target = extract(&dir.join("stuff.tar.gz"), &dir).unwrap();
-        // 2 Dateien → Ordner "stuff".
+        // 2 files → directory "stuff".
         assert!(target.is_dir());
         assert!(target.join("x.txt").exists());
         assert!(target.join("y.txt").exists());

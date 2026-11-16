@@ -1,17 +1,17 @@
-//! Shell-Suche via `fd` (Dateinamen) und `rg`/`ripgrep` (Datei-Inhalte) —
-//! subprocess-basiert, synchron aufrufbar; der Aufrufer entscheidet ueber
-//! Async/Backgrounding (in `yzg-ui` via Scheduler im Process-Lane).
+//! Shell search via `fd` (file names) and `rg`/`ripgrep` (file contents) —
+//! subprocess-based, callable synchronously; the caller decides about
+//! async/backgrounding (in `yzg-ui` via the scheduler in the process lane).
 //!
-//! Beide Suchpfade streamen einen String-Puffer zurück; das UI filtert
-//! clientseitig weiter (Substring) — eine Suche, die durch `fd`/`rg`
-//! bereits eingeschraenkt ist.
+//! Both search paths stream back a string buffer; the UI filters
+//! client-side further (substring) — a search that has already been
+//! narrowed down by `fd`/`rg`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Ein Treffer. Bei `fd` ist `line` immer 0 — nur `path` relevant.
-/// Bei `rg` zeigt `line` die Zeilennummer (1-basiert) und `text` enthält
-/// einen Snippet des Matching-Kontexts.
+/// A hit. For `fd`, `line` is always 0 — only `path` relevant.
+/// For `rg`, `line` shows the line number (1-based) and `text` contains
+/// a snippet of the matching context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     pub path: PathBuf,
@@ -21,34 +21,34 @@ pub struct SearchHit {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
-    /// fd oder rg ist nicht installiert / nicht im PATH.
+    /// fd or rg is not installed / not in the PATH.
     #[error("search tool not available: {tool}: {source}")]
     Spawn {
         tool: &'static str,
         source: std::io::Error,
     },
-    /// fd/rg ist mit Fehlercode beendet.
+    /// fd/rg exited with an error code.
     #[error("{tool} exited with {status}: {stderr}")]
     Failed {
         tool: &'static str,
         status: std::process::ExitStatus,
         stderr: String,
     },
-    /// Leerer Suchbegriff — vom Aufrufer eigentlich abgefangen.
+    /// Empty search term — supposed to be caught by the caller.
     #[error("empty query")]
     EmptyQuery,
 }
 
-/// Suche Dateien nach Namen via `fd`.
+/// Search for files by name via `fd`.
 ///
-/// - `cwd` ist das Wurzelverzeichnis.
-/// - `query` ist das fd-Pattern (substring-regexp; wir escapen nicht —
-///   yazi ueberlaesst das Pattern dem User).
-/// - `hidden`: versteckte Dateien einschließen (`--hidden` in fd).
-/// - `max`: harte Obergrenze an Treffern (wir stoppen nach `max` Zeilen).
+/// - `cwd` is the root directory.
+/// - `query` is the fd pattern (substring-regexp; we do not escape —
+///   yazi leaves the pattern to the user).
+/// - `hidden`: include hidden files (`--hidden` in fd).
+/// - `max`: hard upper limit on hits (we stop after `max` lines).
 ///
-/// Versteckt den kompletten Subprocess-Aspect; synchroner Call, der die
-/// stderr beim Fehler als Text hochreicht.
+/// Hides the whole subprocess aspect; a synchronous call that
+/// reports stderr as text on error.
 pub fn search_files_by_name(
     cwd: &Path,
     query: &str,
@@ -61,8 +61,8 @@ pub fn search_files_by_name(
     }
     let mut cmd = Command::new("fd");
     cmd.current_dir(cwd);
-    // --color=never hält das Parsing simpel. --follow: Symlink-Expedition.
-    // --max-results statt selbst Limit reinzurechnen.
+    // --color=never keeps the parsing simple. --follow: symlink expedition.
+    // --max-results instead of computing the limit ourselves.
     cmd.arg("--color=never")
         .arg("--max-results")
         .arg(max.to_string())
@@ -104,11 +104,11 @@ pub fn search_files_by_name(
     Ok(hits)
 }
 
-/// Durchsucht Datei-Inhalte via `rg`. Liefert Zeilen-Treffer — `path` ist
-/// die Datei, `line` die Zeilennummer (1-basiert), `text` die Zeile selbst.
+/// Searches file contents via `rg`. Delivers line hits — `path` is
+/// the file, `line` the line number (1-based), `text` the line itself.
 ///
-/// `cwd` wird als Suchraum genommen (nicht die sources!).
-/// `max` deckelt die Zahl der Ergebniszeilen.
+/// `cwd` is taken as the search space (not the sources!).
+/// `max` caps the number of result lines.
 pub fn search_files_by_content(
     cwd: &Path,
     query: &str,
@@ -120,25 +120,25 @@ pub fn search_files_by_content(
     }
     let mut cmd = Command::new("rg");
     cmd.current_dir(cwd);
-    // --color=never + --no-heading: einfaches Zeilen-Format "path:line:text".
-    // --with-filename erzwingt Dateiprefix selbst bei einzelner Datei.
-    // --max-count begrenzt hits pro Datei — wir wollen Gesamtbegrenzung,
-    // das machen wir selbst (max-Zeilen beim Parsen).
+    // --color=never + --no-heading: simple line format "path:line:text".
+    // --with-filename forces the file prefix even for a single file.
+    // --max-count limits hits per file — we want a global limit,
+    // so we do that ourselves (max lines when parsing).
     cmd.arg("--color=never")
         .arg("--no-heading")
         .arg("--with-filename")
         .arg("--line-number")
         .arg("--")
         .arg(query);
-    // Explizit cwd durchsuchen (".") — sonst erwartet rg stdin wenn kein
-    // Pfad angegeben ist.
+    // Explicitly search the cwd (".") — otherwise rg expects stdin when no
+    // path is given.
     cmd.arg(".");
 
     let output = cmd
         .output()
         .map_err(|source| SearchError::Spawn { tool: "rg", source })?;
 
-    // rg: ExitCode 1 = "keine Treffer", kein Fehler.
+    // rg: exit code 1 = "no hits", not an error.
     if !output.status.success() && output.status.code() != Some(1) {
         return Err(SearchError::Failed {
             tool: "rg",
@@ -154,8 +154,8 @@ pub fn search_files_by_content(
             break;
         }
         // Format: <path>:<line>:<text>
-        // path kann selbst ':' enthalten → nur die ersten beiden Splits
-        // ziehen; der Rest gehoert zu `text`.
+        // the path itself can contain ':' → only take the first two splits;
+        // the rest belongs to `text`.
         let mut parts = line.splitn(3, ':');
         let (Some(path), Some(line_no), Some(text)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -164,7 +164,7 @@ pub fn search_files_by_content(
         let Ok(line_no) = line_no.parse::<u32>() else {
             continue;
         };
-        // cwd-relativ → absolut machen, damit das UI spaeter open() kann.
+        // make cwd-relative → absolute, so the UI can open() later.
         let path_abs = cwd.join(path.trim_start_matches("./"));
         hits.push(SearchHit {
             path: path_abs,
@@ -185,10 +185,10 @@ mod tests {
         static ENV: OnceLock<PathBuf> = OnceLock::new();
         ENV.get_or_init(|| {
             let dir = std::env::temp_dir().join(format!("yzg-search-test-{}", std::process::id()));
-            // Clean Slate, sonst bleibt der Inhalt vom vorigen Lauf.
+            // Clean slate, otherwise the content from the previous run remains.
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("test dir");
-            // Struktur:
+            // Structure:
             //   dir/
             //     alpha.txt   ("hello world")
             //     beta.md     ("goodbye rust")
@@ -204,7 +204,7 @@ mod tests {
                 "hello from python\nsecond hello line\n",
             )
             .unwrap();
-            // Hidden-Datei
+            // Hidden file
             let mut f = std::fs::File::create(sub.join(".hidden")).unwrap();
             write!(f, "i am hidden\n").unwrap();
             dir
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn fd_finds_files_and_dirs() {
         let dir = test_env();
-        // "sub" trifft das Verzeichnis selbst und gamma.py nicht (via fd).
+        // "sub" hits the directory itself and not gamma.py (via fd).
         let hits = search_files_by_name(dir, "sub", false, 100).unwrap();
         assert!(hits.iter().any(|h| h.path.ends_with("sub")));
     }
@@ -249,7 +249,7 @@ mod tests {
         let dir = test_env();
         let hits = search_files_by_content(dir, "hello", 100).unwrap();
         // alpha.txt: hello world
-        // gamma.py Zeile 1+2
+        // gamma.py lines 1+2
         assert_eq!(hits.len(), 3);
         let paths: Vec<_> = hits
             .iter()
@@ -259,9 +259,9 @@ mod tests {
         assert_eq!(
             paths.iter().filter(|p| p.as_str() == "gamma.py").count(),
             2,
-            "gamma.py belegt zwei Treffer (Zeile 1 und 2)"
+            "gamma.py occupies two hits (lines 1 and 2)"
         );
-        // Zeilennummern stimmen.
+        // Line numbers are correct.
         let gamma_hits: Vec<_> = hits
             .iter()
             .filter(|h| h.path.ends_with("gamma.py"))
