@@ -8,6 +8,7 @@
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
+use yzg_core::i18n::t0;
 
 /// Which function the prompt is fulfilling right now — find needs a direction,
 /// filter does not.
@@ -43,14 +44,14 @@ impl PromptKind {
         }
     }
 
-    fn placeholder(self) -> &'static str {
-        match self {
-            PromptKind::FindForward | PromptKind::FindPrevious => "Find pattern …",
-            PromptKind::Filter => "Filter pattern …",
-            PromptKind::TabRename => "Tab name (empty = auto) …",
-            PromptKind::Shell => "shell command (empty = cancel) …",
-            PromptKind::Compress => "archive name (empty = cancel) …",
-        }
+    fn placeholder(self) -> String {
+        t0(match self {
+            PromptKind::FindForward | PromptKind::FindPrevious => "y-prompt-find",
+            PromptKind::Filter => "y-prompt-filter",
+            PromptKind::TabRename => "y-prompt-tab",
+            PromptKind::Shell => "y-prompt-shell",
+            PromptKind::Compress => "y-prompt-compress",
+        })
     }
 }
 
@@ -71,7 +72,7 @@ impl InlinePrompt {
         prefix.add_css_class("keycap");
 
         let entry = gtk::Entry::builder()
-            .placeholder_text("Pattern …")
+            .placeholder_text(t0("y-prompt-pattern"))
             .hexpand(true)
             .build();
 
@@ -119,7 +120,7 @@ impl InlinePrompt {
     /// (rename case: the previous name is preselected).
     pub(crate) fn open_with_initial(&self, kind: PromptKind, text: &str) {
         self.prefix.set_text(kind.prefix());
-        self.entry.set_placeholder_text(Some(kind.placeholder()));
+        self.entry.set_placeholder_text(Some(&kind.placeholder()));
         // `set_text` fires `changed`; for rename the handler is anyway
         // a no-op; for find/filter that would be a reducer poke at the
         // old query text — so we always set the text in

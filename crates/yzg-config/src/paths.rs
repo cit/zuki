@@ -37,6 +37,11 @@ impl ConfigPaths {
         }
     }
 
+    /// Application settings (`config.toml`).
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
     /// Own keymap file (`keymap.toml`).
     pub fn keymap_file(&self) -> PathBuf {
         self.config_dir.join("keymap.toml")
@@ -65,6 +70,10 @@ mod tests {
         assert_eq!(
             paths.keymap_file(),
             PathBuf::from("/tmp/xdg/yazi-gtk/keymap.toml")
+        );
+        assert_eq!(
+            paths.config_file(),
+            PathBuf::from("/tmp/xdg/yazi-gtk/config.toml")
         );
     }
 

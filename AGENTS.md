@@ -9,12 +9,12 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~190 tests are the gate
+cargo test --workspace   # ~210 tests are the gate
 cargo clippy --workspace
 ./target/debug/yzg --path /irgendwo
 
-# UI smoke test (xvfb-run):
-xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes yzg-smoke: … to stderr
+# UI smoke test (xvfb-run; LC_ALL pins the English strings):
+LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes yzg-smoke: … to stderr
 # Screenshot under Xvfb: GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 (amdgpu-GPP blocks the default renderer)
 ```
 
@@ -27,7 +27,7 @@ xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,
 ## Architecture (short table of contents)
 
 - **`src/main.rs`** — CLI parsing, `UiOptions`, keymap loading, app run.
-- **`crates/yzg-core/`** — pure state + actions + reducer. NO GTK. Unit tests can be written for it.
+- **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
 - **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), directory listing.
@@ -35,7 +35,7 @@ xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,
 - **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
 - **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
 - **`crates/yzg-zoxide/`** — `zoxide query` wrapper.
-- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), key parsing.
+- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), key parsing, `config.toml` (`AppConfig`).
 
 ## Multi-Tab Architecture (`since feat/tabs`)
 
@@ -46,6 +46,41 @@ tab — all `state.cwd`-style accesses land in the active tab. **Global fields**
 resets the automatic title.
 
 **Doc-update obligation:** anyone who moves fields between tabs/global must document it here.
+
+## Internationalization (`since feat/i18n`)
+
+All user-visible strings go through `yzg_core::i18n` (Fluent): `t0("y-key")`
+or `t("y-key", &[("name", Value::str(..)), ("n", Value::num(..))])`. The
+catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
+
+- **New string = new key in BOTH catalogs.** Tests in `yzg_core::i18n` fail
+  if the key sets or the `$placeholders` of a message differ.
+- **`en` is byte-identical to the historical strings** — unit tests and the
+  smoke report assert on them. Tests never call `i18n::init`; without it the
+  translator is `en`.
+- **A wrong/missing argument name renders the key itself** (`y-loading`)
+  instead of a text. Argument names must match the `$placeholders`.
+- **fluent-rs limits (fluent-bundle 0.16):** keys use hyphens (no dots);
+  select expressions must be multi-line (newline after `->`) with an
+  explicit `*[default]` variant; terms with arguments do not work — inline
+  the plural select into the message or use the `y-count-*` messages.
+- **Locale-independent tags** are passed for selects, the catalog picks the
+  wording: `$verb` = `copy|move|trash|delete`, `$mode` = `trash|delete`,
+  `$by` = `name|extension|modified|size`, `$order` = `asc|desc`,
+  `$kind` = `dir|file`.
+- **Do not compare against translated labels with literals** (e.g. the
+  file info row `Type`): look them up via `t0(..)`.
+- **Locale:** `language` in `config.toml` (`system|en|de`) wins over the
+  environment (first set of `LC_ALL`, `LC_MESSAGES`, `LANG`); everything
+  but `de` resolves to `en`. Resolved once in `main.rs` before the window
+  is built.
+- **Smoke tests assert English strings:** run them with `LC_ALL=C.UTF-8`
+  (a `de` environment or `config.toml` would otherwise change `status=`).
+  German check: a temporary `XDG_CONFIG_HOME` with
+  `yazi-gtk/config.toml` → `language = "de"`.
+- Not translated on purpose: CLI help, the window title, the
+  `yzg-smoke:` report, and low-level error details passed through as
+  `{ $error }` (OS errors, `fd`/`rg`/`zoxide` diagnostics, keymap parser).
 
 ## UI Conventions
 
@@ -158,4 +193,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 190).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 209).

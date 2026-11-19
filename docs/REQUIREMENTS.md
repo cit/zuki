@@ -338,7 +338,7 @@ compatibility for Ratatui-drawing UI plugins.
 
 | ID | Prio | Requirement | Acceptance |
 |---|---|---|---|
-| NFR-I18N-001 | MUST | No hardcoded user-visible strings; gettext catalog. | `msgfmt --check`. |
+| NFR-I18N-001 | MUST | No hardcoded user-visible strings; Fluent catalogs (`data/i18n/<locale>/yzg.ftl`) embedded at compile time, `en` as reference and fallback. | Catalog tests in `yzg_core::i18n` (both catalogs parse, same keys and placeholders). |
 | NFR-I18N-002 | MUST | Unicode incl. NFC/NFD, emoji, RTL file names displayed correctly and operated on unmodified. | Fixture tests. |
 | NFR-I18N-003 | SHOULD | Date/size format per locale; sizes binary/decimal configurable. | – |
 

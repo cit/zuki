@@ -10,6 +10,7 @@ use std::io::Read;
 use std::path::Path;
 
 use gdk_pixbuf::prelude::*;
+use yzg_core::i18n::{Value, t, t0};
 use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory};
 
 /// Upper limits from ADR-0002. Bytes refer to read file contents.
@@ -77,7 +78,7 @@ impl Preview {
         Self {
             mode: PreviewMode::Error,
             title: title.into(),
-            subtitle: "error".into(),
+            subtitle: t0("y-preview-error"),
             body: message.into(),
             image: None,
             truncated: false,
@@ -105,7 +106,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
         return Preview {
             mode: PreviewMode::Empty,
             title,
-            subtitle: "not a regular file".into(),
+            subtitle: t0("y-preview-not-regular"),
             body: String::new(),
             image: None,
             truncated: false,
@@ -117,7 +118,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
             mode: PreviewMode::Empty,
             title,
             subtitle: "0 B".into(),
-            body: "(empty file)".into(),
+            body: t0("y-preview-empty-file"),
             image: None,
             truncated: false,
             language: None,
@@ -159,7 +160,10 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
         return Preview {
             mode: PreviewMode::Json,
             title,
-            subtitle: format!("JSON · {}", format_size(metadata.len())),
+            subtitle: t(
+                "y-preview-json",
+                &[("size", Value::str(format_size(metadata.len()).to_string()))],
+            ),
             body: pretty,
             image: None,
             truncated,
@@ -171,12 +175,21 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
     Preview {
         mode: PreviewMode::Text,
         title,
-        subtitle: format!(
-            "{}{} · {}",
-            language.as_deref().unwrap_or("text"),
-            if truncated { " · truncated" } else { "" },
-            format_size(metadata.len())
-        ),
+        subtitle: {
+            let lang = language.as_deref().unwrap_or("text").to_string();
+            let size = format_size(metadata.len()).to_string();
+            if truncated {
+                t(
+                    "y-preview-text-truncated",
+                    &[("lang", Value::str(lang)), ("size", Value::str(size))],
+                )
+            } else {
+                t(
+                    "y-preview-text",
+                    &[("lang", Value::str(lang)), ("size", Value::str(size))],
+                )
+            }
+        },
         body: text.into_owned(),
         image: None,
         truncated,
@@ -215,15 +228,17 @@ fn directory_preview(
             }
             let truncated = total > limits.max_directory_entries;
             if truncated {
-                body.push_str(&format!(
-                    "… {} more entries\n",
-                    total - limits.max_directory_entries
+                let more = total - limits.max_directory_entries;
+                body.push_str(&t(
+                    "y-preview-more-entries",
+                    &[("n", Value::num(more as i64))],
                 ));
+                body.push('\n');
             }
             Preview {
                 mode: PreviewMode::Directory,
                 title,
-                subtitle: format!("directory · {total} entries"),
+                subtitle: t("y-preview-directory", &[("n", Value::num(total as i64))]),
                 body,
                 image: None,
                 truncated,
@@ -266,7 +281,10 @@ fn binary_preview(
     Preview {
         mode: PreviewMode::Binary,
         title,
-        subtitle: format!("binary · {}", format_size(metadata.len())),
+        subtitle: t(
+            "y-preview-binary",
+            &[("size", Value::str(format_size(metadata.len()).to_string()))],
+        ),
         body,
         image: None,
         truncated: metadata.len() > limits.max_binary_bytes as u64,
@@ -418,11 +436,13 @@ fn pdf_preview(
     Some(Preview {
         mode: PreviewMode::Image,
         title: title.to_string(),
-        subtitle: format!(
-            "pdf · page 1 · {}×{} · {}",
-            width,
-            height,
-            format_size(metadata.len())
+        subtitle: t(
+            "y-preview-pdf",
+            &[
+                ("width", Value::num(width as i64)),
+                ("height", Value::num(height as i64)),
+                ("size", Value::str(format_size(metadata.len()).to_string())),
+            ],
         ),
         body: String::new(),
         image: Some(PreviewImage {
@@ -483,9 +503,14 @@ fn image_preview(
     Some(Preview {
         mode: PreviewMode::Image,
         title: title.to_string(),
-        subtitle: format!(
-            "{format} · {width}×{height} · {}",
-            format_size(metadata.len())
+        subtitle: t(
+            "y-preview-image",
+            &[
+                ("format", Value::str(format)),
+                ("width", Value::num(width as i64)),
+                ("height", Value::num(height as i64)),
+                ("size", Value::str(format_size(metadata.len()).to_string())),
+            ],
         ),
         body: String::new(),
         image: Some(PreviewImage {

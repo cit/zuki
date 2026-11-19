@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::action::{Action, Effect};
 use crate::archive::{ArchiveKind, default_compress_name};
 use crate::entry::FileEntry;
+use crate::i18n::{Value, t, t0};
 
 /// How a navigation is attached to the history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +129,7 @@ impl TabState {
             cursor: 0,
             history_pos: 0,
             loading: false,
-            status: Status::Info("Ready".into()),
+            status: Status::Info(t0("y-ready")),
             pending: None,
             visual_anchor: None,
             find_last: None,
@@ -404,7 +405,10 @@ impl AppState {
         reason: NavigationReason,
     ) -> Vec<Effect> {
         self.loading = true;
-        self.status = Status::Info(format!("Loading {} …", path.display()));
+        self.status = Status::Info(t(
+            "y-loading",
+            &[("path", Value::str(path.display().to_string()))],
+        ));
         self.pending = Some(PendingNavigation {
             path: path.clone(),
             kind,
@@ -510,13 +514,13 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 // archive" into an Extract (extract → parent directory).
                 // `cx` triggers the same action explicitly.
                 let cwd = state.cwd.clone();
-                state.status = Status::Info(format!("Extracting {name} …"));
+                state.status = Status::Info(t("y-extracting", &[("name", Value::str(name))]));
                 vec![Effect::Extract {
                     src: path,
                     dst: cwd,
                 }]
             } else {
-                state.status = Status::Info(format!("Opening {name} …"));
+                state.status = Status::Info(t("y-opening", &[("name", Value::str(name))]));
                 vec![Effect::Open { path }]
             }
         }
@@ -526,16 +530,16 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // The reducer only validates that we have a file under the
             // cursor (no folder, no empty list).
             let Some(entry) = state.current() else {
-                state.status = Status::Info("Nothing to open".into());
+                state.status = Status::Info(t0("y-nothing-to-open"));
                 return Vec::new();
             };
             if entry.is_dir() {
-                state.status = Status::Info("Use Enter to open folders".into());
+                state.status = Status::Info(t0("y-use-enter-folders"));
                 return Vec::new();
             }
             let name = entry.name.clone();
             let path = entry.path.clone();
-            state.status = Status::Info(format!("Open {name} with …"));
+            state.status = Status::Info(t("y-open-with", &[("name", Value::str(name))]));
             vec![Effect::OpenInteractive { path }]
         }
         Action::Shell { command } => {
@@ -547,8 +551,14 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // (yazi: `$CURRENT` is empty for a directory cursor).
             let cwd = state.cwd.clone();
             let selected = state.focused_paths();
-            let current = state.current().filter(|e| !e.is_dir()).map(|e| e.path.clone());
-            state.status = Status::Info(format!("$ {command}"));
+            let current = state
+                .current()
+                .filter(|e| !e.is_dir())
+                .map(|e| e.path.clone());
+            state.status = Status::Info(t(
+                "y-shell-prompt",
+                &[("command", Value::str(command.to_string()))],
+            ));
             vec![Effect::Shell {
                 command,
                 cwd,
@@ -560,7 +570,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // Yazi `;`/`shell --interactive`: the UI opens the
             // `>` inline prompt; Enter commits the entered text
             // as `Action::Shell` (see UI effect).
-            state.status = Status::Info("shell".to_string());
+            state.status = Status::Info(t0("y-shell"));
             vec![Effect::ShellPrompt]
         }
         Action::CompressPrompt => {
@@ -572,7 +582,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 .filter(|e| !e.is_dir())
                 .map(|e| default_compress_name(&e.name))
                 .unwrap_or_default();
-            state.status = Status::Info("Compress".to_string());
+            state.status = Status::Info(t0("y-compress"));
             vec![Effect::CompressPrompt { default_name }]
         }
         Action::Compress { archive } => {
@@ -589,11 +599,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             } else {
                 dst.join(&archive)
             };
-            state.status = Status::Info(format!(
-                "Compressing {} item{} → {}",
-                sources.len(),
-                if sources.len() == 1 { "" } else { "s" },
-                archive_path.display()
+            state.status = Status::Info(t(
+                "y-compressing",
+                &[
+                    ("n", Value::num(sources.len() as i64)),
+                    ("target", Value::str(archive_path.display().to_string())),
+                ],
             ));
             vec![Effect::Compress {
                 sources,
@@ -609,12 +620,15 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 return Vec::new();
             };
             if entry.is_dir() || !ArchiveKind::detect(&entry.name).is_extractable() {
-                state.status = Status::Info("Nothing to extract".into());
+                state.status = Status::Info(t0("y-nothing-to-extract"));
                 return Vec::new();
             }
             let src = entry.path.clone();
             let dst = state.cwd.clone();
-            state.status = Status::Info(format!("Extracting {} …", entry.name));
+            state.status = Status::Info(t(
+                "y-extracting",
+                &[("name", Value::str(entry.name.clone()))],
+            ));
             vec![Effect::Extract { src, dst }]
         }
         Action::FileInfo => {
@@ -632,9 +646,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| paths[0].display().to_string());
-                    format!("Info: {name}")
+                    t("y-info-one", &[("name", Value::str(name))])
                 }
-                n => format!("Info: {n} entries"),
+                n => t("y-info-many", &[("n", Value::num(n as i64))]),
             };
             state.status = Status::Info(status);
             vec![Effect::FileInfo { paths }]
@@ -683,9 +697,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::ToggleHidden => {
             state.show_hidden = !state.show_hidden;
             state.status = Status::Info(if state.show_hidden {
-                "Hidden files shown".into()
+                t0("y-hidden-shown")
             } else {
-                "Hidden files hidden".into()
+                t0("y-hidden-hidden")
             });
             vec![state.reload_effect()]
         }
@@ -694,19 +708,25 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::SetSort(by, order) => {
             state.sort_by = by;
             state.sort_order = order;
-            state.status = Status::Info(format!(
-                "Sorted by {} ({})",
-                match by {
-                    SortBy::Alphabetical => "name",
-                    SortBy::Extension => "extension",
-                    SortBy::Modified => "modified",
-                    SortBy::Size => "size",
-                },
-                if order.is_descending() {
-                    "descending"
-                } else {
-                    "ascending"
-                }
+            // The select tags are locale-independent: the catalog maps
+            // `name`/`extension`/... to the localized wording.
+            state.status = Status::Info(t(
+                "y-sorted",
+                &[
+                    (
+                        "by",
+                        Value::str(match by {
+                            SortBy::Alphabetical => "name",
+                            SortBy::Extension => "extension",
+                            SortBy::Modified => "modified",
+                            SortBy::Size => "size",
+                        }),
+                    ),
+                    (
+                        "order",
+                        Value::str(if order.is_descending() { "desc" } else { "asc" }),
+                    ),
+                ],
             ));
             vec![state.reload_effect()]
         }
@@ -719,10 +739,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.yank_cut = false;
             state.visual_anchor = None;
             let count = paths.len();
-            state.status = Status::Info(format!(
-                "Yanked {count} item{}",
-                if count == 1 { "" } else { "s" }
-            ));
+            state.status = Status::Info(t("y-yanked", &[("n", Value::num(count as i64))]));
             vec![Effect::Yank { paths }]
         }
         Action::Cut => {
@@ -734,26 +751,25 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.yank_cut = true;
             state.visual_anchor = None;
             let count = paths.len();
-            state.status = Status::Info(format!(
-                "Cut {count} item{}",
-                if count == 1 { "" } else { "s" }
-            ));
+            state.status = Status::Info(t("y-cut", &[("n", Value::num(count as i64))]));
             Vec::new()
         }
         Action::Paste { force } => {
             if state.yank.is_empty() {
-                state.status = Status::Info("Nothing to paste".into());
+                state.status = Status::Info(t0("y-nothing-to-paste"));
                 return Vec::new();
             }
             let sources = state.yank.clone();
             let cut = state.yank_cut;
             let dst = state.cwd.clone();
             let count = sources.len();
-            state.status = Status::Info(format!(
-                "{} {count} item{} → {}",
-                if cut { "Moving" } else { "Copying" },
-                if count == 1 { "" } else { "s" },
-                dst.display()
+            state.status = Status::Info(t(
+                "y-pasting",
+                &[
+                    ("verb", Value::str(if cut { "move" } else { "copy" })),
+                    ("n", Value::num(count as i64)),
+                    ("dst", Value::str(dst.display().to_string())),
+                ],
             ));
             vec![Effect::Paste {
                 sources,
@@ -767,24 +783,27 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 return Vec::new();
             };
             let Some(parent) = entry.path.parent() else {
-                state.status = Status::Error("Root has no parent".into());
+                state.status = Status::Error(t0("y-no-parent"));
                 return Vec::new();
             };
             let trimmed = name.trim();
             if trimmed.is_empty() || trimmed.contains(std::path::MAIN_SEPARATOR) {
-                state.status = Status::Error("Invalid name".into());
+                state.status = Status::Error(t0("y-invalid-name"));
                 return Vec::new();
             }
             let from = entry.path.clone();
             let to = parent.join(trimmed);
-            state.status = Status::Info(format!("Renaming to {trimmed} …"));
+            state.status = Status::Info(t(
+                "y-renaming",
+                &[("name", Value::str(trimmed.to_string()))],
+            ));
             vec![Effect::Rename { from, to }]
         }
         Action::Create { path, is_dir } => vec![Effect::Create { path, is_dir }],
         Action::RemoveRequest { .. } => {
             // Intercepted on the UI side (confirmation dialog), there
             // `Action::Remove` is delivered afterwards.
-            state.status = Status::Info("Remove requires confirmation".into());
+            state.status = Status::Info(t0("y-remove-needs-confirm"));
             Vec::new()
         }
         Action::Remove { paths, permanently } => {
@@ -793,28 +812,29 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
             state.visual_anchor = None;
             let count = paths.len();
-            state.status = Status::Info(format!(
-                "{} {count} item{} …",
-                if permanently {
-                    "Permanently deleting"
-                } else {
-                    "Trashing"
-                },
-                if count == 1 { "" } else { "s" }
+            state.status = Status::Info(t(
+                "y-removing",
+                &[
+                    (
+                        "verb",
+                        Value::str(if permanently { "delete" } else { "trash" }),
+                    ),
+                    ("n", Value::num(count as i64)),
+                ],
             ));
             vec![Effect::Remove { paths, permanently }]
         }
         Action::VisualToggle => {
             if state.visual_active() {
                 state.visual_anchor = None;
-                state.status = Status::Info("Normal mode".into());
+                state.status = Status::Info(t0("y-normal-mode"));
             } else {
                 if state.visible_is_empty() {
-                    state.status = Status::Info("Empty directory".into());
+                    state.status = Status::Info(t0("y-empty-directory"));
                     return Vec::new();
                 }
                 state.visual_anchor = Some(state.cursor);
-                state.status = Status::Info("Visual mode".into());
+                state.status = Status::Info(t0("y-visual-mode"));
             }
             Vec::new()
         }
@@ -825,12 +845,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // next — the user clears piece by piece.
             if state.visual_active() {
                 state.visual_anchor = None;
-                state.status = Status::Info("Normal mode".into());
+                state.status = Status::Info(t0("y-normal-mode"));
                 return Vec::new();
             }
             if !state.selected.is_empty() {
                 state.selected.clear();
-                state.status = Status::Info("Selection cleared".into());
+                state.status = Status::Info(t0("y-selection-cleared"));
                 return vec![Effect::RefreshList];
             }
             if state.filter_query.take().is_some() {
@@ -840,7 +860,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 if state.cursor >= state.visible_len() {
                     state.cursor = state.visible_len().saturating_sub(1);
                 }
-                state.status = Status::Info(format!("{} entries", state.entries.len()));
+                state.status = Status::Info(t(
+                    "y-entries",
+                    &[("n", Value::num(state.entries.len() as i64))],
+                ));
                 return vec![Effect::RefreshList];
             }
             Vec::new()
@@ -860,24 +883,25 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.cursor = view_index;
                 state.find_last = Some((query.clone(), previous));
                 let name = &state.visible_entry(view_index).expect("in-bounds").name;
-                state.status = Status::Info(format!("Found: {name}"));
+                state.status = Status::Info(t("y-found", &[("name", Value::str(name.clone()))]));
             } else {
-                state.status = Status::Error(format!("Not found: {query}"));
+                state.status = Status::Error(t("y-not-found", &[("query", Value::str(query))]));
             }
             Vec::new()
         }
         Action::FindArrow { previous } => {
             let Some((last_query, _)) = state.find_last.clone() else {
-                state.status = Status::Info("No active find".into());
+                state.status = Status::Info(t0("y-no-active-find"));
                 return Vec::new();
             };
             let target = find_match(state, &last_query, state.cursor, previous);
             if let Some(view_index) = target {
                 state.cursor = view_index;
                 let name = &state.visible_entry(view_index).expect("in-bounds").name;
-                state.status = Status::Info(format!("Found: {name}"));
+                state.status = Status::Info(t("y-found", &[("name", Value::str(name.clone()))]));
             } else {
-                state.status = Status::Info(format!("No more matches for: {last_query}"));
+                state.status =
+                    Status::Info(t("y-no-more-matches", &[("query", Value::str(last_query))]));
             }
             Vec::new()
         }
@@ -891,9 +915,15 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             let visible = state.visible_len();
             let total = state.entries.len();
             state.status = if state.filter_query.is_some() {
-                Status::Info(format!("{} of {} entries (filtered)", visible, total))
+                Status::Info(t(
+                    "y-filtered",
+                    &[
+                        ("visible", Value::num(visible as i64)),
+                        ("total", Value::num(total as i64)),
+                    ],
+                ))
             } else {
-                Status::Info(format!("{} entries", total))
+                Status::Info(t("y-entries", &[("n", Value::num(total as i64))]))
             };
             Vec::new()
         }
@@ -1000,7 +1030,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::TabSwitch(idx) => {
             let new = state.tab_switch(idx);
-            state.status = Status::Info(format!("Tab {}", new + 1));
+            state.status = Status::Info(t("y-tab", &[("n", Value::num(new as i64 + 1))]));
             vec![Effect::RefreshList]
         }
         Action::TabSwitchRelative(delta) => {
@@ -1009,7 +1039,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             } else {
                 state.tab_prev()
             };
-            state.status = Status::Info(format!("Tab {}", new + 1));
+            state.status = Status::Info(t("y-tab", &[("n", Value::num(new as i64 + 1))]));
             vec![Effect::RefreshList]
         }
         Action::TabSwap(delta) => {
@@ -1089,9 +1119,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
 fn status_selected(state: &AppState) -> Status {
     let n = state.selected.len();
     match n {
-        0 => Status::Info("Selection cleared".into()),
-        1 => Status::Info("1 selected".into()),
-        _ => Status::Info(format!("{n} selected")),
+        0 => Status::Info(t0("y-selection-cleared")),
+        1 => Status::Info(t0("y-selected-one")),
+        _ => Status::Info(t("y-selected", &[("n", Value::num(n as i64))])),
     }
 }
 
@@ -1176,7 +1206,10 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
                 .unwrap_or(old_cursor);
             state.cursor = state.cursor.min(state.visible_len().saturating_sub(1));
             state.loading = false;
-            state.status = Status::Info(format!("{} entries", state.entries.len()));
+            state.status = Status::Info(t(
+                "y-entries",
+                &[("n", Value::num(state.entries.len() as i64))],
+            ));
             // zoxide learns the active directory. The caller (UI) feeds
             // `ZoxideTrack` into a background task — non-blocking.
             let track_effect = Effect::ZoxideTrack {
@@ -1195,7 +1228,13 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
         CoreEvent::DirectoryFailed { path, message } => {
             state.loading = false;
             state.pending = None;
-            state.status = Status::Error(format!("{}: {message}", path.display()));
+            state.status = Status::Error(t(
+                "y-load-error",
+                &[
+                    ("path", Value::str(path.display().to_string())),
+                    ("message", Value::str(message)),
+                ],
+            ));
             Vec::new()
         }
     }
