@@ -104,6 +104,14 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` are filtered; v1: everything
   detached; bare `shell`/`--interactive` → `$` inline prompt
   (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
+- **Key input (`yzg_config::key::from_keyval`):** the single translation
+  point from GDK keyvals to yazi keys, used by the main `handle_key`.
+  Modifier-only keyvals (Shift/Ctrl/Alt/Super/lock/level-shift keys)
+  yield `None` and are ignored: on X11 a modifier arrives as a key press
+  of its own, and treating it as a key would abort running sequences
+  (`,` + `Shift+M` broke until `is_modifier_keyval` was added). The F-key
+  range in `from_keyval` ends at `0xffe7` for a reason — beyond it lie
+  the modifier keyvals.
 - **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
   archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
   via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
@@ -194,4 +202,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 209).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 210).

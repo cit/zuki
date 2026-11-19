@@ -287,6 +287,7 @@ pub mod gdk_keyval {
     pub const BACKSPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;
     pub const RETURN: u32 = 0xff0d;
+    pub const SCROLL_LOCK: u32 = 0xff14;
     pub const ESCAPE: u32 = 0xff1b;
     pub const HOME: u32 = 0xff50;
     pub const LEFT: u32 = 0xff51;
@@ -297,9 +298,26 @@ pub mod gdk_keyval {
     pub const PAGE_DOWN: u32 = 0xff56;
     pub const END: u32 = 0xff57;
     pub const INSERT: u32 = 0xff63;
+    pub const MODE_SWITCH: u32 = 0xff7e;
+    pub const NUM_LOCK: u32 = 0xff7f;
     pub const DELETE: u32 = 0xffff;
+    pub const ISO_LEVEL3_SHIFT: u32 = 0xfe03;
+    pub const ISO_LEVEL5_SHIFT: u32 = 0xfe11;
     pub const ISO_LEFT_TAB: u32 = 0xfe20;
     pub const F1: u32 = 0xffbe;
+    pub const SHIFT_L: u32 = 0xffe1;
+    pub const SHIFT_R: u32 = 0xffe2;
+    pub const CONTROL_L: u32 = 0xffe3;
+    pub const CONTROL_R: u32 = 0xffe4;
+    pub const CAPS_LOCK: u32 = 0xffe5;
+    pub const META_L: u32 = 0xffe7;
+    pub const META_R: u32 = 0xffe8;
+    pub const ALT_L: u32 = 0xffe9;
+    pub const ALT_R: u32 = 0xffea;
+    pub const SUPER_L: u32 = 0xffeb;
+    pub const SUPER_R: u32 = 0xffec;
+    pub const HYPER_L: u32 = 0xffed;
+    pub const HYPER_R: u32 = 0xffee;
     pub const UNICODE_PREFIX: u32 = 0x0100_0000;
 }
 
@@ -333,11 +351,47 @@ pub fn to_keyval(event: KeyEvent) -> u32 {
     }
 }
 
+/// Whether `keyval` is a modifier key (Shift, Ctrl, Alt, Super, lock
+/// keys, …). On X11 a modifier arrives as a key press of its own, but
+/// it carries no content; treating it as a key would abort running
+/// sequences (for example the `,` prefix of the `,M` sort binding).
+pub fn is_modifier_keyval(keyval: u32) -> bool {
+    matches!(
+        keyval,
+        // Shift and Ctrl
+        gdk_keyval::SHIFT_L
+            | gdk_keyval::SHIFT_R
+            | gdk_keyval::CONTROL_L
+            | gdk_keyval::CONTROL_R
+        // Alt, AltGr and other level shifts
+            | gdk_keyval::ALT_L
+            | gdk_keyval::ALT_R
+            | gdk_keyval::ISO_LEVEL3_SHIFT
+            | gdk_keyval::ISO_LEVEL5_SHIFT
+            | gdk_keyval::MODE_SWITCH
+        // Meta, Super and Hyper
+            | gdk_keyval::META_L
+            | gdk_keyval::META_R
+            | gdk_keyval::SUPER_L
+            | gdk_keyval::SUPER_R
+            | gdk_keyval::HYPER_L
+            | gdk_keyval::HYPER_R
+        // Lock keys
+            | gdk_keyval::CAPS_LOCK
+            | gdk_keyval::NUM_LOCK
+            | gdk_keyval::SCROLL_LOCK
+    )
+}
+
 /// Converts a GDK keyval plus modifiers into a canonical Yazi key.
 ///
 /// Handles the X11/Wayland quirk that Shift+Tab arrives as
-/// `ISO_Left_Tab`. Non-mappable keyvals yield `None`.
+/// `ISO_Left_Tab`. Modifier-only keyvals and other non-mappable keyvals
+/// yield `None`.
 pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
+    if is_modifier_keyval(keyval) {
+        return None;
+    }
     let mut mods = mods;
     let key = match keyval {
         gdk_keyval::ISO_LEFT_TAB => {
@@ -455,5 +509,42 @@ mod tests {
         let ev = KeyEvent::new(Key::Tab, Modifiers::SHIFT);
         assert_eq!(ev.key, Key::Tab);
         assert!(ev.mods.contains(Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn modifier_keyvals_are_not_keys() {
+        // X11 sends a lone modifier press as a key press with the
+        // modifier's own keyval; none of them may become a key.
+        for keyval in [
+            gdk_keyval::SHIFT_L,
+            gdk_keyval::SHIFT_R,
+            gdk_keyval::CONTROL_L,
+            gdk_keyval::CONTROL_R,
+            gdk_keyval::ALT_L,
+            gdk_keyval::ALT_R,
+            gdk_keyval::META_L,
+            gdk_keyval::META_R,
+            gdk_keyval::SUPER_L,
+            gdk_keyval::SUPER_R,
+            gdk_keyval::HYPER_L,
+            gdk_keyval::HYPER_R,
+            gdk_keyval::CAPS_LOCK,
+            gdk_keyval::NUM_LOCK,
+            gdk_keyval::SCROLL_LOCK,
+            gdk_keyval::MODE_SWITCH,
+            gdk_keyval::ISO_LEVEL3_SHIFT,
+            gdk_keyval::ISO_LEVEL5_SHIFT,
+        ] {
+            assert!(is_modifier_keyval(keyval), "{keyval:#x}");
+            assert_eq!(from_keyval(keyval, Modifiers::empty()), None, "{keyval:#x}");
+        }
+        // The keys around the modifier range are unaffected.
+        assert!(!is_modifier_keyval(gdk_keyval::F1));
+        assert!(!is_modifier_keyval(gdk_keyval::ISO_LEFT_TAB));
+        assert_eq!(
+            from_keyval(gdk_keyval::F1, Modifiers::empty()).unwrap().key,
+            Key::F(1)
+        );
+        assert!(from_keyval(0x6d, Modifiers::empty()).is_some());
     }
 }
