@@ -424,7 +424,7 @@ mod tests {
         fs::write(&f, "0123456789").unwrap();
 
         // Single entry: plural is clean.
-        let rows = common_rows(&[f.clone()]);
+        let rows = common_rows(std::slice::from_ref(&f));
         let map: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert!(map.contains(&("Entries", "1 entry")), "{map:?}");
         assert!(map.contains(&("Of which", "1 file")), "{map:?}");

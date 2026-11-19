@@ -10,7 +10,7 @@ making changes.
 ```bash
 cargo build              # dev binary
 cargo test --workspace   # ~210 tests are the gate
-cargo clippy --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ./target/debug/yzg --path /irgendwo
 
 # UI smoke test (xvfb-run; LC_ALL pins the English strings):

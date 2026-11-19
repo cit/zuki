@@ -162,7 +162,6 @@ impl Drop for JumpWalker {
 mod tests {
     use super::*;
     use std::fs::{create_dir_all, write};
-    use std::sync::mpsc::RecvTimeoutError;
     use std::time::{Duration, Instant};
 
     fn make_tree() -> PathBuf {
