@@ -31,6 +31,7 @@ use yzg_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
 
 use crate::UiOptions;
 use crate::bottom_menu::BottomMenu;
+use crate::icons::{icon_for, icon_names};
 use crate::inline_prompt::{InlinePrompt, PromptKind};
 use crate::tasks_overlay::{TaskRow, TasksOverlay};
 
@@ -469,7 +470,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             row.remove_css_class("yzg-selected");
         }
         if let Some(icon) = icon {
-            icon.set_icon_name(Some(icon_for(&entry)));
+            icon.set_from_gicon(&icon_for(&entry));
         }
         if let Some(name) = name {
             name.set_text(&entry.name);
@@ -557,7 +558,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             .and_then(|widget| widget.downcast::<gtk::Label>().ok());
 
         if let Some(icon) = icon {
-            icon.set_icon_name(Some(icon_for(&entry)));
+            icon.set_from_gicon(&icon_for(&entry));
         }
         if let Some(name) = name {
             name.set_text(&entry.name);
@@ -1567,6 +1568,13 @@ impl Controller {
         } else {
             sel_names.join("+")
         };
+        // Icon preference list of the cursor entry (most specific first);
+        // which one is drawn depends on the icon theme.
+        let cursor_icon = self
+            .state
+            .current()
+            .map(|entry| icon_names(entry).join(","))
+            .unwrap_or_else(|| "<none>".into());
         let preview_title = self.preview_title.text();
         let preview_subtitle = self.preview_subtitle.text();
         let preview_bytes = self.preview_buffer.char_count();
@@ -1610,7 +1618,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1659,6 +1667,7 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            cursor_icon,
         );
     }
 
@@ -5414,16 +5423,6 @@ fn mods_from_gdk(state: gdk::ModifierType) -> Modifiers {
         mods |= Modifiers::SUPER;
     }
     mods
-}
-
-fn icon_for(entry: &FileEntry) -> &'static str {
-    if entry.is_dir() {
-        "folder-symbolic"
-    } else if entry.kind == yzg_core::EntryKind::Symlink {
-        "emblem-symbolic-link-symbolic"
-    } else {
-        "text-x-generic-symbolic"
-    }
 }
 
 fn file_entry(entry: FsEntry) -> FileEntry {
