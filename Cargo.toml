@@ -41,7 +41,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Yazi als native GTK4-Anwendung"
+description = "Yazi as a native GTK4 application"
 publish = false
 
 [[bin]]

@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "zoxide-Integration für yzg: query/parsing/auto-add"
+description = "zoxide integration for yzg: query/parsing/auto-add"
 
 [dependencies]

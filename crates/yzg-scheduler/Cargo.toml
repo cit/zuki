@@ -4,4 +4,4 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Reservierte Worker-Lanes, Prioritäten und kooperativer Abbruch"
+description = "Reserved worker lanes, priorities and cooperative cancellation"

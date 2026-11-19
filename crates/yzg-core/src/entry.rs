@@ -1,4 +1,4 @@
-//! Dateieintrag als reine Datenstruktur (ohne I/O).
+//! File entry as a plain data structure (no I/O).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -36,14 +36,14 @@ pub struct FileEntry {
     pub kind: EntryKind,
     pub size: u64,
     pub modified: Option<SystemTime>,
-    /// UI-Projektion: ob dieser Eintrag aktuell in `AppState::selected`
-    /// steht. Wird beim Store-Aufbau gesetzt; der Kern-State bleibt die
-    /// `BTreeSet<entries_idx>`. Default: false.
+    /// UI projection: whether this entry is currently in
+    /// `AppState::selected`. Set when the store is built; the core state
+    /// remains the `BTreeSet<entries_idx>`. Default: false.
     pub selected: bool,
 }
 
 impl FileEntry {
-    /// Konstruktor ohne UI-Flags; `selected` ist defaultaus `false`.
+    /// Constructor without UI flags; `selected` defaults to `false`.
     pub fn bare(
         name: String,
         path: PathBuf,

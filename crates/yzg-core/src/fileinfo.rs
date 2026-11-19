@@ -46,9 +46,9 @@ pub fn format_mode(mode: u32, kind: EntryKind) -> String {
             (true, false) => out.push('x'),
             (false, true) => {
                 let ch = match shift {
-                    6 => 'S', // suid ohne x
-                    3 => 'S', // sgid ohne x
-                    _ => 'T', // sticky ohne x
+                    6 => 'S', // suid without x
+                    3 => 'S', // sgid without x
+                    _ => 'T', // sticky without x
                 };
                 out.push(ch);
             }
