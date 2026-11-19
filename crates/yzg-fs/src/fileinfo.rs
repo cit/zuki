@@ -12,9 +12,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use yzg_core::EntryKind;
 use yzg_core::fileinfo::{format_mode, format_unix_time};
 use yzg_core::i18n::{Value, t, t0};
-use yzg_core::EntryKind;
 
 use crate::{OpError, format_size};
 
@@ -59,7 +59,9 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
         ),
     ));
 
-    if kind == EntryKind::Symlink && let Ok(target) = fs::read_link(path) {
+    if kind == EntryKind::Symlink
+        && let Ok(target) = fs::read_link(path)
+    {
         rows.push((t0("y-fi-link-target"), target.display().to_string()));
         // Does the target exist? (dangling → note). Resolve relative
         // targets relative to the directory of the link.
@@ -94,7 +96,9 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
         EntryKind::Directory => {
             // No "size" for directories — the metadata size is
             // filesystem-dependent and meaningless.
-            let count = fs::read_dir(path).map(|rd| rd.count()).unwrap_or(usize::MAX);
+            let count = fs::read_dir(path)
+                .map(|rd| rd.count())
+                .unwrap_or(usize::MAX);
             rows.push((
                 t0("y-fi-entries"),
                 if count == usize::MAX {
@@ -346,7 +350,11 @@ mod tests {
 
         let info = query(&dir.join("link"), "link").unwrap();
         let target = info.rows.iter().find(|(k, _)| k == "Link target");
-        assert!(target.is_some(), "symlink must show target: {:?}", info.rows);
+        assert!(
+            target.is_some(),
+            "symlink must show target: {:?}",
+            info.rows
+        );
         let mode = info.rows.iter().find(|(k, _)| k == "Mode").unwrap();
         assert!(mode.1.starts_with('l'), "symlink mode: {}", mode.1);
         let _ = fs::remove_dir_all(&dir);
@@ -360,8 +368,15 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("missing"), dir.join("dangle")).unwrap();
 
         let info = query(&dir.join("dangle"), "dangle").unwrap();
-        let dangling = info.rows.iter().any(|(k, v)| k == "Target" && v.contains("dangling"));
-        assert!(dangling, "dangling target must be reported: {:?}", info.rows);
+        let dangling = info
+            .rows
+            .iter()
+            .any(|(k, v)| k == "Target" && v.contains("dangling"));
+        assert!(
+            dangling,
+            "dangling target must be reported: {:?}",
+            info.rows
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -416,8 +431,7 @@ mod tests {
 
     #[test]
     fn common_rows_handles_single_and_missing() {
-        let dir =
-            std::env::temp_dir().join(format!("yzg-fs-fi-common1-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yzg-fs-fi-common1-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let f = dir.join("only.bin");

@@ -21,9 +21,9 @@ use crate::OpError;
 pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathBuf, OpError> {
     if sources.is_empty() {
         return Err(OpError::Io(std::io::Error::new(
-        std::io::ErrorKind::InvalidInput,
-        "no sources to compress",
-    )));
+            std::io::ErrorKind::InvalidInput,
+            "no sources to compress",
+        )));
     }
     let name = archive
         .file_name()
@@ -60,9 +60,7 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
             if sources.len() != 1 {
                 return Err(OpError::Io(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!(
-                        "{name}: only a single file can be {name}"
-                    ),
+                    format!("{name}: only a single file can be {name}"),
                 )));
             }
             let src = &sources[0];
@@ -155,7 +153,10 @@ fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> 
         let only = &entries[0];
         let is_dir = only.is_dir();
         let target = unique_path_with_kind(
-            &dst.join(only.file_name().ok_or_else(|| OpError::MissingName(only.clone()))?),
+            &dst.join(
+                only.file_name()
+                    .ok_or_else(|| OpError::MissingName(only.clone()))?,
+            ),
             is_dir,
         );
         fs::rename(only, &target)?;
@@ -171,10 +172,7 @@ fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> 
 }
 
 fn is_plain_tar(name: &str) -> bool {
-    matches!(
-        ArchiveKind::detect(name),
-        ArchiveKind::Tar
-    )
+    matches!(ArchiveKind::detect(name), ArchiveKind::Tar)
 }
 
 /// Extracts `src` into `into` (without tidy) with tool fallback.
@@ -272,7 +270,10 @@ pub(crate) fn compress_single_file_command(
         _ => return Err(OpError::NotSingleFileFormat(archive_name.to_string())),
     };
     let _ = archive_name;
-    Ok((program.to_string(), vec!["-c".to_string(), source_name.to_string()]))
+    Ok((
+        program.to_string(),
+        vec!["-c".to_string(), source_name.to_string()],
+    ))
 }
 
 /// Primary tool for extract.
@@ -286,17 +287,24 @@ pub(crate) fn primary_extract_command(src: &Path, into: &Path) -> (String, Vec<S
     let i = into.to_string_lossy().into_owned();
     match kind {
         ArchiveKind::Zip => ("unzip".into(), vec!["-q".into(), s, "-d".into(), i]),
-        ArchiveKind::SevenZip | ArchiveKind::Rar => {
-            ("7z".into(), vec!["x".into(), "-y".into(), "-o".into(), i, s])
-        }
-        _ => ("tar".into(), vec!["-x".into(), "-f".into(), s, "-C".into(), i]),
+        ArchiveKind::SevenZip | ArchiveKind::Rar => (
+            "7z".into(),
+            vec!["x".into(), "-y".into(), "-o".into(), i, s],
+        ),
+        _ => (
+            "tar".into(),
+            vec!["-x".into(), "-f".into(), s, "-C".into(), i],
+        ),
     }
 }
 
 fn sevenzip_extract_command(src: &Path, into: &Path) -> (String, Vec<String>) {
     let s = src.to_string_lossy().into_owned();
     let i = into.to_string_lossy().into_owned();
-    ("7z".into(), vec!["x".into(), "-y".into(), "-o".into(), i, s])
+    (
+        "7z".into(),
+        vec!["x".into(), "-y".into(), "-o".into(), i, s],
+    )
 }
 
 fn decompress_command(kind: ArchiveKind, src: &Path) -> (String, Vec<String>) {
@@ -445,11 +453,9 @@ mod tests {
             compress_many_command(&["a".into()], "out.tar.gz", ArchiveKind::TarGz).unwrap();
         assert_eq!(p, "tar");
         assert_eq!(a, ["-c", "-z", "-f", "out.tar.gz", "a"]);
-        let (_, a) =
-            compress_many_command(&["a".into()], "out.txz", ArchiveKind::TarXz).unwrap();
+        let (_, a) = compress_many_command(&["a".into()], "out.txz", ArchiveKind::TarXz).unwrap();
         assert_eq!(a, ["-c", "-J", "-f", "out.txz", "a"]);
-        let (_, a) =
-            compress_many_command(&["a".into()], "out.tar", ArchiveKind::Tar).unwrap();
+        let (_, a) = compress_many_command(&["a".into()], "out.tar", ArchiveKind::Tar).unwrap();
         assert_eq!(a, ["-c", "-f", "out.tar", "a"]);
         let (_, a) =
             compress_many_command(&["a".into()], "out.tar.zst", ArchiveKind::TarZst).unwrap();
@@ -458,8 +464,7 @@ mod tests {
 
     #[test]
     fn compress_many_command_7z() {
-        let (p, a) =
-            compress_many_command(&["a".into()], "out.7z", ArchiveKind::SevenZip).unwrap();
+        let (p, a) = compress_many_command(&["a".into()], "out.7z", ArchiveKind::SevenZip).unwrap();
         assert_eq!(p, "7z");
         assert_eq!(a, ["a", "-t7z", "out.7z", "a"]);
     }
@@ -517,10 +522,7 @@ mod tests {
         assert_eq!(unique_path_with_kind(&dir.join("a"), true), dir.join("a"));
         let _ = fs::remove_file(dir.join("a"));
         fs::create_dir(dir.join("a")).unwrap();
-        assert_eq!(
-            unique_path_with_kind(&dir.join("a"), true),
-            dir.join("a-1")
-        );
+        assert_eq!(unique_path_with_kind(&dir.join("a"), true), dir.join("a-1"));
         let _ = fs::remove_dir_all(&dir);
     }
 

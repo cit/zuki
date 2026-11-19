@@ -12,9 +12,7 @@ pub mod i18n;
 pub mod state;
 
 pub use action::{Action, Effect, actions_from_binding};
-pub use archive::{
-    ArchiveKind, default_compress_name, ensure_archive_ext, trim_archive_ext,
-};
+pub use archive::{ArchiveKind, default_compress_name, ensure_archive_ext, trim_archive_ext};
 pub use entry::{EntryKind, FileEntry};
 pub use state::{
     AppState, CoreEvent, NavigationKind, SortBy, SortOrder, Status, apply_event, reduce,

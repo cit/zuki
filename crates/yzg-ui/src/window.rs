@@ -96,8 +96,8 @@ enum WorkerMsg {
         task_id: u64,
     },
     /// File info (from the FileOps lane) is ready. `paths` must match
-/// the open dialog (it may have been closed in the meantime
-/// if the user moved on quickly).
+    /// the open dialog (it may have been closed in the meantime
+    /// if the user moved on quickly).
     FileInfo {
         paths: Vec<PathBuf>,
         rows: Result<Vec<(String, String)>, String>,
@@ -351,10 +351,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         let click = gtk::GestureClick::new();
         click.set_button(1); // linke Maustaste
         click.connect_pressed(move |gesture, _n_press, _x, _y| {
-            let Some(row) = gesture
-                .widget()
-                .and_then(|w| w.downcast::<gtk::Box>().ok())
-            else {
+            let Some(row) = gesture.widget().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
                 return;
             };
             // Controller weak from qdata: the Rc object itself is put
@@ -362,13 +359,17 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             // no update.
             let weak = unsafe { row.data::<Weak<RefCell<Controller>>>(ROW_CLICK_CONTROLLER_KEY) }
                 .map(|w| unsafe { (*w.as_ref()).clone() });
-            let Some(weak) = weak else { return; };
+            let Some(weak) = weak else {
+                return;
+            };
             // Read qdata from connect_bind. Safety: we set the u32
             // ourselves in connect_bind — type consistent, key unique,
             // no aliasing problems (immutable snapshot).
-            let pos = unsafe { row.data::<u32>(ROW_POS_KEY) }
-                .map(|p| unsafe { *p.as_ref() } as usize);
-            let Some(pos) = pos else { return; };
+            let pos =
+                unsafe { row.data::<u32>(ROW_POS_KEY) }.map(|p| unsafe { *p.as_ref() } as usize);
+            let Some(pos) = pos else {
+                return;
+            };
             let Some(ctl_lock) = weak.upgrade() else {
                 return;
             };
@@ -395,7 +396,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     break;
                 }
             }
-            let Some(page_idx) = page_idx else { return; };
+            let Some(page_idx) = page_idx else {
+                return;
+            };
             if page_idx != ctl.active_page {
                 return;
             }
@@ -877,7 +880,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             //   3) No marks + no mouse press → keyboard cursor
             let press_pos = ctl.drag_press_pos.take(); // verbrauchen
             let paths: Vec<std::path::PathBuf> = if !ctl.state.selected.is_empty() {
-                ctl.state.selected.iter()
+                ctl.state
+                    .selected
+                    .iter()
                     .filter_map(|&idx| ctl.state.entries.get(idx))
                     .map(|e| e.path.clone())
                     .collect()
@@ -913,24 +918,27 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         // usual content type when GNOME apps drag files. As soon as
         // something else (plain string URIs) arrives, the value
         // extract fails — we simply let the drop fail then.
-        let drop_target = gtk::DropTarget::new(
-            gdk::FileList::static_type(),
-            gdk::DragAction::COPY,
-        );
+        let drop_target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         let controller_weak = Rc::downgrade(&controller);
         drop_target.connect_drop(move |_t, value, _x, _y| {
             let Ok(file_list) = value.get::<gdk::FileList>() else {
                 return false;
             };
-            let Some(ctl_lock) = controller_weak.upgrade() else { return false };
+            let Some(ctl_lock) = controller_weak.upgrade() else {
+                return false;
+            };
             let cwd = {
-                let Ok(ctl) = ctl_lock.try_borrow() else { return false };
+                let Ok(ctl) = ctl_lock.try_borrow() else {
+                    return false;
+                };
                 ctl.state.cwd.clone()
             };
             let mut copied_any = false;
             for file in file_list.files() {
                 let Some(src) = file.path() else { continue };
-                let Some(name) = src.file_name() else { continue };
+                let Some(name) = src.file_name() else {
+                    continue;
+                };
                 let dst = cwd.join(name);
                 // Same file / already exists → skip without
                 // a wall of errors (Yazi behavior would confirm, we
@@ -957,9 +965,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 copied_any = true;
             }
-            if copied_any
-                && let Ok(mut ctl) = ctl_lock.try_borrow_mut()
-            {
+            if copied_any && let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
                 // Reload the current directory — the copy changed it.
                 // Not via Action::Navigate, otherwise
                 // we would write into the history.
@@ -973,7 +979,6 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         // we trust GTK's default highlight.
         page.view.add_controller(drop_target);
     }
-
 
     // Wire the find prompt signals once. Background: `open()` resets
     // the entry text, which synchronously fires `changed` — if we installed
@@ -1327,9 +1332,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let dialog_open = controller_lock
                 .try_borrow()
                 .map(|c| {
-                    c.open_dialogs > 0
-                        && c.active_search.is_none()
-                        && c.active_fileinfo.is_none()
+                    c.open_dialogs > 0 && c.active_search.is_none() && c.active_fileinfo.is_none()
                 })
                 .unwrap_or(false);
             if dialog_open
@@ -2301,7 +2304,8 @@ impl Controller {
                 // `ca`: archive-name prompt prefilled with the cursor name
                 // without extension (preselected → overwrite).
                 self.inline_prompt_kind = PromptKind::Compress;
-                self.inline_prompt.open_with_initial(PromptKind::Compress, &default_name);
+                self.inline_prompt
+                    .open_with_initial(PromptKind::Compress, &default_name);
             }
             Effect::Compress {
                 sources,
@@ -2687,10 +2691,7 @@ impl Controller {
         rows_box.set_margin_start(12);
         rows_box.set_margin_end(12);
         // Placeholder until the worker reply arrives.
-        let loading_label = gtk::Label::builder()
-            .label("…")
-            .xalign(0.0)
-            .build();
+        let loading_label = gtk::Label::builder().label("…").xalign(0.0).build();
         rows_box.append(&loading_label);
         let scroller = gtk::ScrolledWindow::builder()
             .hexpand(true)
@@ -2730,41 +2731,42 @@ impl Controller {
         let tx = self.tx.clone();
         let paths_worker = paths.clone();
         let single = paths_worker.len() == 1;
-        self.scheduler.submit(Lane::FileOps, Priority::User, move |token| {
-            let rows = if single {
-                let path = &paths_worker[0];
-                let display_name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                let mut rows = yzg_fs::fileinfo::query(path, &display_name)
-                    .map(|r| r.rows)
-                    .map_err(|e| e.to_string());
-                // Insert the MIME in second position (after Type) — only
-                // if the query succeeded and a type was determined.
-                if let Ok(row_list) = &mut rows
-                    && let Some(mime) = Self::mime_type_of(path)
-                {
-                    // The row labels are translated, so look the type
-                    // row up by its translated label.
-                    let type_label = t0("y-fi-type");
-                    let pos = row_list
-                        .iter()
-                        .position(|(k, _)| *k == type_label)
-                        .map(|p| p + 1)
-                        .unwrap_or(0);
-                    row_list.insert(pos, (t0("y-mime"), mime));
-                }
-                rows
-            } else {
-                Ok(yzg_fs::fileinfo::common_rows(&paths_worker))
-            };
-            let _ = tx.send(WorkerMsg::FileInfo {
-                paths: paths_worker,
-                rows,
+        self.scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let rows = if single {
+                    let path = &paths_worker[0];
+                    let display_name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    let mut rows = yzg_fs::fileinfo::query(path, &display_name)
+                        .map(|r| r.rows)
+                        .map_err(|e| e.to_string());
+                    // Insert the MIME in second position (after Type) — only
+                    // if the query succeeded and a type was determined.
+                    if let Ok(row_list) = &mut rows
+                        && let Some(mime) = Self::mime_type_of(path)
+                    {
+                        // The row labels are translated, so look the type
+                        // row up by its translated label.
+                        let type_label = t0("y-fi-type");
+                        let pos = row_list
+                            .iter()
+                            .position(|(k, _)| *k == type_label)
+                            .map(|p| p + 1)
+                            .unwrap_or(0);
+                        row_list.insert(pos, (t0("y-mime"), mime));
+                    }
+                    rows
+                } else {
+                    Ok(yzg_fs::fileinfo::common_rows(&paths_worker))
+                };
+                let _ = tx.send(WorkerMsg::FileInfo {
+                    paths: paths_worker,
+                    rows,
+                });
+                !token.is_cancelled()
             });
-            !token.is_cancelled()
-        });
 
         self.open_dialogs += 1;
         let myself_guard = self.myself_weak();
@@ -4716,26 +4718,21 @@ impl Controller {
                 let gen_now = self.watch_generation;
                 let myself = self.myself_weak();
                 let cwd_clone = self.state.cwd.clone();
-                glib::timeout_add_local_once(
-                    Duration::from_millis(150),
-                    move || {
-                        let Some(ctl_lock) = myself.upgrade() else {
-                            return;
-                        };
-                        let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
-                            return;
-                        };
-                        if ctl.watch_generation == gen_now
-                            && ctl.state.cwd == cwd_clone
-                        {
-                            // In-place reload: no page flip, so the
-                            // ScrolledWindow viewport (scroll offset) and
-                            // the cursor position stay stable.
-                            ctl.pending_reload_in_place = true;
-                            ctl.load_directory(cwd_clone);
-                        }
-                    },
-                );
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    let Some(ctl_lock) = myself.upgrade() else {
+                        return;
+                    };
+                    let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                        return;
+                    };
+                    if ctl.watch_generation == gen_now && ctl.state.cwd == cwd_clone {
+                        // In-place reload: no page flip, so the
+                        // ScrolledWindow viewport (scroll offset) and
+                        // the cursor position stay stable.
+                        ctl.pending_reload_in_place = true;
+                        ctl.load_directory(cwd_clone);
+                    }
+                });
             }
             WorkerMsg::TaskProgress {
                 task_id,
@@ -5191,8 +5188,10 @@ impl Controller {
         selected: &[PathBuf],
         current: Option<&Path>,
     ) {
-        let selected_quoted: Vec<String> =
-            selected.iter().map(|p| shell_quote(p.to_string_lossy().as_ref())).collect();
+        let selected_quoted: Vec<String> = selected
+            .iter()
+            .map(|p| shell_quote(p.to_string_lossy().as_ref()))
+            .collect();
         let current_quoted = current.map(|p| shell_quote(p.to_string_lossy().as_ref()));
         let child = std::process::Command::new("sh")
             .arg("-c")
@@ -5329,7 +5328,8 @@ fn build_list_page(factory: &gtk::SignalListItemFactory, tag: &'static str) -> L
     }
 }
 
-fn open_with_default(path: &std::path::Path) -> Result<(), String> {    let file = gio::File::for_path(path);
+fn open_with_default(path: &std::path::Path) -> Result<(), String> {
+    let file = gio::File::for_path(path);
     gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>)
         .map_err(|error| error.to_string())
 }

@@ -26,7 +26,11 @@ pub fn format_mode(mode: u32, kind: EntryKind) -> String {
         EntryKind::Other => '?',
     };
     // Symlink metadata carries the permissions of the link (0o777), not of the target.
-    let perm = if kind == EntryKind::Symlink { 0o777 } else { mode & 0o7777 };
+    let perm = if kind == EntryKind::Symlink {
+        0o777
+    } else {
+        mode & 0o7777
+    };
 
     let mut out = String::with_capacity(10);
     out.push(first);
@@ -34,7 +38,11 @@ pub fn format_mode(mode: u32, kind: EntryKind) -> String {
     // are shown like `ls -l` at the X position: lowercase if x
     // is set, otherwise uppercase.
     let special_bits = [mode & 0o4000 != 0, mode & 0o2000 != 0, mode & 0o1000 != 0];
-    for (shift, special_set) in [(6, special_bits[0]), (3, special_bits[1]), (0, special_bits[2])] {
+    for (shift, special_set) in [
+        (6, special_bits[0]),
+        (3, special_bits[1]),
+        (0, special_bits[2]),
+    ] {
         let p = (perm >> shift) & 0o7;
         out.push(if p & 0o4 != 0 { 'r' } else { '-' });
         out.push(if p & 0o2 != 0 { 'w' } else { '-' });
@@ -89,10 +97,7 @@ mod tests {
     fn formats_directory_and_symlink_mode() {
         assert_eq!(format_mode(0o755, EntryKind::Directory), "drwxr-xr-x");
         // Symlink: the target's permissions are irrelevant, 0o777 is shown.
-        assert_eq!(
-            format_mode(0o644, EntryKind::Symlink),
-            "lrwxrwxrwx"
-        );
+        assert_eq!(format_mode(0o644, EntryKind::Symlink), "lrwxrwxrwx");
         assert_eq!(format_mode(0o600, EntryKind::Other), "?rw-------");
     }
 
@@ -114,10 +119,7 @@ mod tests {
             "sticky (e.g. /tmp)"
         );
         // Suid without x → uppercase `S`.
-        assert_eq!(
-            format_mode(0o4644, EntryKind::File),
-            "-rwSr--r--"
-        );
+        assert_eq!(format_mode(0o4644, EntryKind::File), "-rwSr--r--");
     }
 
     #[test]
@@ -128,18 +130,12 @@ mod tests {
             "2020-01-01 00:00:00"
         );
         // Leap day.
-        assert_eq!(
-            format_unix_time_at(951_782_400, utc),
-            "2000-02-29 00:00:00"
-        );
+        assert_eq!(format_unix_time_at(951_782_400, utc), "2000-02-29 00:00:00");
         // Before the epoch.
         assert_eq!(format_unix_time_at(-1, utc), "1969-12-31 23:59:59");
         // Timezone offset +2h.
         assert_eq!(
-            format_unix_time_at(
-                1_577_836_800,
-                UtcOffset::from_hms(2, 0, 0).unwrap()
-            ),
+            format_unix_time_at(1_577_836_800, UtcOffset::from_hms(2, 0, 0).unwrap()),
             "2020-01-01 02:00:00"
         );
     }
