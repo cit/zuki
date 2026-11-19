@@ -16,10 +16,11 @@ use libadwaita::prelude::*;
 use yzg_config::{
     Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval, to_keyval,
 };
+use yzg_core::ensure_archive_ext;
+use yzg_core::i18n::{Value, t, t0};
 use yzg_core::{
     Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, reduce,
 };
-use yzg_core::ensure_archive_ext;
 use yzg_fs::archive::{compress, extract};
 use yzg_fs::{
     FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
@@ -267,19 +268,19 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let header = adw::HeaderBar::new();
     let back_button = gtk::Button::builder()
         .icon_name("go-previous-symbolic")
-        .tooltip_text("Back (H)")
+        .tooltip_text(t0("y-tooltip-back"))
         .build();
     let forward_button = gtk::Button::builder()
         .icon_name("go-next-symbolic")
-        .tooltip_text("Forward (L)")
+        .tooltip_text(t0("y-tooltip-forward"))
         .build();
     let reload_button = gtk::Button::builder()
         .icon_name("view-refresh-symbolic")
-        .tooltip_text("Reload")
+        .tooltip_text(t0("y-tooltip-reload"))
         .build();
     let hidden_button = gtk::Button::builder()
         .icon_name("view-reveal-symbolic")
-        .tooltip_text("Toggle hidden files (.)")
+        .tooltip_text(t0("y-tooltip-hidden"))
         .build();
     // Header bar contents: left Back/Forward, middle tab strip + path,
     // right Reload/Hidden. We build the tab strip as a horizontal row
@@ -472,7 +473,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         }
         if let Some(detail) = detail {
             detail.set_text(&if entry.is_dir() {
-                "folder".to_string()
+                t0("y-folder")
             } else {
                 format_size(entry.size)
             });
@@ -563,7 +564,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let parent_view = gtk::ListView::new(Some(parent_selection.clone()), Some(parent_factory));
     parent_view.add_css_class("navigation-sidebar");
     parent_view.add_css_class("miller-parent");
-    parent_view.set_tooltip_text(Some("Parent directory — click to jump"));
+    parent_view.set_tooltip_text(Some(&t0("y-tooltip-parent")));
     let parent_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
@@ -939,9 +940,17 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 if let Err(err) = std::fs::copy(&src, &dst) {
                     if let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
-                        ctl.set_status(format!(
-                            "copy {}: {err}",
-                            src.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+                        ctl.set_status(t(
+                            "y-dnd-copy-error",
+                            &[
+                                (
+                                    "name",
+                                    Value::str(
+                                        src.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                                    ),
+                                ),
+                                ("error", Value::str(err.to_string())),
+                            ],
                         ));
                     }
                     continue;
@@ -1076,14 +1085,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             match kind {
                 PromptKind::FindForward | PromptKind::FindPrevious => {
                     this.state.find_last = None;
-                    this.set_status("Find cancelled");
+                    this.set_status(t0("y-find-cancelled"));
                 }
                 PromptKind::Filter => {
                     // Filter cancel: restore the full list.
                     this.dispatch_noteless(Action::Filter { query: None });
                     this.refresh_list();
                     this.request_preview();
-                    this.set_status("Filter cleared");
+                    this.set_status(t0("y-filter-cleared"));
                 }
                 // Rename cancel: commit nothing, just close.
                 PromptKind::TabRename => {}
@@ -1442,13 +1451,13 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     match kind {
                         PromptKind::FindForward | PromptKind::FindPrevious => {
                             ctl.state.find_last = None;
-                            ctl.set_status("Find cancelled");
+                            ctl.set_status(t0("y-find-cancelled"));
                         }
                         PromptKind::Filter => {
                             ctl.dispatch_noteless(Action::Filter { query: None });
                             ctl.refresh_list();
                             ctl.request_preview();
-                            ctl.set_status("Filter cleared");
+                            ctl.set_status(t0("y-filter-cleared"));
                         }
                         // Rename cancel in smoke: commit nothing.
                         PromptKind::TabRename => {}
@@ -1709,7 +1718,7 @@ impl Controller {
                 };
                 if let Some(label) = cancelled_label {
                     self.render_tasks();
-                    self.set_status(format!("Cancelled: {label}"));
+                    self.set_status(t("y-cancelled", &[("label", Value::str(label))]));
                 }
                 true
             }
@@ -1746,7 +1755,7 @@ impl Controller {
         // binding kicks in. Without a running sequence, Esc stays yazi `escape`.
         if event.key == Key::Esc && !self.pending_keys.is_empty() {
             self.cancel_sequence();
-            self.set_status("Sequence cancelled");
+            self.set_status(t0("y-sequence-cancelled"));
             return true;
         }
 
@@ -1788,7 +1797,10 @@ impl Controller {
                 // Fallback: the core does not know the Yazi action, but we can
                 // catch it on the UI side (a/r prompts etc.).
                 if !self.run_ui_fallback(&binding) {
-                    self.set_status(format!("Not implemented: {}", binding.action_string()));
+                    self.set_status(t(
+                        "y-not-implemented",
+                        &[("action", Value::str(binding.action_string()))],
+                    ));
                 }
             }
             for action in actions {
@@ -1810,7 +1822,7 @@ impl Controller {
 
         let chord = format_chord(&self.pending_keys);
         self.cancel_sequence();
-        self.set_status(format!("No binding for {chord}"));
+        self.set_status(t("y-no-binding", &[("chord", Value::str(chord))]));
         false
     }
 
@@ -1824,13 +1836,13 @@ impl Controller {
         match primary_action {
             Some("create") => {
                 self.prompt_for_path(
-                    "Create",
-                    "Name (ends with / for directory)",
+                    &t0("y-create-title"),
+                    &t0("y-create-subtitle"),
                     "",
                     move |this, raw| {
                         let trimmed = raw.trim();
                         if trimmed.is_empty() {
-                            this.set_status("Create cancelled: empty name");
+                            this.set_status(t0("y-create-cancelled"));
                             return;
                         }
                         let is_dir = trimmed.ends_with('/');
@@ -1843,18 +1855,23 @@ impl Controller {
             }
             Some("rename") => {
                 let Some(entry) = self.state.current() else {
-                    self.set_status("Nothing to rename");
+                    self.set_status(t0("y-nothing-to-rename"));
                     return true;
                 };
                 let existing = entry.name.clone();
-                self.prompt_for_path("Rename", "New name", &existing, move |this, raw| {
-                    let trimmed = raw.trim();
-                    if trimmed.is_empty() {
-                        this.set_status("Rename cancelled: empty name");
-                        return;
-                    }
-                    this.dispatch_noteless(Action::Rename(trimmed.to_string()));
-                });
+                self.prompt_for_path(
+                    &t0("y-rename-title"),
+                    &t0("y-rename-subtitle"),
+                    &existing,
+                    move |this, raw| {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            this.set_status(t0("y-rename-cancelled"));
+                            return;
+                        }
+                        this.dispatch_noteless(Action::Rename(trimmed.to_string()));
+                    },
+                );
                 true
             }
             Some("find") => {
@@ -1916,11 +1933,11 @@ impl Controller {
             .show_end_title_buttons(false)
             .build();
         let cancel_button = gtk::Button::builder()
-            .label("Cancel")
+            .label(t0("y-response-cancel"))
             .css_classes(["flat"])
             .build();
         let ok_button = gtk::Button::builder()
-            .label("OK")
+            .label(t0("y-response-ok"))
             .css_classes(["suggested-action"])
             .build();
         header.pack_start(&cancel_button);
@@ -2033,7 +2050,7 @@ impl Controller {
         // from the path here.
         let paths = self.state.focused_paths();
         if paths.is_empty() {
-            self.set_status("Nothing to remove");
+            self.set_status(t0("y-nothing-to-remove"));
             return;
         }
         let names: Vec<String> = paths
@@ -2046,20 +2063,24 @@ impl Controller {
             .collect();
         let count = paths.len();
 
+        let mode = if permanently { "delete" } else { "trash" };
         let verb = if permanently {
-            "Permanently delete"
+            t0("y-response-delete")
         } else {
-            "Trash"
+            t0("y-response-trash")
         };
-        let title = if count == 1 {
-            format!("{verb} 1 item?")
-        } else {
-            format!("{verb} {count} items?")
-        };
+        let title = t(
+            "y-remove-heading",
+            &[("mode", Value::str(mode)), ("n", Value::num(count as i64))],
+        );
         let body = if count <= 6 {
             names.join("\n")
         } else {
-            format!("{}\n… and {} more", names[..5].join("\n"), count - 5)
+            format!(
+                "{}\n{}",
+                names[..5].join("\n"),
+                t("y-remove-more", &[("n", Value::num(count as i64 - 5))])
+            )
         };
 
         let dialog = adw::AlertDialog::builder()
@@ -2069,8 +2090,8 @@ impl Controller {
             .close_response("cancel")
             .default_response("remove")
             .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("remove", verb);
+        dialog.add_response("cancel", &t0("y-response-cancel"));
+        dialog.add_response("remove", &verb);
         // Destructive response in red (underscores the danger).
         dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
 
@@ -2332,7 +2353,7 @@ impl Controller {
     /// Registers a task in the Task-Manager with per-item progress.
     fn run_paste(&mut self, sources: Vec<PathBuf>, dst: PathBuf, cut: bool, force: bool) {
         if sources.is_empty() {
-            self.set_status("Nothing to paste");
+            self.set_status(t0("y-nothing-to-paste"));
             return;
         }
         let tx = self.tx.clone();
@@ -2340,14 +2361,18 @@ impl Controller {
         let total = sources.len();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        let verb_inf = if cut { "Move" } else { "Copy" };
+        let verb = if cut { "move" } else { "copy" };
         // Label with escaped paths — comes into the overlay via set_markup.
-        let label = format!(
-            "{} {} item{} → {}",
-            verb_inf,
-            total,
-            if total == 1 { "" } else { "s" },
-            glib::markup_escape_text(&dst.display().to_string()),
+        let label = t(
+            "y-task-copy-move",
+            &[
+                ("verb", Value::str(verb)),
+                ("n", Value::num(total as i64)),
+                (
+                    "dst",
+                    Value::str(glib::markup_escape_text(&dst.display().to_string()).as_str()),
+                ),
+            ],
         );
         let handle = self
             .scheduler
@@ -2375,28 +2400,7 @@ impl Controller {
                         total,
                     });
                 }
-                let verb = if cut { "Moved" } else { "Copied" };
-                let (message, error) = if errors.is_empty() {
-                    (
-                        format!("{verb} {copied} item{}", if copied == 1 { "" } else { "s" }),
-                        false,
-                    )
-                } else {
-                    // First error cause into the toast; details count.
-                    let first = errors.first().cloned().unwrap_or_default();
-                    (
-                        format!(
-                            "{verb} {copied}/{} — {first}{}",
-                            sources.len(),
-                            if errors.len() > 1 {
-                                format!(" (+{} more)", errors.len() - 1)
-                            } else {
-                                String::new()
-                            }
-                        ),
-                        true,
-                    )
-                };
+                let (message, error) = op_result_message(verb, copied, sources.len(), &errors);
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
                     error,
@@ -2426,17 +2430,50 @@ impl Controller {
         let after = self.state.reload_effect();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        let label = format!(
-            "Rename {} → {}",
-            glib::markup_escape_text(from.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
-            glib::markup_escape_text(to.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
+        let label = t(
+            "y-task-rename",
+            &[
+                (
+                    "from",
+                    Value::str(
+                        glib::markup_escape_text(
+                            from.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                        )
+                        .as_str(),
+                    ),
+                ),
+                (
+                    "to",
+                    Value::str(
+                        glib::markup_escape_text(
+                            to.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                        )
+                        .as_str(),
+                    ),
+                ),
+            ],
         );
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match rename_entry(&from, &to, false) {
-                    Ok(()) => (format!("Renamed to {}", to.display()), false),
-                    Err(error) => (format!("Cannot rename {}: {}", from.display(), error), true),
+                    Ok(()) => (
+                        t(
+                            "y-renamed",
+                            &[("path", Value::str(to.display().to_string()))],
+                        ),
+                        false,
+                    ),
+                    Err(error) => (
+                        t(
+                            "y-rename-failed",
+                            &[
+                                ("from", Value::str(from.display().to_string())),
+                                ("error", Value::str(error.to_string())),
+                            ],
+                        ),
+                        true,
+                    ),
                 };
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
@@ -2466,23 +2503,42 @@ impl Controller {
         let after = self.state.reload_effect();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        let label = format!(
-            "Create {}",
-            glib::markup_escape_text(path.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
+        let label = t(
+            "y-task-create",
+            &[(
+                "name",
+                Value::str(
+                    glib::markup_escape_text(
+                        path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                    )
+                    .as_str(),
+                ),
+            )],
         );
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match create_entry(&path, is_dir) {
                     Ok(()) => (
-                        format!(
-                            "Created {} {}",
-                            if is_dir { "directory" } else { "file" },
-                            path.display()
+                        t(
+                            "y-created",
+                            &[
+                                ("kind", Value::str(if is_dir { "dir" } else { "file" })),
+                                ("path", Value::str(path.display().to_string())),
+                            ],
                         ),
                         false,
                     ),
-                    Err(error) => (format!("Cannot create {}: {}", path.display(), error), true),
+                    Err(error) => (
+                        t(
+                            "y-create-failed",
+                            &[
+                                ("path", Value::str(path.display().to_string())),
+                                ("error", Value::str(error.to_string())),
+                            ],
+                        ),
+                        true,
+                    ),
                 };
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
@@ -2510,7 +2566,7 @@ impl Controller {
     /// extension `.zip` is appended). Single-step task.
     fn run_compress(&mut self, sources: Vec<PathBuf>, dst: PathBuf, archive: PathBuf) {
         if sources.is_empty() {
-            self.set_status("Nothing to compress");
+            self.set_status(t0("y-nothing-to-compress"));
             return;
         }
         let tx = self.tx.clone();
@@ -2532,11 +2588,15 @@ impl Controller {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         let archive_path = parent.join(&archive_name);
-        let label = format!(
-            "Compress {} item{} → {}",
-            sources.len(),
-            if sources.len() == 1 { "" } else { "s" },
-            glib::markup_escape_text(&archive_name),
+        let label = t(
+            "y-task-compress",
+            &[
+                ("n", Value::num(sources.len() as i64)),
+                (
+                    "target",
+                    Value::str(glib::markup_escape_text(&archive_name).as_str()),
+                ),
+            ],
         );
         let handle = self
             .scheduler
@@ -2545,12 +2605,21 @@ impl Controller {
                     Ok(target) => {
                         let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
                         (
-                            format!("Created {} ({})", target.display(), format_size(size)),
+                            t(
+                                "y-compressed",
+                                &[
+                                    ("target", Value::str(target.display().to_string())),
+                                    ("size", Value::str(format_size(size))),
+                                ],
+                            ),
                             false,
                         )
                     }
                     Err(error) => (
-                        format!("Cannot compress: {error}"),
+                        t(
+                            "y-compress-failed",
+                            &[("error", Value::str(error.to_string()))],
+                        ),
                         true,
                     ),
                 };
@@ -2587,14 +2656,19 @@ impl Controller {
             old.dialog.close();
         }
         let title = match paths.len() {
-            1 => format!(
-                "File info — {}",
-                paths[0]
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| paths[0].display().to_string())
+            1 => t(
+                "y-fileinfo-title-one",
+                &[(
+                    "name",
+                    Value::str(
+                        paths[0]
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| paths[0].display().to_string()),
+                    ),
+                )],
             ),
-            n => format!("File info — {n} entries"),
+            n => t("y-fileinfo-title-many", &[("n", Value::num(n as i64))]),
         };
         let dialog = adw::Dialog::builder()
             .title(title)
@@ -2671,12 +2745,15 @@ impl Controller {
                 if let Ok(row_list) = &mut rows
                     && let Some(mime) = Self::mime_type_of(path)
                 {
+                    // The row labels are translated, so look the type
+                    // row up by its translated label.
+                    let type_label = t0("y-fi-type");
                     let pos = row_list
                         .iter()
-                        .position(|(k, _)| k == "Type")
+                        .position(|(k, _)| *k == type_label)
                         .map(|p| p + 1)
                         .unwrap_or(0);
-                    row_list.insert(pos, ("MIME".into(), mime));
+                    row_list.insert(pos, (t0("y-mime"), mime));
                 }
                 rows
             } else {
@@ -2741,20 +2818,39 @@ impl Controller {
         let after = self.state.reload_effect();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        let label = format!(
-            "Extract {}",
-            glib::markup_escape_text(
-                src.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("?"),
-            ),
+        let label = t(
+            "y-task-extract",
+            &[(
+                "name",
+                Value::str(
+                    glib::markup_escape_text(
+                        src.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                    )
+                    .as_str(),
+                ),
+            )],
         );
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let (message, error) = match extract(&src, &dst) {
-                    Ok(target) => (format!("Extracted to {}", target.display()), false),
-                    Err(error) => (format!("Cannot extract {}: {error}", src.display()), true),
+                    Ok(target) => (
+                        t(
+                            "y-extracted",
+                            &[("target", Value::str(target.display().to_string()))],
+                        ),
+                        false,
+                    ),
+                    Err(error) => (
+                        t(
+                            "y-extract-failed",
+                            &[
+                                ("path", Value::str(src.display().to_string())),
+                                ("error", Value::str(error.to_string())),
+                            ],
+                        ),
+                        true,
+                    ),
                 };
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
@@ -2789,12 +2885,10 @@ impl Controller {
         let total = paths.len();
         let task_id = self.next_task_seq;
         self.next_task_seq += 1;
-        let verb_inf = if permanently { "Delete" } else { "Trash" };
-        let label = format!(
-            "{} {} item{}",
-            verb_inf,
-            total,
-            if total == 1 { "" } else { "s" },
+        let mode = if permanently { "delete" } else { "trash" };
+        let label = t(
+            "y-task-remove",
+            &[("mode", Value::str(mode)), ("n", Value::num(total as i64))],
         );
         let handle = self
             .scheduler
@@ -2822,30 +2916,7 @@ impl Controller {
                         total,
                     });
                 }
-                let verb = if permanently { "Deleted" } else { "Trashed" };
-                let (message, error) = if errors.is_empty() {
-                    (
-                        format!(
-                            "{verb} {removed} item{}",
-                            if removed == 1 { "" } else { "s" }
-                        ),
-                        false,
-                    )
-                } else {
-                    let first = errors.first().cloned().unwrap_or_default();
-                    (
-                        format!(
-                            "{verb} {removed}/{} — {first}{}",
-                            paths.len(),
-                            if errors.len() > 1 {
-                                format!(" (+{} more)", errors.len() - 1)
-                            } else {
-                                String::new()
-                            }
-                        ),
-                        true,
-                    )
-                };
+                let (message, error) = op_result_message(mode, removed, paths.len(), &errors);
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
                     error,
@@ -2876,7 +2947,13 @@ impl Controller {
                 }
                 if let Err(message) = open_with_default(&path) {
                     let _ = tx.send(WorkerMsg::Toast {
-                        text: format!("Cannot open {}: {message}", path.display()),
+                        text: t(
+                            "y-cannot-open",
+                            &[
+                                ("path", Value::str(path.display().to_string())),
+                                ("message", Value::str(message.to_string())),
+                            ],
+                        ),
                         error: true,
                     });
                 }
@@ -2899,7 +2976,13 @@ impl Controller {
         ) {
             Ok(info) => info,
             Err(error) => {
-                self.set_status(format!("Cannot open {}: {error}", path.display()));
+                self.set_status(t(
+                    "y-cannot-open",
+                    &[
+                        ("path", Value::str(path.display().to_string())),
+                        ("message", Value::str(error.to_string())),
+                    ],
+                ));
                 return;
             }
         };
@@ -2914,7 +2997,7 @@ impl Controller {
         // even though it has focus. `adw::Dialog` + `present(parent)` is
         // recognized by the compositor as a modal dialog and exempted from inactive dimming.
         let dialog = adw::Dialog::builder()
-            .title("Open with …")
+            .title(t0("y-open-with-title"))
             .content_width(440)
             .content_height(420)
             .build();
@@ -2940,7 +3023,7 @@ impl Controller {
 
         if apps.is_empty() {
             let row = adw::ActionRow::builder()
-                .title("No apps registered for this file type")
+                .title(t0("y-open-with-none"))
                 .subtitle(content_type.to_string())
                 .build();
             list.append(&row);
@@ -2952,7 +3035,10 @@ impl Controller {
                     .unwrap_or_default();
                 let is_default = default_app.as_ref().is_some_and(|d| d.id() == app.id());
                 let title = if is_default {
-                    format!("{} (default)", app.name())
+                    t(
+                        "y-open-with-default",
+                        &[("name", Value::str(app.name().as_str()))],
+                    )
                 } else {
                     app.name().to_string()
                 };
@@ -2981,7 +3067,10 @@ impl Controller {
                             move |result| {
                                 if let Err(error) = result {
                                     let _ = tx.send(WorkerMsg::Toast {
-                                        text: format!("Launch failed: {error}"),
+                                        text: t(
+                                            "y-launch-failed",
+                                            &[("error", Value::str(error.to_string()))],
+                                        ),
                                         error: true,
                                     });
                                 }
@@ -3112,9 +3201,17 @@ impl Controller {
     /// is_dir)` — the reducer performs the jump (`JumpTo`).
     fn open_search_prompt(&mut self, by_content: bool) {
         let (title, placeholder, tool) = if by_content {
-            ("Search content — rg", "search file contents …", "rg")
+            (
+                t0("y-search-content-title"),
+                t0("y-search-content-placeholder"),
+                "rg",
+            )
         } else {
-            ("Search files — fd", "search filenames …", "fd")
+            (
+                t0("y-search-files-title"),
+                t0("y-search-files-placeholder"),
+                "fd",
+            )
         };
 
         let dialog = adw::Dialog::builder()
@@ -3172,7 +3269,7 @@ impl Controller {
                 let row = gtk::ListBoxRow::builder()
                     .child(
                         &gtk::Label::builder()
-                            .label("searching …".to_string())
+                            .label(t0("y-searching"))
                             .xalign(0.0)
                             .margin_start(10)
                             .margin_top(6)
@@ -3190,7 +3287,7 @@ impl Controller {
                 let row = gtk::ListBoxRow::builder()
                     .child(
                         &gtk::Label::builder()
-                            .label("no matches")
+                            .label(t0("y-no-matches"))
                             .xalign(0.0)
                             .margin_start(10)
                             .margin_top(6)
@@ -3216,7 +3313,13 @@ impl Controller {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let title_label = if hit.line > 0 {
-                    format!("{} —  line {}", name, hit.line)
+                    t(
+                        "y-search-line",
+                        &[
+                            ("name", Value::str(name.to_string())),
+                            ("line", Value::num(hit.line as i64)),
+                        ],
+                    )
                 } else if hit.path.is_dir() {
                     format!("{name}/")
                 } else {
@@ -3299,7 +3402,13 @@ impl Controller {
                                 }
                                 Err(err) => {
                                     let _ = tx.send(WorkerMsg::Toast {
-                                        text: format!("{tool} failed: {err}"),
+                                        text: t(
+                                            "y-tool-failed",
+                                            &[
+                                                ("tool", Value::str(tool)),
+                                                ("error", Value::str(err.to_string())),
+                                            ],
+                                        ),
                                         error: true,
                                     });
                                     render_hits(&list, &hits, false);
@@ -3488,7 +3597,7 @@ impl Controller {
 
     fn open_jump_prompt(&mut self) {
         let dialog = adw::Dialog::builder()
-            .title("Jump to — file/directory in cwd")
+            .title(t0("y-jump-title"))
             .content_width(560)
             .content_height(420)
             .build();
@@ -3503,7 +3612,7 @@ impl Controller {
         main_box.set_margin_end(6);
 
         let entry = gtk::Entry::builder()
-            .placeholder_text("filter files/dirs in cwd …")
+            .placeholder_text(t0("y-jump-placeholder"))
             .build();
         main_box.append(&entry);
 
@@ -3511,7 +3620,7 @@ impl Controller {
         list.set_selection_mode(gtk::SelectionMode::Single);
         list.add_css_class("boxed-list");
         let empty_label = gtk::Label::builder()
-            .label("walking cwd …")
+            .label(t0("y-jump-walking"))
             .xalign(0.0)
             .margin_top(6)
             .margin_bottom(6)
@@ -3793,11 +3902,11 @@ impl Controller {
         }
         if shown == 0 {
             let hint = if keywords.is_empty() && all_borrowed.is_empty() {
-                "walking cwd …"
+                t0("y-jump-walking")
             } else if all_borrowed.is_empty() {
-                "no files yet — walker still scanning"
+                t0("y-jump-walking-files")
             } else {
-                "no match"
+                t0("y-jump-no-match")
             };
             let label = gtk::Label::builder()
                 .label(hint)
@@ -3833,7 +3942,7 @@ impl Controller {
         // do not reliably respect `adw::Window`+transient_for and
         // show the window greyed out despite focus).
         let dialog = adw::Dialog::builder()
-            .title("zoxide — Jump to directory")
+            .title(t0("y-zoxide-title"))
             .content_width(560)
             .content_height(420)
             .build();
@@ -3848,7 +3957,7 @@ impl Controller {
         main_box.set_margin_end(6);
 
         let entry = gtk::Entry::builder()
-            .placeholder_text("zoxide query …")
+            .placeholder_text(t0("y-zoxide-placeholder"))
             .build();
         main_box.append(&entry);
 
@@ -3859,7 +3968,7 @@ impl Controller {
         // Label+ListBoxRow so update_zoxide_list expects the same
         // widget type everywhere.
         let empty_label = gtk::Label::builder()
-            .label("Type to search zoxide database")
+            .label(t0("y-jump-type-hint"))
             .xalign(0.0)
             .margin_top(6)
             .margin_bottom(6)
@@ -4173,9 +4282,9 @@ impl Controller {
                 }
                 if total > MAX_ROWS {
                     let note = gtk::Label::builder()
-                        .label(format!(
-                            "… {} more (kept typing to narrow)",
-                            total - MAX_ROWS
+                        .label(t(
+                            "y-zoxide-more",
+                            &[("n", Value::num((total - MAX_ROWS) as i64))],
                         ))
                         .xalign(0.0)
                         .hexpand(true)
@@ -4198,9 +4307,9 @@ impl Controller {
             }
             Ok(_) => {
                 let hint = if query.is_empty() {
-                    "No directories in zoxide database yet"
+                    t0("y-jump-empty-db")
                 } else {
-                    "No matching directories"
+                    t0("y-jump-no-matches")
                 };
                 let label = gtk::Label::builder()
                     .label(hint)
@@ -4218,7 +4327,13 @@ impl Controller {
             }
             Err(message) => {
                 let label = gtk::Label::builder()
-                    .label(format!("zoxide failed: {message}"))
+                    .label(t(
+                        "y-tool-failed",
+                        &[
+                            ("tool", Value::str("zoxide")),
+                            ("error", Value::str(message.to_string())),
+                        ],
+                    ))
                     .xalign(0.0)
                     .margin_top(6)
                     .margin_bottom(6)
@@ -4243,11 +4358,7 @@ impl Controller {
         if let Some(display) = gdk::Display::default() {
             display.clipboard().set_text(&text);
         }
-        self.set_status(format!(
-            "Yanked {} item{}",
-            paths.len(),
-            if paths.len() == 1 { "" } else { "s" }
-        ));
+        self.set_status(t("y-yanked", &[("n", Value::num(paths.len() as i64))]));
     }
 
     fn load_directory(&mut self, path: PathBuf) {
@@ -4419,7 +4530,7 @@ impl Controller {
         let generation = self.preview_generation;
 
         let Some(entry) = self.state.current().cloned() else {
-            self.preview_title.set_text("No selection");
+            self.preview_title.set_text(&t0("y-no-selection"));
             self.preview_subtitle.set_text("");
             self.preview_buffer.set_text("");
             self.preview_picture.set_paintable(None::<&gdk::Paintable>);
@@ -4428,7 +4539,7 @@ impl Controller {
         };
 
         self.preview_title.set_text(&entry.name);
-        self.preview_subtitle.set_text("Loading …");
+        self.preview_subtitle.set_text(&t0("y-preview-loading"));
         self.preview_buffer.set_text("");
         self.preview_picture.set_paintable(None::<&gdk::Paintable>);
         self.preview_stack.set_visible_child_name("text");
@@ -4479,7 +4590,10 @@ impl Controller {
         for effect in effects {
             self.handle_effect(effect);
         }
-        self.set_status(format!("{} entries", self.state.entries.len()));
+        self.set_status(t(
+            "y-entries",
+            &[("n", Value::num(self.state.entries.len() as i64))],
+        ));
     }
 
     /// Batches that are still left over during the poll are
@@ -4493,7 +4607,7 @@ impl Controller {
         // that it is loading.
         let collect = self.pending_batches.len();
         if collect > 0 {
-            self.set_status(format!("… {} entries loaded", collect));
+            self.set_status(t("y-entries-loaded", &[("n", Value::num(collect as i64))]));
         }
     }
 
@@ -4522,9 +4636,12 @@ impl Controller {
                     // First intermediate batch: accumulate and give a status update.
                     self.pending_batches.extend(entries);
                     self.batch_dirty = true;
-                    self.set_status(format!(
-                        "Loading {} …",
-                        self.batch_path.as_ref().unwrap().display()
+                    self.set_status(t(
+                        "y-loading",
+                        &[(
+                            "path",
+                            Value::str(self.batch_path.as_ref().unwrap().display().to_string()),
+                        )],
                     ));
                     return;
                 }
@@ -4681,8 +4798,9 @@ impl Controller {
                     }
                     Err(message) => {
                         let label = gtk::Label::builder()
-                            .label(format!(
-                                "Info could not be loaded: {message}"
+                            .label(t(
+                                "y-fileinfo-load-error",
+                                &[("message", Value::str(message.to_string()))],
                             ))
                             .xalign(0.0)
                             .build();
@@ -4714,7 +4832,8 @@ impl Controller {
         self.preview_title.set_text(&preview.title);
         let mut subtitle = preview.subtitle.clone();
         if preview.truncated {
-            subtitle.push_str(" · output truncated");
+            subtitle.push_str(" · ");
+            subtitle.push_str(&t0("y-preview-output-truncated"));
         }
         self.preview_subtitle.set_text(&subtitle);
 
@@ -4903,18 +5022,30 @@ impl Controller {
                 (self.state.cursor, anchor)
             };
             let suffix = if n_sel > 0 {
-                format!(" [SELECTED {n_sel}]")
+                format!(
+                    " {}",
+                    t("y-tag-selected", &[("n", Value::num(n_sel as i64))])
+                )
             } else {
                 String::new()
             };
             format!(
-                "[VISUAL {}..{}]{suffix} {}",
-                lo + 1,
-                hi + 1,
+                "{}{suffix} {}",
+                t(
+                    "y-tag-visual",
+                    &[
+                        ("lo", Value::num(lo as i64 + 1)),
+                        ("hi", Value::num(hi as i64 + 1)),
+                    ],
+                ),
                 self.state.status.text()
             )
         } else if n_sel > 0 {
-            format!("[SELECTED {n_sel}] {}", self.state.status.text())
+            format!(
+                "{} {}",
+                t("y-tag-selected", &[("n", Value::num(n_sel as i64))]),
+                self.state.status.text()
+            )
         } else {
             self.state.status.text().to_string()
         };
@@ -4974,7 +5105,7 @@ impl Controller {
                 if n_tabs > 1 {
                     let close_button = gtk::Button::builder().label("×").build();
                     close_button.add_css_class("yzg-tab-close");
-                    close_button.set_tooltip_text(Some("Close tab (C-c)"));
+                    close_button.set_tooltip_text(Some(&t0("y-tooltip-close-tab")));
                     let myself_for_close = self.myself_weak();
                     close_button.connect_clicked(move |_| {
                         if let Some(lock) = myself_for_close.upgrade()
@@ -4996,7 +5127,7 @@ impl Controller {
             // "+" button at the end for a new tab (yazi `t t`).
             let new_button = gtk::Button::builder().label("+").build();
             new_button.add_css_class("yzg-tab-new");
-            new_button.set_tooltip_text(Some("New tab (t t)"));
+            new_button.set_tooltip_text(Some(&t0("y-tooltip-new-tab")));
             let myself_for_new = self.myself_weak();
             new_button.connect_clicked(move |_| {
                 if let Some(lock) = myself_for_new.upgrade()
@@ -5077,7 +5208,10 @@ impl Controller {
         match child {
             Ok(_) => {}
             Err(error) => {
-                let message = format!("spawn failed: {error}");
+                let message = t(
+                    "y-spawn-failed",
+                    &[("error", Value::str(error.to_string()))],
+                );
                 self.show_toast(&message, true);
             }
         }
@@ -5200,6 +5334,38 @@ fn open_with_default(path: &std::path::Path) -> Result<(), String> {    let file
         .map_err(|error| error.to_string())
 }
 
+/// Result toast for a multi-item file operation (paste/remove): the
+/// success message, or the partial count plus the first error cause.
+/// `verb` is the catalog tag (`copy` | `move` | `trash` | `delete`).
+fn op_result_message(verb: &str, done: usize, total: usize, errors: &[String]) -> (String, bool) {
+    let Some(first) = errors.first() else {
+        return (
+            t(
+                "y-op-done",
+                &[("verb", Value::str(verb)), ("n", Value::num(done as i64))],
+            ),
+            false,
+        );
+    };
+    let mut message = t(
+        "y-op-partial",
+        &[
+            ("verb", Value::str(verb)),
+            ("done", Value::num(done as i64)),
+            ("total", Value::num(total as i64)),
+            ("first", Value::str(first.clone())),
+        ],
+    );
+    if errors.len() > 1 {
+        message.push(' ');
+        message.push_str(&t(
+            "y-op-more",
+            &[("n", Value::num(errors.len() as i64 - 1))],
+        ));
+    }
+    (message, true)
+}
+
 /// Moves the path to the trash (Gio/GVFS trash). Falls back to
 /// permanent removal if the trash is not available
 /// (e.g. a removable drive under Linux without trash support).
@@ -5208,7 +5374,12 @@ fn trash_entry(path: &std::path::Path) -> Result<(), String> {
     if file.trash(None::<&gio::Cancellable>).is_ok() {
         return Ok(());
     }
-    remove_entry(path).map_err(|error| format!("trash unavailable, {error}"))
+    remove_entry(path).map_err(|error| {
+        t(
+            "y-err-trash-unavailable",
+            &[("error", Value::str(error.to_string()))],
+        )
+    })
 }
 
 fn mods_to_gdk(mods: Modifiers) -> gdk::ModifierType {
@@ -5280,7 +5451,9 @@ fn truncate_for_display(text: &str) -> String {
         end -= 1;
     }
     let mut out = text[..end].to_string();
-    out.push_str("\n\n… preview truncated for display (see worker limits)\n");
+    out.push_str("\n\n");
+    out.push_str(&t0("y-preview-display-truncated"));
+    out.push('\n');
     out
 }
 

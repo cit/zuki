@@ -30,6 +30,7 @@ terminal dependency and without painting a TUI into a GTK window.
 | [`docs/adr/0002-preview-backends.md`](docs/adr/0002-preview-backends.md) | Preview backends, budgets, and license boundaries (Poppler/GPL, pdfium, libarchive) |
 | [`docs/adr/0003-yazi-crates.md`](docs/adr/0003-yazi-crates.md) | Clean-room ports instead of embedding the Yazi crates |
 | [`docs/adr/0004-scheduler-cancellation.md`](docs/adr/0004-scheduler-cancellation.md) | Reserved lanes, priorities, and cooperative cancellation |
+| [`docs/adr/0005-i18n-fluent.md`](docs/adr/0005-i18n-fluent.md) | Fluent catalogs, embedded translations, locale selection |
 | [`docs/SPIKE-REPORT-listview.md`](docs/SPIKE-REPORT-listview.md) | M0 benchmark: `GtkListView` with 10k/100k/500k entries |
 | [`docs/SPIKE-REPORT-keymap.md`](docs/SPIKE-REPORT-keymap.md) | M0 report: Yazi keymap parser, merge rules, Which-Key, GDK keyvals |
 | [`docs/SPIKE-REPORT-preview.md`](docs/SPIKE-REPORT-preview.md) | M0 benchmark: text, image, PDF, archive, video under Wayland and X11 |
@@ -84,6 +85,20 @@ Configuration lives in `$XDG_CONFIG_HOME/yazi-gtk/` (fallback
 `~/.config/yazi-gtk/`). An existing `keymap.toml` from
 `$XDG_CONFIG_HOME/yazi/` is imported; your own keymap wins.
 
+### Language
+
+The UI is available in English and German. By default it follows the
+system locale (the first one set among `LC_ALL`, `LC_MESSAGES`, `LANG`);
+any other language falls back to English. To override it, create
+`config.toml` in the configuration folder:
+
+```toml
+language = "de"   # "system" (default) | "en" | "de"
+```
+
+The translations are [Fluent](https://projectfluent.org) catalogs in
+`data/i18n/<locale>/yzg.ftl`, embedded into the binary at build time.
+
 ### UI smoke test
 
 The smoke mode exits the application after a fixed time and prints a
@@ -91,9 +106,12 @@ compact state summary to `stderr`. With `--smoke-keys` you can send key
 sequences automatically (example directory: `/tmp/yzg-smoke`):
 
 ```sh
-xvfb-run -a --server-args='-screen 0 1400x900x24' env GDK_BACKEND=x11 \
+xvfb-run -a --server-args='-screen 0 1400x900x24' env GDK_BACKEND=x11 LC_ALL=C.UTF-8 \
   cargo run -- --path /tmp/yzg-smoke --smoke-keys 'j,j,y,j,j,j' --smoke-ms 2200
 ```
+
+`LC_ALL=C.UTF-8` pins the English strings the examples below show;
+without it the status texts follow your locale.
 
 Example output (parent column, middle column, preview, and Which-Key status):
 

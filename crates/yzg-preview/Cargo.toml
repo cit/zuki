@@ -10,4 +10,5 @@ description = "Preview-Provider für Text, JSON, Verzeichnisse und Binärdateien
 gdk-pixbuf.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+yzg-core.workspace = true
 yzg-fs.workspace = true

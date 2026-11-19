@@ -5,6 +5,7 @@
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
+use yzg_core::i18n::t0;
 
 pub(crate) struct BottomMenu {
     revealer: gtk::Revealer,
@@ -28,7 +29,7 @@ impl BottomMenu {
 
         let hint = gtk::Label::builder()
             .xalign(0.0)
-            .label("Esc to cancel")
+            .label(t0("y-esc-cancel"))
             .build();
         hint.add_css_class("dim-label");
         hint.add_css_class("caption");

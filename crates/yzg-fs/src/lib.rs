@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use yzg_core::i18n::{Value, t, t0};
 use yzg_core::{SortBy, SortOrder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,23 +42,109 @@ impl FsEntry {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+/// Listing error; the display text follows the UI locale (see [`OpError`]).
+#[derive(Debug)]
 pub enum FsError {
-    #[error("cannot read directory: {0}")]
-    ReadDirectory(#[from] std::io::Error),
-    #[error("path is not a directory: {0}")]
+    ReadDirectory(std::io::Error),
     NotADirectory(PathBuf),
 }
 
+impl std::fmt::Display for FsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            FsError::ReadDirectory(error) => t(
+                "y-err-read-directory",
+                &[("message", Value::str(error.to_string()))],
+            ),
+            FsError::NotADirectory(path) => t(
+                "y-err-not-directory",
+                &[("path", Value::str(path.display().to_string()))],
+            ),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for FsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FsError::ReadDirectory(error) => Some(error),
+            FsError::NotADirectory(_) => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for FsError {
+    fn from(error: std::io::Error) -> Self {
+        FsError::ReadDirectory(error)
+    }
+}
+
 /// Error for copy/move/rename/create; provides source/target as context.
-#[derive(Debug, thiserror::Error)]
+///
+/// The display text is translated (`yzg_core::i18n`) instead of thiserror
+/// attributes so the messages follow the UI locale.
+#[derive(Debug)]
 pub enum OpError {
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("target exists: {0}")]
+    Io(std::io::Error),
     TargetExists(PathBuf),
-    #[error("missing file name: {0}")]
     MissingName(PathBuf),
+    NotArchive(String),
+    CannotCompressAs(String),
+    NotSingleFileFormat(String),
+    ToolFailed { program: String, detail: String },
+    EmptySources,
+}
+
+impl std::fmt::Display for OpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            OpError::Io(error) => t("y-err-io", &[("message", Value::str(error.to_string()))]),
+            OpError::TargetExists(path) => t(
+                "y-err-target-exists",
+                &[("path", Value::str(path.display().to_string()))],
+            ),
+            OpError::MissingName(path) => t(
+                "y-err-missing-name",
+                &[("path", Value::str(path.display().to_string()))],
+            ),
+            OpError::NotArchive(name) => {
+                t("y-err-not-archive", &[("name", Value::str(name.clone()))])
+            }
+            OpError::CannotCompressAs(name) => t(
+                "y-err-cannot-compress-as",
+                &[("name", Value::str(name.clone()))],
+            ),
+            OpError::NotSingleFileFormat(name) => t(
+                "y-err-not-single-file",
+                &[("name", Value::str(name.clone()))],
+            ),
+            OpError::ToolFailed { program, detail } => t(
+                "y-err-tool-failed",
+                &[
+                    ("program", Value::str(program.clone())),
+                    ("detail", Value::str(detail.clone())),
+                ],
+            ),
+            OpError::EmptySources => t0("y-err-empty-sources"),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for OpError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            OpError::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for OpError {
+    fn from(error: std::io::Error) -> Self {
+        OpError::Io(error)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -378,6 +465,51 @@ pub fn create_entry(path: &Path, is_dir: bool) -> Result<(), OpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_messages_keep_their_english_wording() {
+        assert_eq!(
+            OpError::TargetExists(PathBuf::from("/x/a")).to_string(),
+            "target exists: /x/a"
+        );
+        assert_eq!(
+            OpError::MissingName(PathBuf::from("/")).to_string(),
+            "missing file name: /"
+        );
+        assert_eq!(
+            OpError::NotArchive("a.txt".into()).to_string(),
+            "not an archive: a.txt"
+        );
+        assert_eq!(
+            OpError::CannotCompressAs("a.rar".into()).to_string(),
+            "cannot compress as a.rar"
+        );
+        assert_eq!(
+            OpError::NotSingleFileFormat("a.zip".into()).to_string(),
+            "not a single-file format: a.zip"
+        );
+        assert_eq!(
+            OpError::ToolFailed {
+                program: "tar".into(),
+                detail: "exit status: 2".into(),
+            }
+            .to_string(),
+            "tar failed (exit status: 2)"
+        );
+        assert_eq!(OpError::EmptySources.to_string(), "empty source list");
+        assert_eq!(
+            OpError::from(std::io::Error::other("boom")).to_string(),
+            "io: boom"
+        );
+        assert_eq!(
+            FsError::NotADirectory(PathBuf::from("/x/a")).to_string(),
+            "path is not a directory: /x/a"
+        );
+        assert_eq!(
+            FsError::from(std::io::Error::other("boom")).to_string(),
+            "cannot read directory: boom"
+        );
+    }
     use std::fs::{self, File};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

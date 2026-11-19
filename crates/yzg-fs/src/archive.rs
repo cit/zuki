@@ -94,10 +94,7 @@ pub fn extract(src: &Path, dst: &Path) -> Result<PathBuf, OpError> {
         .into_owned();
     let kind = ArchiveKind::detect(&name);
     if !kind.is_extractable() {
-        return Err(OpError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("not an archive: {name}"),
-        )));
+        return Err(OpError::NotArchive(name));
     }
 
     let tmp = unique_path(&dst.join(format!(".yzg-extract-{}", std::process::id())));
@@ -221,12 +218,7 @@ pub(crate) fn compress_many_command(
     archive_name: &str,
     kind: ArchiveKind,
 ) -> Result<(String, Vec<String>), OpError> {
-    let invalid = || {
-        OpError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "empty source list",
-        ))
-    };
+    let invalid = || OpError::EmptySources;
     if basenames.is_empty() {
         return Err(invalid());
     }
@@ -247,12 +239,7 @@ pub(crate) fn compress_many_command(
         ArchiveKind::TarXz => vec!["-c".into(), "-J".into(), "-f".into(), base],
         ArchiveKind::TarBz2 => vec!["-c".into(), "-j".into(), "-f".into(), base],
         ArchiveKind::TarZst => vec!["-c".into(), "--zstd".into(), "-f".into(), base],
-        _ => {
-            return Err(OpError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("cannot compress as {archive_name}"),
-            )))
-        }
+        _ => return Err(OpError::CannotCompressAs(archive_name.to_string())),
     };
     let args = if kind == ArchiveKind::Zip || kind == ArchiveKind::SevenZip {
         args
@@ -282,12 +269,7 @@ pub(crate) fn compress_single_file_command(
         ArchiveKind::Xz => "xz",
         ArchiveKind::Zst => "zstd",
         ArchiveKind::Bz2 => "bzip2",
-        _ => {
-            return Err(OpError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("not a single-file format: {archive_name}"),
-            )))
-        }
+        _ => return Err(OpError::NotSingleFileFormat(archive_name.to_string())),
     };
     let _ = archive_name;
     Ok((program.to_string(), vec!["-c".to_string(), source_name.to_string()]))
@@ -341,13 +323,14 @@ fn run_tool_prog(program: &str, args: &[String], cwd: Option<&Path>) -> Result<(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr = stderr.trim();
-        return Err(OpError::Io(std::io::Error::other(
-            format!("{program} failed ({})", if stderr.is_empty() {
+        return Err(OpError::ToolFailed {
+            program: program.to_string(),
+            detail: if stderr.is_empty() {
                 output.status.to_string()
             } else {
                 stderr.to_string()
-            }),
-        )));
+            },
+        });
     }
     Ok(())
 }

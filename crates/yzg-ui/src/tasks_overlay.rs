@@ -7,6 +7,7 @@
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
+use yzg_core::i18n::{Value, t, t0};
 
 /// How a task is displayed in the list.
 #[derive(Clone, Debug)]
@@ -30,7 +31,10 @@ pub(crate) struct TasksOverlay {
 
 impl TasksOverlay {
     pub(crate) fn new() -> Self {
-        let title = gtk::Label::builder().label("Tasks").xalign(0.0).build();
+        let title = gtk::Label::builder()
+            .label(t0("y-tasks-title"))
+            .xalign(0.0)
+            .build();
         title.add_css_class("keycap");
 
         let summary = gtk::Label::builder().xalign(1.0).build();
@@ -146,9 +150,15 @@ impl TasksOverlay {
         }
 
         self.summary.set_label(&if rows.is_empty() {
-            "No tasks".to_string()
+            t0("y-no-tasks")
         } else {
-            format!("{} running · {} total", running, rows.len())
+            t(
+                "y-tasks-summary",
+                &[
+                    ("running", Value::num(running as i64)),
+                    ("total", Value::num(rows.len() as i64)),
+                ],
+            )
         });
     }
 

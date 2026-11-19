@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use yzg_core::fileinfo::{format_mode, format_unix_time};
+use yzg_core::i18n::{Value, t, t0};
 use yzg_core::EntryKind;
 
 use crate::{OpError, format_size};
@@ -46,16 +47,20 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
 
     let mut rows: Vec<(String, String)> = Vec::new();
 
-    let kind_label = match kind {
-        EntryKind::Directory => "directory",
-        EntryKind::File => "file",
-        EntryKind::Symlink => "symlink",
-        EntryKind::Other => "other",
-    };
-    rows.push(("Type".into(), format!("{display_name} — {kind_label}")));
+    let kind_label = kind_label(kind);
+    rows.push((
+        t0("y-fi-type"),
+        t(
+            "y-fi-type-value",
+            &[
+                ("name", Value::str(display_name.to_string())),
+                ("kind", Value::str(kind_label.clone())),
+            ],
+        ),
+    ));
 
     if kind == EntryKind::Symlink && let Ok(target) = fs::read_link(path) {
-        rows.push(("Link target".into(), target.display().to_string()));
+        rows.push((t0("y-fi-link-target"), target.display().to_string()));
         // Does the target exist? (dangling → note). Resolve relative
         // targets relative to the directory of the link.
         let resolved = if target.is_absolute() {
@@ -67,20 +72,23 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
         };
         match fs::symlink_metadata(&resolved) {
             Ok(zmeta) => rows.push((
-                "Target type".into(),
-                kind_label_of(zmeta.file_type().is_symlink(), zmeta.is_dir(), zmeta.is_file())
-                    .to_string(),
+                t0("y-fi-target-type"),
+                kind_label_of(
+                    zmeta.file_type().is_symlink(),
+                    zmeta.is_dir(),
+                    zmeta.is_file(),
+                ),
             )),
-            Err(_) => rows.push(("Target".into(), "dangling (target missing)".into())),
+            Err(_) => rows.push((t0("y-fi-target"), t0("y-fi-dangling"))),
         }
     }
 
     rows.push((
-        "Mode".into(),
+        t0("y-fi-mode"),
         format!("{} ({:#o})", format_mode(mode, kind), mode),
     ));
-    rows.push(("Owner".into(), owner.to_string()));
-    rows.push(("Group".into(), group.to_string()));
+    rows.push((t0("y-fi-owner"), owner.to_string()));
+    rows.push((t0("y-fi-group"), group.to_string()));
 
     match kind {
         EntryKind::Directory => {
@@ -88,30 +96,30 @@ pub fn query(path: &Path, display_name: &str) -> Result<FileInfoRows, OpError> {
             // filesystem-dependent and meaningless.
             let count = fs::read_dir(path).map(|rd| rd.count()).unwrap_or(usize::MAX);
             rows.push((
-                "Entries".into(),
+                t0("y-fi-entries"),
                 if count == usize::MAX {
-                    "unreadable".into()
+                    t0("y-fi-unreadable")
                 } else {
                     count.to_string()
                 },
             ));
         }
         _ => {
-            rows.push(("Size".into(), format_size(size).to_string()));
+            rows.push((t0("y-fi-size"), format_size(size).to_string()));
         }
     }
 
     if modified >= 0 {
-        rows.push(("Modified".into(), format_unix_time(modified)));
+        rows.push((t0("y-fi-modified"), format_unix_time(modified)));
     }
     if created >= 0 {
-        rows.push(("Created".into(), format_unix_time(created)));
+        rows.push((t0("y-fi-created"), format_unix_time(created)));
     }
     if nlink > 1 || kind == EntryKind::Other {
-        rows.push(("Hard links".into(), nlink.to_string()));
+        rows.push((t0("y-fi-hard-links"), nlink.to_string()));
     }
-    rows.push(("Inode".into(), inode.to_string()));
-    rows.push(("Path".into(), path.display().to_string()));
+    rows.push((t0("y-fi-inode"), inode.to_string()));
+    rows.push((t0("y-fi-path"), path.display().to_string()));
 
     Ok(FileInfoRows { rows })
 }
@@ -143,44 +151,55 @@ pub fn common_rows(paths: &[PathBuf]) -> Vec<(String, String)> {
         }
     }
 
+    // Pluralized kind counts via the y-count-* catalog messages.
     let mut parts: Vec<String> = Vec::new();
     if files > 0 {
-        parts.push(if files == 1 { "1 file".into() } else { format!("{files} files") });
+        parts.push(t("y-count-file", &[("n", Value::num(files as i64))]));
     }
     if dirs > 0 {
-        parts.push(if dirs == 1 { "1 directory".into() } else { format!("{dirs} directories") });
+        parts.push(t("y-count-directory", &[("n", Value::num(dirs as i64))]));
     }
     if symlinks > 0 {
-        parts.push(if symlinks == 1 { "1 symlink".into() } else { format!("{symlinks} symlinks") });
+        parts.push(t("y-count-symlink", &[("n", Value::num(symlinks as i64))]));
     }
     if others > 0 {
-        parts.push(if others == 1 { "1 other".into() } else { format!("{others} others") });
+        parts.push(t("y-count-other", &[("n", Value::num(others as i64))]));
     }
 
     let mut rows: Vec<(String, String)> = Vec::new();
     rows.push((
-        "Entries".into(),
-        if paths.len() == 1 { "1 entry".into() } else { format!("{} entries", paths.len()) },
+        t0("y-fi-entries"),
+        t("y-entries", &[("n", Value::num(paths.len() as i64))]),
     ));
-    rows.push(("Of which".into(), parts.join(", ")));
+    rows.push((t0("y-fi-of-which"), parts.join(", ")));
     if files > 0 {
-        rows.push(("Total size".into(), format_size(total_size).to_string()));
+        rows.push((t0("y-fi-total-size"), format_size(total_size).to_string()));
     }
     if missing > 0 {
-        rows.push(("Unreadable".into(), format!("{missing} missing")));
+        rows.push((
+            t0("y-fi-unreadable-row"),
+            t("y-fi-missing", &[("n", Value::num(missing as i64))]),
+        ));
     }
     rows
 }
 
-fn kind_label_of(is_symlink: bool, is_dir: bool, is_file: bool) -> &'static str {
-    if is_symlink {
-        "symlink"
-    } else if is_dir {
-        "directory"
-    } else if is_file {
-        "file"
-    } else {
-        "other"
+/// Translated kind label for an [`EntryKind`].
+fn kind_label(kind: EntryKind) -> String {
+    match kind {
+        EntryKind::Directory => t0("y-kind-directory"),
+        EntryKind::File => t0("y-kind-file"),
+        EntryKind::Symlink => t0("y-kind-symlink"),
+        EntryKind::Other => t0("y-kind-other"),
+    }
+}
+
+fn kind_label_of(is_symlink: bool, is_dir: bool, is_file: bool) -> String {
+    match (is_symlink, is_dir, is_file) {
+        (true, _, _) => t0("y-kind-symlink"),
+        (_, true, _) => t0("y-kind-directory"),
+        (_, _, true) => t0("y-kind-file"),
+        (_, _, _) => t0("y-kind-other"),
     }
 }
 

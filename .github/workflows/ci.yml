@@ -40,6 +40,10 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     needs: check
+    env:
+      # The smoke assertions match the English UI strings; pin the locale
+      # so they do not depend on the runner environment.
+      LC_ALL: C.UTF-8
     steps:
       - name: Install build and display dependencies
         run: |

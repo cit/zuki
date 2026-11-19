@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use libadwaita as adw;
 
-use yzg_config::{ConfigPaths, KeyEvent, Keymap, KeymapConfig, TargetOs, parse_key};
+use yzg_config::{AppConfig, ConfigPaths, KeyEvent, Keymap, KeymapConfig, TargetOs, parse_key};
 use yzg_core::AppState;
 use yzg_ui::UiOptions;
 
@@ -33,6 +33,7 @@ fn main() -> glib::ExitCode {
     };
 
     let keymap = load_keymap();
+    init_locale();
 
     let app = adw::Application::builder()
         .application_id("io.github.yazi_gtk.Yzg")
@@ -99,6 +100,24 @@ fn load_keymap() -> KeymapConfig {
             }
         }
     }
+}
+
+/// Selects the UI language before any translated string is produced
+/// (the initial state already carries a status text): the `language`
+/// setting from `config.toml` wins over the locale environment.
+fn init_locale() {
+    let config = AppConfig::load(&ConfigPaths::discover()).unwrap_or_else(|error| {
+        eprintln!("yzg: cannot load config.toml: {error}; using defaults");
+        AppConfig::default()
+    });
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let locale = yzg_core::i18n::resolve_locale(
+        config.language.as_deref(),
+        env("LC_ALL").as_deref(),
+        env("LC_MESSAGES").as_deref(),
+        env("LANG").as_deref(),
+    );
+    yzg_core::i18n::init(locale);
 }
 
 fn gtk_args(argv: &[String]) -> Vec<String> {
