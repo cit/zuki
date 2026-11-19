@@ -132,7 +132,7 @@ xvfb-run -a --server-args='-screen 0 1400x900x24' env GDK_BACKEND=x11 \
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 

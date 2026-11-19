@@ -168,17 +168,17 @@ public surface of our API remains independent of that.
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ yzg-ui (GTK4/libadwaita)                                     │
-│ Widgets, ViewModels, Keymap-Controller, Dialoge, CSS         │
+│ Widgets, ViewModels, Keymap-Controller, Dialogs, CSS         │
 ├──────────────────────────────────────────────────────────────┤
-│ yzg-core (reines Rust, kein GTK)                             │
+│ yzg-core (pure Rust, no GTK)                                 │
 │ AppState, Actions, Reducer, Tabs, Selection, Yank, History   │
-│ Sort/Filter/Find/Search-State, Task-View, Keymap-Modell      │
+│ Sort/Filter/Find/Search-State, Task-View, Keymap model       │
 ├──────────────────────────────────────────────────────────────┤
 │ Services                                                     │
 │ yzg-scheduler · yzg-preview · yzg-search · yzg-plugin        │
 │ yzg-config · yzg-dds                                         │
 ├──────────────────────────────────────────────────────────────┤
-│ Infrastruktur                                               │
+│ Infrastructure                                               │
 │ yzg-fs · yzg-vfs · GIO/GVfs · SFTP · OS-Integration          │
 └──────────────────────────────────────────────────────────────┘
 ```

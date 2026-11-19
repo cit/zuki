@@ -59,11 +59,11 @@ Two levels (levels separated, because a pure app measurement window cannot disti
 ## Reproduction
 
 ```sh
-# Fixtures (Shell-Loop oder schneller via python3/bash+xargs):
+# Fixtures (shell loop, or faster via python3/bash+xargs):
 mkdir -p /tmp/yzg-stress/{50k,5k}
 cd /tmp/yzg-stress/50k && for i in $(seq 0 49999); do : > file_$(printf %05d $i).dat; done
 
-# App-Smoke unter Xvfb:
+# App smoke under Xvfb:
 Xvfb :99 -screen 0 1400x900x24 &
 DISPLAY=:99 GDK_BACKEND=x11 ./target/release/yzg --path /tmp/yzg-stress/50k --smoke-ms 8000
 ```

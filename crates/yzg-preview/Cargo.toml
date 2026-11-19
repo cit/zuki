@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Preview-Provider für Text, JSON, Verzeichnisse und Binärdateien"
+description = "Preview providers for text, JSON, directories and binary files"
 
 [dependencies]
 gdk-pixbuf.workspace = true

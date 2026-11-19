@@ -18,8 +18,8 @@ keymap = [
 	{ on = "j",      run = "arrow next", desc = "Next file" },
 	{ on = "<Up>",   run = "arrow prev", desc = "Previous file" },
 	{ on = "<Down>", run = "arrow next", desc = "Next file" },
-	# Emacs-Konvention für Cursor-Movement (viele Nutzer haben das in der
-	# Muskulatur). Wichtig für Paletten/Dialoge, die `j`/`k` tippen wollen.
+	# Emacs convention for cursor movement (muscle memory for many users).
+	# Important for palettes/dialogs where `j`/`k` must be typeable.
 	{ on = "<C-p>",  run = "arrow prev", desc = "Previous file" },
 	{ on = "<C-n>",  run = "arrow next", desc = "Next file" },
 
@@ -92,10 +92,10 @@ keymap = [
 	{ on = "s",         run = "search --via=fd",             desc = "Search files by name via fd" },
 	{ on = "S",         run = "search --via=rg",             desc = "Search files by content via ripgrep" },
 	{ on = "<C-s>",     run = "escape --search",             desc = "Cancel the ongoing search" },
-	# yazi-z ist „plugin fzf"; in yzg ist fzf eingebaut als nativer Dialog,
-    # der den Subtree via ignore::Walk scannt und clientseitig filtert.
+	# yazi's z is "plugin fzf"; yzg has it built in as a native dialog
+	# that scans the subtree via ignore::Walk and filters client-side.
 	{ on = "z",         run = "plugin fzf",                  desc = "Jump to a file/directory via fzf" },
-	# yazi-Z ist zoxide; in yzg direkt eingebaut (kein Plugin nötig).
+	# yazi's Z is zoxide; built into yzg directly (no plugin needed).
 	{ on = "Z",         run = "zoxide",                      desc = "Jump to a directory via zoxide" },
 
 	# Linemode

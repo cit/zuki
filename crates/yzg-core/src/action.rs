@@ -613,7 +613,9 @@ mod tests {
         // the rest is the command for `sh -c`.
         assert_eq!(
             shell("shell --orphan --confirm kitty"),
-            [Action::Shell { command: "kitty".to_string() }]
+            [Action::Shell {
+                command: "kitty".to_string()
+            }]
         );
         // Bare `shell` (yazi `;` = `shell --interactive`) → prompt.
         assert_eq!(shell("shell"), [Action::ShellPrompt]);

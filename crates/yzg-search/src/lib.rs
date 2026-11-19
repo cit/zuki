@@ -206,7 +206,7 @@ mod tests {
             .unwrap();
             // Hidden file
             let mut f = std::fs::File::create(sub.join(".hidden")).unwrap();
-            write!(f, "i am hidden\n").unwrap();
+            writeln!(f, "i am hidden").unwrap();
             dir
         })
     }

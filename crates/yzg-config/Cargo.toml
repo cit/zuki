@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Konfiguration, Keymap-Parser und Pfade für Yazi GTK"
+description = "Configuration, keymap parser and paths for Yazi GTK"
 
 [dependencies]
 bitflags.workspace = true

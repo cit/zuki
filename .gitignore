@@ -1,6 +1,6 @@
-# Build-Artefakte
+# Build artifacts
 /target
 /spikes/*/target
 
-# Reproduzierbar erzeugte Spike-Fixtures (siehe fixtures/generate.sh)
+# Reproducibly generated spike fixtures (see fixtures/generate.sh)
 /spikes/preview-backend/fixtures/generated/

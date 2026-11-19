@@ -2253,7 +2253,12 @@ mod tests {
         );
         // Cursor on `b` (file) → CURRENT = b. No mark → SELECTED = cursor.
         state.select(1);
-        let effects = reduce(&mut state, Action::Shell { command: "kitty".into() });
+        let effects = reduce(
+            &mut state,
+            Action::Shell {
+                command: "kitty".into(),
+            },
+        );
         assert_eq!(
             effects,
             vec![Effect::Shell {
@@ -2278,7 +2283,12 @@ mod tests {
         state.selected.insert(0);
         state.selected.insert(1);
         state.select(2);
-        let effects = reduce(&mut state, Action::Shell { command: "ls".into() });
+        let effects = reduce(
+            &mut state,
+            Action::Shell {
+                command: "ls".into(),
+            },
+        );
         assert_eq!(
             effects,
             vec![Effect::Shell {
@@ -2559,7 +2569,11 @@ mod tests {
         // Yazi parity: Enter on an archive (open table → extract)
         // extracts instead of "open with app".
         let mut state = AppState::new(PathBuf::from("/work"));
-        loaded(&mut state, "/work", vec![entry("a.zip", false), entry("b.md", false)]);
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a.zip", false), entry("b.md", false)],
+        );
         assert_eq!(
             reduce(&mut state, Action::Enter),
             [Effect::Extract {
@@ -2607,7 +2621,11 @@ mod tests {
     #[test]
     fn fileinfo_action_single_cursor_entry() {
         let mut state = AppState::new(PathBuf::from("/work"));
-        loaded(&mut state, "/work", vec![entry("a.txt", false), entry("dir", true)]);
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a.txt", false), entry("dir", true)],
+        );
         state.select(0);
         assert_eq!(
             reduce(&mut state, Action::FileInfo),
@@ -2653,10 +2671,7 @@ mod tests {
         assert_eq!(
             effects,
             [Effect::FileInfo {
-                paths: vec![
-                    PathBuf::from("/work/a"),
-                    PathBuf::from("/work/c")
-                ]
+                paths: vec![PathBuf::from("/work/a"), PathBuf::from("/work/c")]
             }]
         );
         assert!(
@@ -2687,10 +2702,19 @@ mod tests {
     #[test]
     fn compress_action_resolves_relative_archive_against_cwd() {
         let mut state = AppState::new(PathBuf::from("/work"));
-        loaded(&mut state, "/work", vec![entry("a.txt", false), entry("b.txt", false)]);
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a.txt", false), entry("b.txt", false)],
+        );
         state.select(0);
         assert_eq!(
-            reduce(&mut state, Action::Compress { archive: "out.zip".into() }),
+            reduce(
+                &mut state,
+                Action::Compress {
+                    archive: "out.zip".into()
+                }
+            ),
             [Effect::Compress {
                 sources: vec![PathBuf::from("/work/a.txt")],
                 dst: PathBuf::from("/work"),
@@ -2705,7 +2729,12 @@ mod tests {
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         state.select(0);
         assert_eq!(
-            reduce(&mut state, Action::Compress { archive: "/tmp/out.zip".into() }),
+            reduce(
+                &mut state,
+                Action::Compress {
+                    archive: "/tmp/out.zip".into()
+                }
+            ),
             [Effect::Compress {
                 sources: vec![PathBuf::from("/work/a.txt")],
                 dst: PathBuf::from("/work"),
@@ -2719,7 +2748,12 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         // No entries → focused_paths empty → no effect.
         assert_eq!(
-            reduce(&mut state, Action::Compress { archive: "out.zip".into() }),
+            reduce(
+                &mut state,
+                Action::Compress {
+                    archive: "out.zip".into()
+                }
+            ),
             Vec::<Effect>::new()
         );
     }

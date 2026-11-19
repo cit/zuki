@@ -10,8 +10,9 @@ making changes.
 ```bash
 cargo build              # dev binary
 cargo test --workspace   # ~210 tests are the gate
-cargo clippy --workspace
-./target/debug/yzg --path /irgendwo
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
+./target/debug/yzg --path /some/directory
 
 # UI smoke test (xvfb-run; LC_ALL pins the English strings):
 LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes yzg-smoke: … to stderr
