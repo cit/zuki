@@ -214,16 +214,19 @@ fn build_entry(entry: &fs::DirEntry, show_hidden: bool) -> Option<FsEntry> {
 
     let entry_path = entry.path();
     let symlink = entry.file_type().ok().is_some_and(|kind| kind.is_symlink());
-    let metadata = fs::metadata(&entry_path)
-        .ok()
-        .or_else(|| entry.metadata().ok());
-    let kind = match (&metadata, symlink) {
-        (Some(metadata), _) if metadata.is_dir() => EntryKind::Directory,
-        (Some(metadata), _) if metadata.is_file() => EntryKind::File,
-        (Some(_), _) => EntryKind::Other,
-        (None, true) => EntryKind::Symlink,
-        (None, false) => EntryKind::Other,
+    // Links are listed as the type of their target, so a link to a
+    // directory can be entered like one.
+    let target = fs::metadata(&entry_path).ok();
+    let kind = match &target {
+        Some(metadata) if metadata.is_dir() => EntryKind::Directory,
+        Some(metadata) if metadata.is_file() => EntryKind::File,
+        Some(_) => EntryKind::Other,
+        // The target cannot be resolved: a dangling (or looping) link.
+        None if symlink => EntryKind::Symlink,
+        None => EntryKind::Other,
     };
+    // Size and time of a dangling link come from the link itself.
+    let metadata = target.or_else(|| entry.metadata().ok());
 
     Some(FsEntry {
         name,
@@ -558,6 +561,32 @@ mod tests {
             .map(|entry| entry.name)
             .collect::<Vec<_>>();
         assert_eq!(names, ["zdir", ".hidden", "afile"]);
+    }
+
+    #[test]
+    fn links_are_listed_as_their_target_and_dangling_links_as_symlinks() {
+        let dir = TempDir::new("links");
+        fs::create_dir(dir.0.join("real-dir")).unwrap();
+        File::create(dir.0.join("real-file")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("real-dir"), dir.0.join("to-dir")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("real-file"), dir.0.join("to-file")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("missing"), dir.0.join("dangling")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("loop"), dir.0.join("loop")).unwrap();
+
+        let entries = read_directory(&dir.0, &ListingOptions::default()).unwrap();
+        let kind = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("{name} not listed"))
+                .kind
+        };
+        assert_eq!(kind("to-dir"), EntryKind::Directory);
+        assert_eq!(kind("to-file"), EntryKind::File);
+        assert_eq!(kind("dangling"), EntryKind::Symlink);
+        assert_eq!(kind("loop"), EntryKind::Symlink);
+        assert_eq!(kind("real-dir"), EntryKind::Directory);
+        assert_eq!(kind("real-file"), EntryKind::File);
     }
 
     #[test]

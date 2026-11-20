@@ -9,7 +9,7 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~210 tests are the gate
+cargo test --workspace   # ~215 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/yzg --path /some/directory
@@ -148,6 +148,15 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `unsafe { row.set_data(KEY, position) }`, and click/gesture handlers read it via
   `unsafe { row.data::<u32>(KEY) }`. For the active-vs-background page, an additional
   qdata tag store is set on the `gtk::ListView` (PAGE_TAG_KEY "0"/"1").
+- **File type icons (`crates/yzg-ui/src/icons.rs`):** FR-CFG-008 "GTK symbolic" mode, used by
+  the list and the parent column. The type is guessed from the **file name only** via
+  GIO/shared-mime-info (no I/O in `connect_bind`); GIO's `-symbolic` names are kept in order and
+  `text-x-generic-symbolic` is appended, so the list stays monochrome and never shows the
+  "missing image" placeholder. Which icon is drawn depends on the icon theme (Adwaita has ~20
+  type icons: image, audio, video, package, office documents, font, executable, …). Directories
+  always use `folder-symbolic` — the themed icons for Documents/Pictures/Music look like file
+  icons. Only dangling links are `EntryKind::Symlink`; other links take the icon of their name.
+  The smoke report prints the preference list of the cursor entry as `icon=`.
 - **Smoke report**: `yzg-smoke: cwd=…` at the end of the run on stderr. All keys that
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline
@@ -194,4 +203,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 209).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 216).

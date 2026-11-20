@@ -3,6 +3,7 @@
 pub mod window;
 
 mod bottom_menu;
+mod icons;
 mod inline_prompt;
 mod tasks_overlay;
 

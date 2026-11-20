@@ -4,7 +4,7 @@ A native **GTK4/libadwaita file manager** for Linux that replicates the
 functional scope of [Yazi](https://yazi-rs.github.io/) — without any
 terminal dependency and without painting a TUI into a GTK window.
 
-> **Status: M1 — well advanced.** The workspace builds, ~190 tests are
+> **Status: M1 — well advanced.** The workspace builds, ~215 tests are
 > green, and the application covers most of Yazi's core scope:
 > Miller-Columns layout, navigation/history, hidden files, tabs (incl.
 > renaming via `t r`), Which-Key menu, Find/Filter (`/`, `?`, `f`),
@@ -14,7 +14,8 @@ terminal dependency and without painting a TUI into a GTK window.
 > file info (`i`, incl. combined info for marked entries), FS watch-based
 > auto-reload, Open-With dialog, zoxide (`z`/`Z`), Jump (`z` → cwd-walk
 > with `Ctrl-Space`), Task-Manager (`w`), shell search (`s` via fd, `S`
-> via rg), and previews for text/JSON/image/**PDF**/directory/binary.
+> via rg), file type icons from the icon theme, English and German UI,
+> and previews for text/JSON/image/**PDF**/directory/binary.
 > Still missing: bulk rename in visual mode, parent hover preview,
 > sort by clicking column headers, and dropping files in from other
 > applications (currently crashes).
