@@ -489,6 +489,14 @@ y-preview-directory =
         *[other] { $n } Einträge
     }
 
+y-preview-archive =
+    Archiv · { $n ->
+        [one] 1 Eintrag
+        *[other] { $n } Einträge
+    }
+
+y-preview-archive-capped = … weitere Einträge (begrenzt auf { $n})
+
 y-preview-more-entries = … { $n } Einträge mehr
 
 y-preview-binary = Binärdatei · { $size }
