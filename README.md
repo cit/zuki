@@ -63,7 +63,6 @@ crates/
   yzg-ui/        GTK4/libadwaita window, Miller Columns, tabs, dialogs, smoke
 src/main.rs      GApplication, arguments, configuration, window setup
 data/            Embedded Yazi default keymap (MIT, attributed)
-spikes/          M0 throwaway spikes, not part of the product
 ```
 
 ## Build and run

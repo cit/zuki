@@ -3,7 +3,7 @@
 - **Milestone:** M0
 - **Date:** 2026-11-05
 - **Status:** completed
-- **Code:** [`spikes/listview-perf/`](../spikes/listview-perf/) (throwaway code)
+- **Code:** removed (throwaway code; recoverable from the git history)
 - **Question:** Can `GtkListView` carry a file manager with 10k/100k/500k entries,
   or is a custom virtualized widget needed?
 
@@ -113,6 +113,9 @@ otherwise). Next in M0: keymap parser spike and preview backend spike; then
 the Cargo workspace and the vertical slice.
 
 ## 8. Reproduction
+
+The spike code has been removed from the repository; the commands below
+apply to the version preserved in the git history.
 
 ```bash
 cd yazi-gtk/spikes/listview-perf
