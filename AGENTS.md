@@ -24,6 +24,7 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - `fd` (search via `s`)
 - `rg` (search via `S`)
 - `pdftoppm` (PDF preview; yazi uses the same via `pdf.lua`)
+- `libarchive` (archive preview; header-only entry listing)
 
 ## Architecture (short table of contents)
 
@@ -31,7 +32,7 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
-- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), directory listing.
+- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), directory listing.
 - **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously.
 - **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
 - **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
@@ -129,6 +130,23 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   Both run as FileOps tasks (`run_compress`/`run_extract`); reload via
   FS watcher + `ReloadDirectory`. Keymap actions: `compress` →
   `Action::CompressPrompt`, `extract` → `Action::Extract`.
+ - **Archive preview (`yzg-preview/src/archive.rs`, ADR-0002 §5, FR-PRV-006):**
+   container archives (zip/tar incl. all compression layers/7z/rar) render an
+   **entry list** instead of a hex dump, via the system libarchive with an own
+   thin FFI over the stable `archive_read_*` API (`libarchive2` rejected:
+   CMake bundling). Dispatch in `preview_path` sits **after PDF, before the
+   text/binary branch** — archives are full of NUL bytes. Listing is
+   header-only (`archive_read_next_header`, no extraction), stops after
+   `max_archive_entries`+1 entries (truncation → `y-preview-archive-capped`
+   note; the true total is unknown by design, so no "N more entries"), and
+   any error (unknown format, corrupt file, `> max_archive_bytes`)
+   returns `None` → the existing binary/text fallback, never an empty preview.
+   Two empirically found libarchive traps: the **public** `ARCHIVE_EOF` is
+   **1** (not -1, see `archive.h`), and `archive_read_open_fd` must use a real
+   block size (`READ_BLOCK_SIZE = 10240`) — with `0` the format detection
+   breaks (the 7z reader runs first). Unit-test fixtures are hand-rolled
+   (ustar byte stream, stored-deflate gzip member, stored zip), no external
+   tools.
 - **File info (`i`):** yzg's own (yazi 26.x has no fileinfo feature, only
   `mediainfo` as an Open action for media). `Effect::FileInfo { paths }` with
   `focused_paths` (Marks > Visual > Cursor, like Compress/Remove): **1 entry**
@@ -211,4 +229,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 217).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 226).

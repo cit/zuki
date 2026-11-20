@@ -10,8 +10,11 @@ use std::io::Read;
 use std::path::Path;
 
 use gdk_pixbuf::prelude::*;
+use yzg_core::ArchiveKind;
 use yzg_core::i18n::{Value, t, t0};
 use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory};
+
+mod archive;
 
 /// Upper limits from ADR-0002. Bytes refer to read file contents.
 #[derive(Clone, Debug)]
@@ -20,6 +23,12 @@ pub struct PreviewLimits {
     pub max_json_bytes: usize,
     pub max_binary_bytes: usize,
     pub max_directory_entries: usize,
+    /// Most archive entries shown in the listing preview.
+    pub max_archive_entries: usize,
+    /// Archives larger than this are not listed and fall back to the
+    /// binary preview (a giant zip would force a long central-directory
+    /// scan in libarchive).
+    pub max_archive_bytes: u64,
     pub max_image_bytes: usize,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
@@ -34,6 +43,8 @@ impl Default for PreviewLimits {
             max_json_bytes: 8 * 1024 * 1024,
             max_binary_bytes: 4 * 1024,
             max_directory_entries: 500,
+            max_archive_entries: 500,
+            max_archive_bytes: 4 * 1024 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
@@ -46,6 +57,7 @@ pub enum PreviewMode {
     Text,
     Json,
     Directory,
+    Archive,
     Binary,
     Image,
     Empty,
@@ -135,6 +147,15 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
     // binary PDFs). If pdftoppm is missing or rendering fails,
     // we fall back at the end to the binary/text fallback.
     if let Some(preview) = pdf_preview(path, &title, &metadata, limits) {
+        return preview;
+    }
+    // Archive contents (zip/tar/7z/rar, with or without compression) via
+    // the system libarchive. MUST COME BEFORE the text/binary branch,
+    // because archives are full of NUL bytes and would otherwise end up
+    // as a hex dump. On any listing error the existing binary/text
+    // fallback kicks in, so a misnamed or corrupt file never shows an
+    // empty preview.
+    if let Some(preview) = archive_preview(path, &title, &metadata, limits) {
         return preview;
     }
 
@@ -247,6 +268,83 @@ fn directory_preview(
         }
         Err(error) => Preview::error(title, error.to_string()),
     }
+}
+
+/// Lists the entries of an archive (FR-PRV-006), like the directory
+/// preview but via the system libarchive. Returns `None` when the file
+/// is not a recognizable archive container (a plain `.gz` is compressed
+/// single-file data, not a collection) or when the listing fails — the
+/// caller then falls back to the text/binary preview.
+fn archive_preview(
+    path: &Path,
+    title: &str,
+    metadata: &fs::Metadata,
+    limits: &PreviewLimits,
+) -> Option<Preview> {
+    // Only formats that contain a collection of files.
+    let kind = ArchiveKind::detect(title);
+    if !matches!(
+        kind,
+        ArchiveKind::Zip
+            | ArchiveKind::Tar
+            | ArchiveKind::TarGz
+            | ArchiveKind::TarXz
+            | ArchiveKind::TarZst
+            | ArchiveKind::TarBz2
+            | ArchiveKind::SevenZip
+            | ArchiveKind::Rar
+    ) {
+        return None;
+    }
+    if metadata.len() > limits.max_archive_bytes {
+        return None;
+    }
+
+    let entries = archive::list_archive(path, limits.max_archive_entries).ok()?;
+    let total = entries.len();
+    let truncated = total > limits.max_archive_entries;
+    let shown = entries.iter().take(limits.max_archive_entries);
+
+    // Same row format as the directory preview: `name/` for folders,
+    // `name  size` for files. Archive paths are nested, so the full
+    // relative path is shown (a trailing slash of the entry name itself
+    // would double up with the marker).
+    let mut body = String::new();
+    for entry in shown {
+        let name = entry.name.strip_suffix('/').unwrap_or(&entry.name);
+        if entry.is_dir {
+            body.push_str(name);
+            body.push_str("/\n");
+        } else {
+            body.push_str(&format!("{name}  {}\n", format_size(entry.size)));
+        }
+    }
+    if truncated {
+        // The true total is unknown by design (the header scan stops at the
+        // cap), so the note says the listing was capped, not how many more
+        // entries the archive holds.
+        body.push_str(&t(
+            "y-preview-archive-capped",
+            &[("n", Value::num(limits.max_archive_entries as i64))],
+        ));
+        body.push('\n');
+    }
+
+    Some(Preview {
+        mode: PreviewMode::Archive,
+        title: title.to_string(),
+        subtitle: t(
+            "y-preview-archive",
+            &[(
+                "n",
+                Value::num(total.min(limits.max_archive_entries) as i64),
+            )],
+        ),
+        body,
+        image: None,
+        truncated,
+        language: None,
+    })
 }
 
 fn binary_preview(
@@ -810,6 +908,240 @@ mod tests {
         // Must NOT crash or return "empty" — should end up in the
         // binary fallback, because a broken PDF contains binary data.
         assert_ne!(preview.mode, PreviewMode::Image);
+    }
+
+    /// CRC-32 (IEEE) as required by the gzip and zip containers.
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in data {
+            a = (a + byte as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+
+    /// A gzip member holding `data` as a single (chunked) stored deflate
+    /// block — hand-rolled so the tests need no external tools.
+    fn gzip_compress(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0x03];
+        for chunk in data.chunks(0xffff) {
+            out.push(0x01); // BFINAL=1, BTYPE=00 (stored)
+            let len = chunk.len() as u16;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(len ^ 0xffff).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+        out.extend_from_slice(&adler32(data).to_le_bytes());
+        out.extend_from_slice(&crc32(data).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out
+    }
+
+    /// A zip archive with all entries stored (uncompressed).
+    fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let u16 = |value: u16| value.to_le_bytes();
+        let u32 = |value: u32| value.to_le_bytes();
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let crc = crc32(data);
+            let offset = out.len() as u32;
+            let size = data.len() as u32;
+            // Local file header.
+            out.extend_from_slice(&u32(0x04034b50));
+            out.extend_from_slice(&u16(20)); // version needed
+            out.extend_from_slice(&u16(0)); // flags
+            out.extend_from_slice(&u16(0)); // method: stored
+            out.extend_from_slice(&u16(0)); // mod time
+            out.extend_from_slice(&u16(0)); // mod date
+            out.extend_from_slice(&u32(crc));
+            out.extend_from_slice(&u32(size));
+            out.extend_from_slice(&u32(size));
+            out.extend_from_slice(&u16(name.len() as u16));
+            out.extend_from_slice(&u16(0)); // extra length
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            // Central directory header.
+            central.extend_from_slice(&u32(0x02014b50));
+            central.extend_from_slice(&u16(20)); // version made by
+            central.extend_from_slice(&u16(20)); // version needed
+            central.extend_from_slice(&u16(0)); // flags
+            central.extend_from_slice(&u16(0)); // method
+            central.extend_from_slice(&u16(0)); // mod time
+            central.extend_from_slice(&u16(0)); // mod date
+            central.extend_from_slice(&u32(crc));
+            central.extend_from_slice(&u32(size));
+            central.extend_from_slice(&u32(size));
+            central.extend_from_slice(&u16(name.len() as u16));
+            central.extend_from_slice(&u16(0)); // extra length
+            central.extend_from_slice(&u16(0)); // comment length
+            central.extend_from_slice(&u16(0)); // disk number start
+            central.extend_from_slice(&u16(0)); // internal attributes
+            central.extend_from_slice(&u32(0)); // external attributes
+            central.extend_from_slice(&u32(offset));
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd_offset = out.len() as u32;
+        out.extend_from_slice(&central);
+        // End of central directory.
+        out.extend_from_slice(&u32(0x06054b50));
+        out.extend_from_slice(&u16(0)); // disk number
+        out.extend_from_slice(&u16(0)); // disk with central directory
+        out.extend_from_slice(&u16(entries.len() as u16));
+        out.extend_from_slice(&u16(entries.len() as u16));
+        out.extend_from_slice(&u32(central.len() as u32));
+        out.extend_from_slice(&u32(cd_offset));
+        out.extend_from_slice(&u16(0)); // comment length
+        out
+    }
+
+    #[test]
+    fn previews_zip_as_entry_list() {
+        let dir = TempDir::new("zip");
+        let path = dir.write(
+            "stuff.zip",
+            &make_zip(&[("a.txt", b"hello"), ("sub/", b"")]),
+        );
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Archive,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(!preview.truncated);
+        assert!(preview.body.contains("a.txt"), "body: {}", preview.body);
+        assert!(preview.body.contains("sub/"), "body: {}", preview.body);
+        assert!(
+            preview.subtitle.contains("2 entries"),
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    /// A tar wrapped in a hand-rolled gzip member.
+    fn make_tar(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        fn octal(dst: &mut [u8], value: u64) {
+            let digits = format!("{:07o}", value);
+            for (i, ch) in digits.bytes().enumerate() {
+                dst[i] = ch;
+            }
+            dst[7] = 0;
+        }
+        let mut out = Vec::new();
+        for (name, content, is_dir) in entries {
+            let mut header = [0u8; 512];
+            header[..name.len()].copy_from_slice(name.as_bytes());
+            octal(&mut header[100..108], if *is_dir { 0o755 } else { 0o644 });
+            octal(
+                &mut header[124..136],
+                if *is_dir { 0 } else { content.len() as u64 },
+            );
+            header[156] = if *is_dir { b'5' } else { b'0' };
+            header[257..263].copy_from_slice(b"ustar\0");
+            header[263..265].copy_from_slice(b"00");
+            header[148..156].fill(b' ');
+            let sum = header.iter().fold(0u32, |acc, b| acc + *b as u32);
+            header[148..156].copy_from_slice(format!("{:06o}\0 ", sum).as_bytes());
+            out.extend_from_slice(&header);
+            if !is_dir {
+                out.extend_from_slice(content);
+                out.extend(std::iter::repeat_n(
+                    0u8,
+                    (512 - (content.len() % 512)) % 512,
+                ));
+            }
+        }
+        out.extend_from_slice(&[0u8; 1024]);
+        out
+    }
+
+    #[test]
+    fn previews_compressed_tar_as_entry_list() {
+        let dir = TempDir::new("targz");
+        let tar = make_tar(&[("notes.md", b"# hi", false)]);
+        let path = dir.write("backup.tar.gz", &gzip_compress(&tar));
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Archive,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(preview.body.contains("notes.md"), "body: {}", preview.body);
+    }
+
+    #[test]
+    fn archive_entry_limit_truncates() {
+        let dir = TempDir::new("archivelimit");
+        let tar = make_tar(&[
+            ("one", b"x", false),
+            ("two", b"y", false),
+            ("three", b"z", false),
+        ]);
+        let path = dir.write("many.tar", &tar);
+        let limits = PreviewLimits {
+            max_archive_entries: 2,
+            ..PreviewLimits::default()
+        };
+        let preview = preview_path(&path, false, &limits);
+        assert_eq!(preview.mode, PreviewMode::Archive);
+        assert!(preview.truncated);
+        assert!(preview.body.contains("one"));
+        assert!(preview.body.contains("two"));
+        assert!(!preview.body.contains("three"));
+        // Look the cap note up via the translator (with the real limit)
+        // instead of comparing against a literal; `t0` would render the key
+        // itself.
+        assert!(
+            preview
+                .body
+                .contains(t("y-preview-archive-capped", &[("n", Value::num(2))]).as_str())
+        );
+    }
+
+    #[test]
+    fn corrupt_archive_falls_back_to_binary() {
+        let dir = TempDir::new("badarchive");
+        let path = dir.write("broken.zip", b"PK\x03\x04garbage-not-really-zip");
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        // Misnamed or broken archives must not show an empty preview;
+        // the existing hex fallback applies.
+        assert_ne!(preview.mode, PreviewMode::Archive);
+        assert_ne!(preview.mode, PreviewMode::Empty);
+    }
+
+    #[test]
+    fn plain_compression_is_not_a_collection() {
+        // A bare .gz wraps a single file, not a set of entries.
+        let dir = TempDir::new("gz");
+        let path = dir.write("notes.txt.gz", &gzip_compress(b"just a file\n"));
+        let preview = preview_path(&path, false, &PreviewLimits::default());
+        assert_ne!(preview.mode, PreviewMode::Archive);
+    }
+
+    #[test]
+    fn oversized_archive_falls_back_to_binary() {
+        let dir = TempDir::new("archivebig");
+        let path = dir.write("big.zip", &make_zip(&[("a", b"b")]));
+        let limits = PreviewLimits {
+            max_archive_bytes: 4,
+            ..PreviewLimits::default()
+        };
+        let preview = preview_path(&path, false, &limits);
+        assert_ne!(preview.mode, PreviewMode::Archive);
     }
 
     #[test]
