@@ -17,7 +17,8 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive
+            git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
       - uses: actions/checkout@v4
       - name: Cache cargo
         uses: actions/cache@v4
@@ -49,6 +50,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
             xorg-server-xvfb mesa
       - uses: actions/checkout@v4
       - name: Cache cargo

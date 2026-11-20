@@ -4,7 +4,7 @@ A native **GTK4/libadwaita file manager** for Linux that replicates the
 functional scope of [Yazi](https://yazi-rs.github.io/) — without any
 terminal dependency and without painting a TUI into a GTK window.
 
-> **Status: M1 — well advanced.** The workspace builds, ~226 tests are
+> **Status: M1 — well advanced.** The workspace builds, ~231 tests are
 > green, and the application covers most of Yazi's core scope:
 > Miller-Columns layout, navigation/history, hidden files, tabs (incl.
 > renaming via `t r`), Which-Key menu, Find/Filter (`/`, `?`, `f`),
@@ -16,7 +16,7 @@ terminal dependency and without painting a TUI into a GTK window.
 > with `Ctrl-Space`), Task-Manager (`w`), shell search (`s` via fd, `S`
 > via rg), file type icons from the icon theme, English and German UI,
 > and previews for text/JSON/image/**PDF**/directory/**archive** (entry list
-> for zip/tar/7z/rar)/binary.
+> for zip/tar/7z/rar)/**video** (first frame + duration)/binary.
 > Still missing: bulk rename in visual mode, parent hover preview,
 > sort by clicking column headers, and dropping files in from other
 > applications (currently crashes).
@@ -57,7 +57,7 @@ crates/
   yzg-scheduler/ Six reserved lanes, priorities, cooperative cancellation
   yzg-core/      GTK-free state, actions, reducer, history, tab state
   yzg-fs/        Directory listing, sorting, size formatting, ops, file info
-  yzg-preview/   Text/JSON/directory/binary/image + PDF via pdftoppm + archive entries via libarchive
+  yzg-preview/   Text/JSON/directory/binary/image + PDF via pdftoppm + archive entries via libarchive + video first frame via GStreamer
   yzg-jump/      Recursive cwd walker with substring filter (z)
   yzg-search/    fd/rg subprocess wrappers (s / S)
   yzg-zoxide/    zoxide query wrapper (Z)
@@ -72,7 +72,10 @@ Prerequisites (Arch):
 
 ```sh
 sudo pacman -S --needed base-devel rust gtk4 libadwaita gdk-pixbuf2 pkgconf \
-                        zoxide fd ripgrep poppler   # poppler provides pdftoppm
+                        zoxide fd ripgrep poppler libarchive \
+                        gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
+# poppler provides pdftoppm; libarchive the archive preview;
+# gstreamer the video preview (first frame + duration)
 ```
 
 Build and start:

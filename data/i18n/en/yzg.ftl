@@ -506,6 +506,10 @@ y-preview-pdf = pdf · page 1 · { $width }×{ $height } · { $size }
 
 y-preview-image = { $format } · { $width }×{ $height } · { $size }
 
+y-preview-video = { $format } · { $duration } · { $width }×{ $height } · { $size }
+
+y-preview-video-noduration = { $format } · { $width }×{ $height } · { $size }
+
 # ---------------------------------------------------------------------------
 # Filesystem errors (OpError)
 # ---------------------------------------------------------------------------
