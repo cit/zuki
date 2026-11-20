@@ -3,7 +3,7 @@
 - **Milestone:** M0
 - **Date:** 2026-11-05
 - **Status:** completed (with one license decision, see §7)
-- **Code:** [`spikes/preview-backend/`](../spikes/preview-backend/) (throwaway code)
+- **Code:** removed (throwaway code; recoverable from the git history)
 - **Question:** Do GtkSourceView, `GdkTexture`, Poppler, libarchive and
   GStreamer carry the preview pipeline from [PLAN §3.8](PLAN.md), and which
   load times, memory costs and license limits result?
@@ -22,9 +22,8 @@ logs load time, first tick and RSS. It then terminates itself
 | Archive | `libarchive2` 0.2 (`ReadArchive::next_entry`) | Listing without extraction |
 | Video | GStreamer 0.25 (`playbin` + `videoconvert` + `appsink`) | first frame, 1080p |
 
-Fixtures are generated reproducibly with
-[`fixtures/generate.sh`](../spikes/preview-backend/fixtures/generate.sh)
-(not checked in):
+Fixtures were generated reproducibly with `fixtures/generate.sh`
+(part of the removed spike code, see the git history; not checked in):
 
 | Fixture | Size | Purpose |
 |---|---:|---|

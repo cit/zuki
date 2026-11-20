@@ -3,7 +3,7 @@
 - **Milestone:** M0
 - **Date:** 2026-11-05
 - **Status:** completed
-- **Code:** [`spikes/keymap-parser/`](../spikes/keymap-parser/) (throwaway code)
+- **Code:** removed (throwaway code; recoverable from the git history)
 - **Question:** Can Yazi 26.9.1's keymap data model (notation, sequences,
   merge rules, Which-Key) be fully modeled in Rust, and how can GTK key
   events get into it losslessly?
@@ -18,8 +18,8 @@ The spike is deliberately independent of the later product:
   prints statistics, diagnostics, the action inventory, and Which-Key
   resolutions.
 - **Fixture** is the unmodified preset keymap from Yazi v26.9.1
-  (SHA-256 `6308baf2…f2f6b46`, see
-  [`fixtures/NOTICE.md`](../spikes/keymap-parser/fixtures/NOTICE.md)).
+  (SHA-256 `6308baf2…f2f6b46`; the fixture notice was part of
+  the removed spike code, see the git history).
 - **17 integration tests** run against the real preset file, not against
   synthetic mini keymaps.
 - **Cross-check against the source:** The merge and platform semantics were

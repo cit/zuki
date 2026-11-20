@@ -1,6 +1,2 @@
 # Build artifacts
 /target
-/spikes/*/target
-
-# Reproducibly generated spike fixtures (see fixtures/generate.sh)
-/spikes/preview-backend/fixtures/generated/

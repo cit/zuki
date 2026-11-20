@@ -3,7 +3,7 @@
 - **Milestone:** M0
 - **Date:** 2026-11-05
 - **Status:** completed
-- **Code:** [`spikes/scheduler/`](../spikes/scheduler/) (throwaway code)
+- **Code:** removed (throwaway code; recoverable from the git history)
 - **Question:** Do reserved worker lanes, priorities and cooperative
   cancellation carry a preview storm without evicting file operations – and
   which chunk size is needed for cancellation within the frame budget?
@@ -43,6 +43,9 @@ decode/copy costs and I/O wait times are not part of the measurement (see §7).
 - **Environment:** AMD Ryzen 7 PRO 7840U (16 threads), 29 GiB RAM, Linux 7.2.14,
   Rust 1.95, release build.
 - **Reproduction:**
+
+  The spike code has been removed from the repository; the commands
+  apply to the version preserved in the git history.
 
   ```bash
   cd spikes/scheduler
