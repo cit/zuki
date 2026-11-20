@@ -1,14 +1,16 @@
 //! Video preview (ADR-0002 §6, FR-PRV-007): first frame + duration.
 //!
-//! A `playbin` decodes the file, and an `appsink` grabs the first frame
-//! (forced to RGB so the pixels can go straight into a texture). The probe
-//! runs on a dedicated worker thread with its own `glib::MainContext`,
-//! because GStreamer's asynchronous state changes need a running main
-//! loop. A deadline source (5 s) guarantees the loop always terminates,
-//! and the caller applies an external timeout on top. Any failure —
-//! missing GStreamer, missing decoder, corrupt file, timeout — returns
-//! `None` and the binary preview takes over, so a misnamed file never
-//! shows an empty preview.
+//! A `playbin` decodes the file, and an `appsink` grabs the first
+//! *visible* frame (forced to RGB so the pixels can go straight into a
+//! texture). The probe seeks slightly into the stream (like ffmpeg's
+//! `-ss`) and skips leading black frames (fade-ins from black, camera
+//! warmup). The probe runs on a dedicated worker thread with its own
+//! `glib::MainContext`, because GStreamer's asynchronous state changes
+//! need a running main loop. A deadline source (5 s) guarantees the
+//! loop always terminates, and the caller applies an external timeout
+//! on top. Any failure — missing GStreamer, missing decoder, corrupt
+//! file, timeout — returns `None` and the binary preview takes over,
+//! so a misnamed file never shows an empty preview.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -19,7 +21,8 @@ use gdk_pixbuf::prelude::*;
 use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gstreamer::prelude::*;
 use gstreamer::{
-    Caps, ClockTime, ElementFactory, FlowSuccess, Format, GenericFormattedValue, MessageType, State,
+    Caps, ClockTime, ElementFactory, FlowSuccess, Format, GenericFormattedValue, MessageType,
+    SeekFlags, State,
 };
 use gstreamer_app::{AppSink, AppSinkCallbacks};
 use yzg_core::i18n::{Value, t};
@@ -33,6 +36,13 @@ const PROBE_BUDGET: Duration = Duration::from_secs(5);
 /// External budget of [`video_preview`]: the worker terminates by itself
 /// well before this, the timeout only guards against pathological hangs.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
+/// Where to seek before grabbing the frame. The very first frame of a
+/// video is often black (fade-in from black, camera warmup), so we
+/// start slightly into the stream, like ffmpeg's `-ss`.
+const FRAME_OFFSET: ClockTime = ClockTime::from_mseconds(500);
+/// How long we keep waiting for a visible (non-black) frame past the
+/// seek offset before accepting the latest frame as-is.
+const BLACK_WAIT: ClockTime = ClockTime::from_mseconds(3000);
 
 struct VideoFrame {
     width: u32,
@@ -272,9 +282,13 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
         return ProbeResult::default();
     };
 
-    // 2) AppSink: take the first sample and quit the loop. Quitting
-    //    unconditionally also after a frame-less sample bounds the probe:
-    //    the first sample already proves the pipeline negotiated.
+    // 2) AppSink: grab frames and wait for a visible one. The first
+    //    frames right after stream start are often (nearly) all black
+    //    — consumer videos fade in from black, and some decoders emit
+    //    warmup frames — so we keep waiting until a visible frame
+    //    arrives or BLACK_WAIT passes, and then quit the loop. A
+    //    frame-less sample ends the probe immediately: the first
+    //    sample already proves the pipeline negotiated.
     let frame_tx_cb = frame_tx.clone();
     let sink_loop = loop_.clone();
     let callbacks = AppSinkCallbacks::builder()
@@ -283,10 +297,22 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
                 sink_loop.quit();
                 return Ok(FlowSuccess::Ok);
             };
-            if let Some(frame) = frame_from_sample(&sample) {
+            let Some(frame) = frame_from_sample(&sample) else {
+                sink_loop.quit();
+                return Ok(FlowSuccess::Ok);
+            };
+            let visible = !is_mostly_black(&frame);
+            // Streams without meaningful running time (no pts) get
+            // their first frame, same as before the black-frame skip.
+            let past_wait = sample
+                .buffer()
+                .and_then(|buffer| buffer.pts())
+                .map(|pts| pts >= BLACK_WAIT)
+                .unwrap_or(true);
+            if visible || past_wait {
                 let _ = frame_tx_cb.send(frame);
+                sink_loop.quit();
             }
-            sink_loop.quit();
             Ok(FlowSuccess::Ok)
         })
         .build();
@@ -322,6 +348,17 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
     // property sidesteps the interface check entirely.
     playbin.set_property("uri", uri);
     let _ = playbin.set_state(State::Playing);
+    // 4b) Skip the leading black frame: seek slightly into the stream
+    //     (like ffmpeg's `-ss`). Only when the duration is known and
+    //     longer than the offset — streams of unknown length simply
+    //     start from the beginning.
+    let has_duration = matches!(
+        playbin.query_duration_generic(Format::Time),
+        Some(GenericFormattedValue::Time(Some(duration))) if duration > FRAME_OFFSET
+    );
+    if has_duration {
+        let _ = playbin.seek_simple(SeekFlags::FLUSH, FRAME_OFFSET);
+    }
     loop_.run();
 
     // 5) Collect the frame (sent before the quit) and the duration while
@@ -393,6 +430,29 @@ fn frame_from_sample(sample: &gstreamer::Sample) -> Option<VideoFrame> {
     }
 }
 
+/// Mean RGB value (0–255) of a sparsely sampled frame — a cheap
+/// brightness check used to detect leading black frames.
+fn mean_luminance(pixels: &[u8], width: u32, height: u32, stride: u32) -> u32 {
+    let mut sum = 0u64;
+    let mut count = 0u64;
+    for y in 0..height {
+        let row_start = (y as u64 * stride as u64) as usize;
+        for x in (0..width as usize).step_by(32) {
+            let p = row_start + x * 3;
+            sum += (pixels[p] as u64) + (pixels[p + 1] as u64) + (pixels[p + 2] as u64);
+            count += 3;
+        }
+    }
+    sum.checked_div(count).unwrap_or(0) as u32
+}
+
+/// True when the frame is (nearly) all black. A leading black frame
+/// makes a useless thumbnail, so the probe keeps waiting for a
+/// visible one (bounded by `BLACK_WAIT`).
+fn is_mostly_black(frame: &VideoFrame) -> bool {
+    mean_luminance(&frame.pixels, frame.width, frame.height, frame.stride) < 8
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -451,14 +511,15 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    fn fixture_path() -> PathBuf {
+    fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/preview-backend/fixtures/generated/video-1080p.mp4")
+            .join("../../spikes/preview-backend/fixtures/generated")
+            .join(name)
     }
 
     #[test]
     fn first_frame_of_repo_fixture() {
-        let path = fixture_path();
+        let path = fixture("video-1080p.mp4");
         if !path.exists() {
             eprintln!("note: video fixture missing, skipping probe test");
             return;
@@ -498,5 +559,74 @@ mod tests {
             "subtitle: {}",
             preview.subtitle
         );
+    }
+
+    #[test]
+    fn black_start_fixture_yields_visible_frame() {
+        let path = fixture("video-black-start.mp4");
+        if !path.exists() {
+            eprintln!("note: video fixture missing, skipping probe test");
+            return;
+        }
+        if gstreamer::init().is_err() {
+            eprintln!("note: GStreamer unavailable, skipping probe test");
+            return;
+        }
+
+        let metadata = std::fs::metadata(&path).unwrap();
+        let limits = PreviewLimits::default();
+        // The first two seconds of this fixture are pure black
+        // (fade-in from black). The probe must skip past them and
+        // deliver a visible frame instead of a black thumbnail.
+        let preview = video_preview(&path, "video-black-start.mp4", &metadata, &limits)
+            .expect("the decoded fixture must produce a frame preview");
+        assert_eq!(preview.mode, PreviewMode::Video);
+        let image = preview.image.expect("the video preview carries the frame");
+        let mean = mean_luminance(
+            &image.pixels,
+            image.width as u32,
+            image.height as u32,
+            image.rowstride as u32,
+        );
+        assert!(
+            mean > 30,
+            "the frame must not be the leading black (mean luminance {mean})"
+        );
+        assert!(preview.subtitle.contains("MP4"));
+        assert!(
+            preview.subtitle.contains("0:10"),
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn black_frame_detection() {
+        let black = VideoFrame {
+            width: 8,
+            height: 4,
+            stride: 24,
+            pixels: vec![0u8; 24 * 4],
+        };
+        assert!(is_mostly_black(&black), "an all-black frame is black");
+
+        let dim = VideoFrame {
+            width: 8,
+            height: 4,
+            stride: 24,
+            pixels: vec![5u8; 24 * 4],
+        };
+        assert!(
+            is_mostly_black(&dim),
+            "a nearly black frame (fade-in) counts as black"
+        );
+
+        let bright = VideoFrame {
+            width: 8,
+            height: 4,
+            stride: 24,
+            pixels: vec![200u8; 24 * 4],
+        };
+        assert!(!is_mostly_black(&bright), "a bright frame is not black");
     }
 }

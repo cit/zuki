@@ -163,8 +163,14 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (`MainContext::with_thread_default`, RAII) because GStreamer schedules
   async state changes on the thread-default context; a deadline
   `timeout_source_new` (5 s) quits the `MainLoop`, bus watch quits on
-  Error/EOS, the appsink callback quits after the first
-  `pull_sample()`. The caller waits `recv_timeout(6 s)` on an mpsc channel
+  Error/EOS, the appsink callback quits after the first *visible*
+  `pull_sample()`. Leading black frames (fade-ins from black, camera
+  warmup) are skipped: the probe seeks 0.5 s into the stream (like
+  ffmpeg's `-ss`, only when the duration is known) and keeps waiting
+  for a non-black frame (sparse mean-luminance check in
+  `is_mostly_black`) up to 3 s past the offset; the regression fixture
+  `video-black-start.mp4` (2 s black + testsrc) covers it. The caller
+  waits `recv_timeout(6 s)` on an mpsc channel
   and never joins the worker. Frame → `gdk_pixbuf::Pixbuf::from_mut_slice`
   (RGB) → same pixel budgets as images via `target_dimensions`
   (scale_simple). Any failure (init, missing decoder, corrupt file,
