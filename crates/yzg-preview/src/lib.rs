@@ -15,6 +15,7 @@ use yzg_core::i18n::{Value, t, t0};
 use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory};
 
 mod archive;
+mod video;
 
 /// Upper limits from ADR-0002. Bytes refer to read file contents.
 #[derive(Clone, Debug)]
@@ -29,6 +30,10 @@ pub struct PreviewLimits {
     /// binary preview (a giant zip would force a long central-directory
     /// scan in libarchive).
     pub max_archive_bytes: u64,
+    /// Videos larger than this are not probed and fall back to the
+    /// binary preview. Decoding is streamed, so this is only a size
+    /// sanity cap, not a memory bound.
+    pub max_video_bytes: u64,
     pub max_image_bytes: usize,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
@@ -45,6 +50,7 @@ impl Default for PreviewLimits {
             max_directory_entries: 500,
             max_archive_entries: 500,
             max_archive_bytes: 4 * 1024 * 1024 * 1024,
+            max_video_bytes: 16 * 1024 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
@@ -60,6 +66,7 @@ pub enum PreviewMode {
     Archive,
     Binary,
     Image,
+    Video,
     Empty,
     Error,
 }
@@ -156,6 +163,13 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
     // fallback kicks in, so a misnamed or corrupt file never shows an
     // empty preview.
     if let Some(preview) = archive_preview(path, &title, &metadata, limits) {
+        return preview;
+    }
+    // Video first frame (GStreamer playbin + appsink, ADR-0002 §6). Must
+    // come before the text/binary branch, because container bytes would
+    // otherwise just be an opaque hex dump. Any probe failure (missing
+    // decoder, timeout, corrupt file) falls back to the binary preview.
+    if let Some(preview) = video::video_preview(path, &title, &metadata, limits) {
         return preview;
     }
 
@@ -624,7 +638,12 @@ fn image_preview(
 }
 
 /// Scales `width`×`height` so that both budgets are respected.
-fn target_dimensions(width: i32, height: i32, max_dimension: i32, max_pixels: u64) -> (i32, i32) {
+pub(crate) fn target_dimensions(
+    width: i32,
+    height: i32,
+    max_dimension: i32,
+    max_pixels: u64,
+) -> (i32, i32) {
     if width <= 0 || height <= 0 {
         return (width.max(1), height.max(1));
     }

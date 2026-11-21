@@ -25,6 +25,8 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - `rg` (search via `S`)
 - `pdftoppm` (PDF preview; yazi uses the same via `pdf.lua`)
 - `libarchive` (archive preview; header-only entry listing)
+- `gstreamer` (video preview: first frame + duration; plugins
+  `gst-plugins-base/good/bad` provide playbin, isomp4, openh264)
 
 ## Architecture (short table of contents)
 
@@ -32,7 +34,7 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
-- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), directory listing.
+- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), directory listing.
 - **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously.
 - **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
 - **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
@@ -147,6 +149,57 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
    breaks (the 7z reader runs first). Unit-test fixtures are hand-rolled
    (ustar byte stream, stored-deflate gzip member, stored zip), no external
    tools.
+- **Video preview (`yzg-preview/src/video.rs`, ADR-0002 §6, FR-PRV-007):**
+  video containers (mp4/mkv/webm/avi/…, detection by extension in
+  `has_video_extension`; **`.ts` deliberately excluded** — TypeScript
+  collision; audio extensions out of scope) render the **first frame** as
+  image plus duration/resolution in the subtitle. GStreamer `playbin`
+  (LGPL, ffmpeg NOT linked) with the `video-sink` property set to an
+  `appsink` whose caps force `video/x-raw,format=RGB,width=(int)[1,2560]` —
+  playbin's internal converter negotiates it, so no custom sink bin is
+  needed (the spike needed a ghost pad there: an unconnected sink bin pad
+  hangs pad negotiation). The probe runs on a dedicated worker thread with
+  its own `glib::MainContext` pushed as thread default
+  (`MainContext::with_thread_default`, RAII) because GStreamer schedules
+  async state changes on the thread-default context; a deadline
+  `timeout_source_new` (5 s) quits the `MainLoop`, bus watch quits on
+  Error/EOS, the appsink callback quits on the first *visible*
+  `pull_sample()`. The probe seeks to the **middle** of the video
+  (`preview_seek_time`, 50 % of the duration — a middle frame is
+  (nearly) always visible content, so leading black intros, fade-ins
+  and camera warmup simply do not matter; unknown duration → no
+  seek) and keeps waiting for a non-black frame (sparse
+  mean-luminance check in `is_mostly_black`, threshold 16) up to 3 s
+  of stream time past the seek (decoder warmup); the wait is measured
+  relative to the seek target, which the callback reads from an
+  `AtomicU64` (default 0 → absolute 3 s from stream start). The latest
+  frame is kept as a fallback for EOS/deadline exits, so a black-only
+  stream still yields an image instead of a hex dump. The duration is
+  queried only after a `state(500 ms)` transition wait — the query
+  races the async Playing transition otherwise and returns None.
+  Regression fixtures: `video-black-start.mp4` (2 s black + testsrc)
+  and `video-long-intro.mp4` (4 s black + testsrc). The caller waits
+  `recv_timeout(8 s)` on an mpsc channel
+  and never joins the worker. Frame → `gdk_pixbuf::Pixbuf::from_mut_slice`
+  (RGB) → same pixel budgets as images via `target_dimensions`
+  (scale_simple). Any failure (init, missing decoder, corrupt file,
+  timeout, oversized `> max_video_bytes` = 16 GiB) returns `None` → binary
+  fallback. The fixture test
+  (`spikes/preview-backend/fixtures/generated/video-1080p.mp4`, tracked)
+  is **soft-skipped on the result**: if the probe returns `None` (no
+  H.264 decoder element such as `openh264dec`/`avdec_h264` installed),
+  it prints a note and accepts the fallback — factory-name checks are
+  unreliable (the `openh264` plugin name is not an element factory).
+  glib-0.22 API gotchas: `MainLoop` has no `iterate` (use `run` +
+  `timeout_source_new(...).attach(ctx)`), the timeout closure returns
+  `glib::ControlFlow`, `Structure::get()` is by-value,
+  `Element::state(timeout)` (not `get_state`), `bus.connect_message(None, f)`.
+  Video-caps fields (width/height/stride) are G_TYPE_INT (i32), so the
+  u32 read fails — read i32 (see `caps_dimension`). The playbin URI goes
+  through the plain `uri` string property, NOT `URIHandler::set_uri`:
+  in the full app process the GType interface check
+  `g_type_is_a(GstPlayBin, GstURIHandler)` returns false even though both
+  types are registered, which would break every dynamic interface cast.
 - **File info (`i`):** yzg's own (yazi 26.x has no fileinfo feature, only
   `mediainfo` as an Open action for media). `Effect::FileInfo { paths }` with
   `focused_paths` (Marks > Visual > Cursor, like Compress/Remove): **1 entry**
@@ -229,4 +282,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 226).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 231).
