@@ -1,14 +1,15 @@
-//! Video preview (ADR-0002 §6, FR-PRV-007): first frame + duration.
+//! Video preview (ADR-0002 §6, FR-PRV-007): frame + duration.
 //!
-//! A `playbin` decodes the file, and an `appsink` grabs the first
+//! A `playbin` decodes the file, and an `appsink` grabs a
 //! *visible* frame (forced to RGB so the pixels can go straight into a
-//! texture). Leading black frames (fade-ins from black, camera warmup,
-//! long opening sequences) are skipped: the probe seeks slightly into
-//! the stream (like ffmpeg's `-ss`) and keeps waiting for a visible
-//! frame up to a duration-scaled limit of stream time (90 % of the
-//! video, minimum 3 s, maximum 60 s); the latest frame stays available
-//! as a fallback when the stream ends or the deadline fires. The probe
-//! runs on a dedicated worker thread with its own `glib::MainContext`,
+//! texture). The probe seeks to the **middle** of the video (50 % of
+//! the duration, `preview_seek_time`): a middle frame is (nearly)
+//! always real content, so leading black frames — fade-ins from black,
+//! camera warmup, long opening sequences — simply do not matter. After
+//! the seek the probe still waits for a non-black frame for up to 3 s
+//! of stream time (decoder warmup) and keeps the latest frame as a
+//! fallback when the stream ends or the deadline fires. The probe runs
+//! on a dedicated worker thread with its own `glib::MainContext`,
 //! because GStreamer's asynchronous state changes need a running main
 //! loop. A deadline source (5 s) guarantees the loop always
 //! terminates, and the caller applies an external timeout on top. Any
@@ -43,15 +44,10 @@ const PROBE_BUDGET: Duration = Duration::from_secs(5);
 /// well before this (0.5 s state wait + 5 s budget + 0.5 s teardown),
 /// the timeout only guards against pathological hangs.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-/// Where to seek before grabbing the frame. The very first frame of a
-/// video is often black (fade-in from black, camera warmup), so we
-/// start slightly into the stream, like ffmpeg's `-ss`.
-const FRAME_OFFSET: ClockTime = ClockTime::from_mseconds(500);
-/// Minimum stream time to wait for a visible (non-black) frame.
-const BLACK_MIN_WAIT_MS: u64 = 3000;
-/// Cap of the scaled wait: beyond this much of stream time an all-black
-/// video is accepted as-is — the thumbnail is black either way.
-const BLACK_MAX_WAIT_MS: u64 = 60_000;
+/// How long, in stream time past the seek target, we keep waiting for a
+/// visible (non-black) frame before accepting the latest frame as-is
+/// (decoder warmup frames right after a seek can still be black).
+const VISIBLE_WAIT_MS: u64 = 3000;
 
 struct VideoFrame {
     width: u32,
@@ -133,16 +129,13 @@ fn file_uri(path: &Path) -> Option<String> {
     Some(uri)
 }
 
-/// The stream time (ms) up to which the probe keeps waiting for a
-/// visible (non-black) frame. The wait scales with the video's length,
-/// so long black intros (opening sequences, slow fades) are skipped
-/// too; it is capped so that an all-black video still terminates
-/// quickly, and floored so that short videos keep the 3 s wait.
-fn black_wait_limit_ms(duration: Option<ClockTime>) -> u64 {
-    let Some(ms) = duration.map(|duration| duration.mseconds()) else {
-        return BLACK_MIN_WAIT_MS;
-    };
-    (ms.saturating_mul(9) / 10).clamp(BLACK_MIN_WAIT_MS, BLACK_MAX_WAIT_MS)
+/// The stream position to seek to before grabbing the frame: the
+/// middle of the video. A middle frame is (nearly) always visible
+/// content — leading black intros, fade-ins and camera warmup simply
+/// do not matter — and the position scales with the video's length.
+/// Streams of unknown length start from the beginning (no seek).
+fn preview_seek_time(duration: Option<ClockTime>) -> Option<ClockTime> {
+    duration.map(|duration| ClockTime::from_mseconds(duration.mseconds() / 2))
 }
 
 /// Video preview: first frame as image + duration in the subtitle.
@@ -285,10 +278,10 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
     .attach(Some(ctx));
 
     let (frame_tx, frame_rx) = mpsc::channel::<VideoFrame>();
-    // Stream-time limit of the black wait, shared with the appsink
-    // callback (step 2). Written once the duration is known (step 4);
-    // defaults to the minimum until then.
-    let wait_limit_ms = Arc::new(AtomicU64::new(BLACK_MIN_WAIT_MS));
+    // Seek target (stream ms), shared with the appsink callback (step 2).
+    // Written once the duration is known (step 4); defaults to 0 — then
+    // the visibility wait is measured from the start of the stream.
+    let seek_ms = Arc::new(AtomicU64::new(0));
 
     // 1) Elements. playbin covers every container/codec combination the
     //    system plugins provide; its internal converter negotiates the
@@ -308,19 +301,18 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
     };
 
     // 2) AppSink: grab frames and wait for a visible one. The frames
-    //    right after stream start are often (nearly) all black —
-    //    consumer videos fade in from black, cameras warm up, and some
-    //    decoders emit warmup frames — so each black frame is kept as a
+    //    right after the seek are often (nearly) all black — decoder
+    //    warmup frames, fades — so each black frame is kept as a
     //    fallback and the probe keeps waiting until a visible frame
-    //    arrives or the duration-scaled wait limit (stream time) is
-    //    passed. The limit is written in step 4, after the duration is
-    //    known; the first frame cannot arrive before that, because the
-    //    seek happens after the write.
+    //    arrives or VISIBLE_WAIT_MS (stream time, relative to the seek
+    //    target) is passed. The seek target is written in step 4,
+    //    after the duration is known; the first frame cannot arrive
+    //    before that, because the seek happens after the write.
     let frame_tx_cb = frame_tx.clone();
     let sink_loop = loop_.clone();
     let latest_frame = Arc::new(Mutex::new(None::<VideoFrame>));
     let latest_cb = latest_frame.clone();
-    let limit_cb = wait_limit_ms.clone();
+    let seek_cb = seek_ms.clone();
     let callbacks = AppSinkCallbacks::builder()
         .new_sample(move |sink| {
             let Ok(sample) = sink.pull_sample() else {
@@ -334,13 +326,15 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
             };
             let visible = !is_mostly_black(&frame);
             // Streams without a running time (no pts) get their first
-            // frame, like before the black-frame skip.
-            let past_limit = sample
+            // frame after the seek.
+            let wait_until =
+                ClockTime::from_mseconds(seek_cb.load(Ordering::Relaxed) + VISIBLE_WAIT_MS);
+            let past_wait = sample
                 .buffer()
                 .and_then(|buffer| buffer.pts())
-                .map(|pts| pts >= ClockTime::from_mseconds(limit_cb.load(Ordering::Relaxed)))
+                .map(|pts| pts >= wait_until)
                 .unwrap_or(true);
-            if visible || past_limit {
+            if visible || past_wait {
                 let _ = frame_tx_cb.send(frame);
                 sink_loop.quit();
             } else {
@@ -372,8 +366,8 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
         });
     }
 
-    // 4) Start, then read the duration — it sizes the black-wait limit
-    //    (step 2) and feeds the subtitle.
+    // 4) Start, then read the duration — it feeds the subtitle and the
+    //    seek target (step 2).
     // The `uri` property (string) instead of `URIHandler::set_uri`: in the
     // full app process the GType interface check
     // (`g_type_is_a(GstPlayBin, GstURIHandler)`) can report false even
@@ -393,17 +387,18 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
             GenericFormattedValue::Time(Some(time)) => Some(time),
             _ => None,
         });
-    wait_limit_ms.store(black_wait_limit_ms(duration), Ordering::Relaxed);
 
-    // 4b) Skip the leading black frames: seek slightly into the stream
-    //     (like ffmpeg's `-ss`). Only when the duration is known and
-    //     longer than the offset — streams of unknown length simply
-    //     start from the beginning.
-    if duration
-        .map(|duration| duration > FRAME_OFFSET)
-        .unwrap_or(false)
-    {
-        let _ = playbin.seek_simple(SeekFlags::FLUSH, FRAME_OFFSET);
+    // 4b) Seek to the middle of the video: a middle frame is (nearly)
+    //     always visible content, so leading black intros do not
+    //     matter. Streams of unknown length simply start from the
+    //     beginning.
+    let seek_time = preview_seek_time(duration);
+    seek_ms.store(
+        seek_time.map(|seek| seek.mseconds()).unwrap_or(0),
+        Ordering::Relaxed,
+    );
+    if let Some(seek_time) = seek_time {
+        let _ = playbin.seek_simple(SeekFlags::FLUSH, seek_time);
     }
     loop_.run();
 
@@ -659,9 +654,10 @@ mod tests {
 
         let metadata = std::fs::metadata(&path).unwrap();
         let limits = PreviewLimits::default();
-        // The first four seconds of this fixture are pure black — longer
-        // than the old fixed 3 s wait. The probe must scale its wait to
-        // the duration and still deliver a visible frame.
+        // The first four seconds of this fixture are pure black
+        // (fade-in from black). The probe seeks to the middle of the
+        // video and must deliver a visible frame instead of a black
+        // thumbnail.
         let preview = video_preview(&path, "video-long-intro.mp4", &metadata, &limits)
             .expect("the decoded fixture must produce a frame preview");
         assert_eq!(preview.mode, PreviewMode::Video);
@@ -685,18 +681,20 @@ mod tests {
     }
 
     #[test]
-    fn black_wait_limit_scales_with_duration() {
-        let at = |seconds: u64| black_wait_limit_ms(Some(ClockTime::from_seconds(seconds)));
+    fn preview_seek_time_is_the_midpoint() {
+        assert_eq!(preview_seek_time(None), None, "unknown duration: no seek");
         assert_eq!(
-            black_wait_limit_ms(None),
-            3000,
-            "unknown duration: minimum wait"
+            preview_seek_time(Some(ClockTime::from_seconds(10))).map(|seek| seek.mseconds()),
+            Some(5000)
         );
-        assert_eq!(at(1), 3000, "short video: minimum wait");
-        assert_eq!(at(10), 9000, "10 s video: 90 % of the duration");
-        assert_eq!(at(60), 54000, "60 s video: 90 % of the duration");
-        assert_eq!(at(100), 60000, "long video: capped at the maximum wait");
-        assert_eq!(at(3600), 60000, "a movie: capped at the maximum wait");
+        assert_eq!(
+            preview_seek_time(Some(ClockTime::from_seconds(20))).map(|seek| seek.mseconds()),
+            Some(10000)
+        );
+        assert_eq!(
+            preview_seek_time(Some(ClockTime::from_seconds(3600))).map(|seek| seek.mseconds()),
+            Some(1_800_000)
+        );
     }
 
     #[test]

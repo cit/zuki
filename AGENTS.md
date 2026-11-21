@@ -164,21 +164,22 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   async state changes on the thread-default context; a deadline
   `timeout_source_new` (5 s) quits the `MainLoop`, bus watch quits on
   Error/EOS, the appsink callback quits on the first *visible*
-  `pull_sample()`. Leading black frames (fade-ins from black, camera
-  warmup, long opening sequences) are skipped: the probe seeks 0.5 s
-  into the stream (like ffmpeg's `-ss`, only when the duration is
-  known) and keeps waiting for a non-black frame (sparse
-  mean-luminance check in `is_mostly_black`, threshold 16) until a
-  duration-scaled stream-time limit (`black_wait_limit_ms`: 90 % of
-  the duration, min 3 s, max 60 s of stream time — the pipeline
-  decodes faster than realtime, so the scaled wait is cheap); the
-  latest frame is kept as a fallback for EOS/deadline exits, so a
-  black-only stream still yields an image instead of a hex dump. The
-  duration is queried only after a `state(500 ms)` transition wait —
-  the query races the async Playing transition otherwise and returns
-  None. Regression fixtures: `video-black-start.mp4` (2 s black +
-  testsrc) and `video-long-intro.mp4` (4 s black + testsrc). The
-  caller waits `recv_timeout(8 s)` on an mpsc channel
+  `pull_sample()`. The probe seeks to the **middle** of the video
+  (`preview_seek_time`, 50 % of the duration — a middle frame is
+  (nearly) always visible content, so leading black intros, fade-ins
+  and camera warmup simply do not matter; unknown duration → no
+  seek) and keeps waiting for a non-black frame (sparse
+  mean-luminance check in `is_mostly_black`, threshold 16) up to 3 s
+  of stream time past the seek (decoder warmup); the wait is measured
+  relative to the seek target, which the callback reads from an
+  `AtomicU64` (default 0 → absolute 3 s from stream start). The latest
+  frame is kept as a fallback for EOS/deadline exits, so a black-only
+  stream still yields an image instead of a hex dump. The duration is
+  queried only after a `state(500 ms)` transition wait — the query
+  races the async Playing transition otherwise and returns None.
+  Regression fixtures: `video-black-start.mp4` (2 s black + testsrc)
+  and `video-long-intro.mp4` (4 s black + testsrc). The caller waits
+  `recv_timeout(8 s)` on an mpsc channel
   and never joins the worker. Frame → `gdk_pixbuf::Pixbuf::from_mut_slice`
   (RGB) → same pixel budgets as images via `target_dimensions`
   (scale_simple). Any failure (init, missing decoder, corrupt file,
