@@ -13,6 +13,11 @@ pub enum Action {
     MoveNext,
     MoveTop,
     MoveBottom,
+    /// Move the cursor to the visible entry with the newest
+    /// `modified` time (mtime). Entries without an mtime are
+    /// skipped; if no visible entry has one, a status is shown.
+    /// Pure cursor move — no I/O, no effect (`g n`).
+    JumpNewest,
     PageUp,
     PageDown,
     Enter,
@@ -404,6 +409,9 @@ pub(crate) fn map_action(
             },
             None => None,
         },
+        // `g n`: jump the cursor to the visible entry with the
+        // newest modification time.
+        "jump" if first == Some("newest") => Some(Action::JumpNewest),
         "leave" => Some(Action::Leave),
         "enter" => Some(Action::Enter),
         "open" => {
@@ -687,6 +695,7 @@ mod tests {
         };
         assert_eq!(map("arrow", "prev"), [Action::MovePrev]);
         assert_eq!(map("arrow", "bot"), [Action::MoveBottom]);
+        assert_eq!(map("jump", "newest"), [Action::JumpNewest]);
         assert_eq!(map("arrow", "-100%"), [Action::PageUp]);
         assert_eq!(map("leave", ""), [Action::Leave]);
         assert_eq!(map("hidden", "toggle"), [Action::ToggleHidden]);

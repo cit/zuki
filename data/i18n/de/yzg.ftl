@@ -62,6 +62,8 @@ y-nothing-to-remove = Nichts zu entfernen
 
 y-nothing-to-restore = Nichts wiederherzustellen
 
+y-jump-newest-none = Keine Einträge mit Änderungszeit
+
 y-nothing-to-compress = Nichts zu komprimieren
 
 y-shell-prompt = $ { $command }
