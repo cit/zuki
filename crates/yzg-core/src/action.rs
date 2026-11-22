@@ -27,6 +27,10 @@ pub enum Action {
     ToggleHidden,
     Reload,
     Jump(PathBuf),
+    /// `cd --interactive` (`g <Space>`): focus the location bar (the
+    /// editable cwd display in the header) with its content
+    /// preselected. Pure UI action — the reducer is a no-op.
+    CwdPrompt,
     Open,
     /// "Open with …" menu (`O`/`Shift+Enter` in yazi): the UI asks
     /// registered apps for the MIME type of the cursor entry and
@@ -514,8 +518,14 @@ pub(crate) fn map_action(
         }
         "sort" => map_sort(args),
         "cd" => {
-            let raw = first?;
-            Some(Action::Jump(expand_path(raw, cwd, home)?))
+            // `cd --interactive` (`g <Space>`) carries no path — it
+            // focuses the location bar instead of navigating.
+            if args.iter().any(|a| a == "--interactive") {
+                Some(Action::CwdPrompt)
+            } else {
+                let raw = first?;
+                Some(Action::Jump(expand_path(raw, cwd, home)?))
+            }
         }
         // `plugin <name>`: we have two plugins hard built in, which are
         // external Lua scripts in yazi.
@@ -727,6 +737,11 @@ mod tests {
         assert_eq!(
             actions_from_binding(&binding(&[("cd", &["sub"])]), cwd, Some(home)),
             [Action::Jump(PathBuf::from("/work/sub"))]
+        );
+        // `cd --interactive` (`g <Space>`) focuses the location bar.
+        assert_eq!(
+            actions_from_binding(&binding(&[("cd", &["--interactive"])]), cwd, Some(home)),
+            [Action::CwdPrompt]
         );
     }
 

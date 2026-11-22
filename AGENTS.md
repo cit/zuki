@@ -248,6 +248,20 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   has an mtime, the status `y-jump-newest-none` is shown (empty listing →
   no-op like `g g`). No I/O, no effect — pure reducer logic; the keymap
   action is `jump newest`.
+- **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
+  header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
+  convention), not a label. Ctrl+L (or `cd --interactive` =
+  `Action::CwdPrompt`, intercepted in `run_action`; the reducer arm is a
+  no-op) focuses it; select-all on every focus via `notify::is-focus`.
+  While focused, `handle_key` routes keys through `handle_location_key`,
+  which emulates typing/BackSpace there (that is what makes the bar
+  smoke-injectable without a real Gdk focus system); unemulated keys
+  (arrows, C-w, …) fall through to the entry natively. Enter commits via
+  `expand_path` + `Action::Jump` (empty text reverts; unfocus happens
+  first so `sync_ui` may rewrite the text on success/failure), Esc
+  reverts + refocuses the listing. `sync_ui` never overwrites the entry
+  text while it has focus; in the trash view it shows `y-tab-trash`
+  there too. Smoke report: `location=` (text) + `location_focus=`.
 - **FS auto-reload:** `gio::FileMonitor::monitor_directory` on the active cwd,
   installed in `load_directory` (RAII: the old monitor drops on tab/navigation change).
   Events → `WorkerMsg::WatchEvent` → 150ms debounce via `watch_generation`
