@@ -60,6 +60,8 @@ y-nothing-to-rename = Nichts zum Umbenennen
 
 y-nothing-to-remove = Nichts zu entfernen
 
+y-nothing-to-restore = Nichts wiederherzustellen
+
 y-nothing-to-compress = Nichts zu komprimieren
 
 y-shell-prompt = $ { $command }
@@ -130,6 +132,12 @@ y-removing =
         } dauerhaft
     } …
 
+y-restoring =
+    Stelle { $n ->
+        [one] 1 Element
+        *[other] { $n } Elemente
+    } wieder her …
+
 y-invalid-name = Ungültiger Name
 
 y-no-parent = Das Stammverzeichnis hat kein übergeordnetes Verzeichnis
@@ -137,6 +145,14 @@ y-no-parent = Das Stammverzeichnis hat kein übergeordnetes Verzeichnis
 y-renaming = Umbenenne in { $name } …
 
 y-remove-needs-confirm = Entfernen erfordert Bestätigung
+
+y-empty-trash-needs-confirm = Leeren des Papierkorbs erfordert Bestätigung
+
+y-emptying-trash = Leere den Papierkorb …
+
+y-trash-empty = Papierkorb ist bereits leer
+
+y-trash-unavailable = Papierkorb nicht verfügbar
 
 y-normal-mode = Normalmodus
 
@@ -165,6 +181,8 @@ y-no-active-find = Keine aktive Suche
 y-no-more-matches = Keine weiteren Treffer für: { $query }
 
 y-tab = Tab { $n }
+
+y-tab-trash = Papierkorb
 
 y-load-error = { $path }: { $message }
 
@@ -225,6 +243,16 @@ y-response-ok = OK
 y-response-trash = In den Papierkorb
 
 y-response-delete = Dauerhaft löschen
+
+y-response-empty = Papierkorb leeren
+
+y-empty-trash-heading = Papierkorb leeren?
+
+y-empty-trash-body =
+    { $n ->
+        [one] 1 Element
+        *[other] { $n } Elemente
+    } werden dauerhaft gelöscht.
 
 y-create-title = Erstellen
 
@@ -344,12 +372,29 @@ y-task-remove =
         *[other] { $n } Elemente
     }
 
+y-task-restore =
+    Wiederherstellen { $n ->
+        [one] 1 Element
+        *[other] { $n } Elemente
+    }
+
+y-restored =
+    { $n ->
+        [one] 1 Element
+        *[other] { $n } Elemente
+    } nach { $target } wiederhergestellt
+
+y-task-empty-trash = Papierkorb leeren
+
+y-empty-trash-done = Papierkorb geleert
+
 y-op-done =
     { $verb ->
         *[copy] Kopiert
         [move] Verschoben
         [trash] In den Papierkorb verschoben
         [delete] Dauerhaft gelöscht
+        [restore] Wiederhergestellt
     } { $n ->
         [one] 1 Element
         *[other] { $n } Elemente
@@ -361,6 +406,7 @@ y-op-partial =
         [move] Verschoben
         [trash] In den Papierkorb verschoben
         [delete] Dauerhaft gelöscht
+        [restore] Wiederhergestellt
     } { $done }/{ $total } — { $first }
 
 y-op-more = (+{ $n } weitere)

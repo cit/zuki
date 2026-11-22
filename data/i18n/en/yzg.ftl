@@ -64,6 +64,8 @@ y-nothing-to-rename = Nothing to rename
 
 y-nothing-to-remove = Nothing to remove
 
+y-nothing-to-restore = Nothing to restore
+
 y-nothing-to-compress = Nothing to compress
 
 y-shell-prompt = $ { $command }
@@ -131,6 +133,12 @@ y-removing =
         *[other] { $n } items
     } …
 
+y-restoring =
+    Restoring { $n ->
+        [one] 1 item
+        *[other] { $n } items
+    } …
+
 y-invalid-name = Invalid name
 
 y-no-parent = Root has no parent
@@ -138,6 +146,14 @@ y-no-parent = Root has no parent
 y-renaming = Renaming to { $name } …
 
 y-remove-needs-confirm = Remove requires confirmation
+
+y-empty-trash-needs-confirm = Emptying the trash requires confirmation
+
+y-emptying-trash = Emptying the trash …
+
+y-trash-empty = Trash is already empty
+
+y-trash-unavailable = Trash unavailable
 
 y-normal-mode = Normal mode
 
@@ -166,6 +182,8 @@ y-no-active-find = No active find
 y-no-more-matches = No more matches for: { $query }
 
 y-tab = Tab { $n }
+
+y-tab-trash = Trash
 
 y-load-error = { $path }: { $message }
 
@@ -226,6 +244,16 @@ y-response-ok = OK
 y-response-trash = Trash
 
 y-response-delete = Permanently delete
+
+y-response-empty = Empty trash
+
+y-empty-trash-heading = Empty trash?
+
+y-empty-trash-body =
+    { $n ->
+        [one] 1 item
+        *[other] { $n } items
+    } will be permanently deleted.
 
 y-create-title = Create
 
@@ -345,12 +373,29 @@ y-task-remove =
         *[other] { $n } items
     }
 
+y-task-restore =
+    Restore { $n ->
+        [one] 1 item
+        *[other] { $n } items
+    }
+
+y-restored =
+    Restored { $n ->
+        [one] 1 item
+        *[other] { $n } items
+    } to { $target }
+
+y-task-empty-trash = Empty trash
+
+y-empty-trash-done = Trash emptied
+
 y-op-done =
     { $verb ->
         *[copy] Copied
         [move] Moved
         [trash] Trashed
         [delete] Deleted
+        [restore] Restored
     } { $n ->
         [one] 1 item
         *[other] { $n } items
@@ -362,6 +407,7 @@ y-op-partial =
         [move] Moved
         [trash] Trashed
         [delete] Deleted
+        [restore] Restored
     } { $done }/{ $total } — { $first }
 
 y-op-more = (+{ $n } more)

@@ -24,7 +24,7 @@ use yzg_core::{
 use yzg_fs::archive::{compress, extract};
 use yzg_fs::{
     FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
-    read_directory_incremental, remove_entry, rename_entry,
+    read_directory_incremental, remove_entry, rename_entry, trash,
 };
 use yzg_preview::{Preview, PreviewLimits, preview_path};
 use yzg_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
@@ -183,6 +183,8 @@ struct Controller {
     /// its arguments — smoke tests trigger the default response directly,
     /// without going through the real window system.
     active_remove: Option<ActiveRemove>,
+    /// Same for the empty-trash confirmation dialog (`E`).
+    active_empty_trash: Option<ActiveEmptyTrash>,
     /// Analog handles for the search dialog (fd/rg): lets smoke
     /// tests close it via Esc injection and (later) type into the
     /// query entry without a real Gdk focus system.
@@ -234,6 +236,13 @@ struct ActiveRemove {
     dialog: adw::AlertDialog,
     paths: Vec<PathBuf>,
     permanently: bool,
+}
+
+/// Bundle for the open empty-trash dialog: reference, so smoke tests
+/// can confirm without GTK input events. The payload (entry names) is
+/// re-listed in the worker when the action runs.
+struct ActiveEmptyTrash {
+    dialog: adw::AlertDialog,
 }
 
 /// Handles of the open search dialog (fd/rg). Set by `open_search_prompt`
@@ -830,6 +839,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         inline_prompt,
         inline_prompt_kind: PromptKind::FindForward,
         active_remove: None,
+        active_empty_trash: None,
         zoxide_query_id: Rc::new(Cell::new(0)),
         zoxide_list: None,
         zoxide_entry: None,
@@ -1660,7 +1670,7 @@ impl Controller {
             preview_bytes,
             self.state.tabs.len(),
             self.state.active_tab,
-            self.state.name.as_deref().unwrap_or(""),
+            self.state.title(),
             self.tasks_overlay.is_open(),
             self.tasks.len(),
             self.tasks.iter().filter(|t| t.running).count(),
@@ -2149,22 +2159,102 @@ impl Controller {
         dialog.present(Some(&self.window));
     }
 
-    /// Smoke test helper: confirm the currently open remove dialog as
-    /// if the user had activated the default response. Closes the dialog
-    /// and dispatches the actual `Remove` action with the remembered
-    /// paths.
-    fn confirm_active_take_and_choose_default(&mut self) {
-        let Some(active) = self.active_remove.take() else {
+    /// Open the trash bin (`g t`): load the `files` directory as the
+    /// current directory. A missing trash is created (an empty trash
+    /// is still worth a look). The `trash` tab flag is maintained in
+    /// `apply_directory_batch` when the listing lands.
+    fn open_trash_bin(&mut self) {
+        let Some(dir) = trash::files_dir() else {
+            self.set_status(t0("y-trash-unavailable"));
             return;
         };
-        // Close the dialog (fires `closed` → open_dialogs is already
-        // decremented there and active_remove set to None — no
-        // double bookkeeping here).
-        active.dialog.close();
-        self.dispatch_noteless(Action::Remove {
-            paths: active.paths,
-            permanently: active.permanently,
+        let _ = std::fs::create_dir_all(&dir);
+        self.dispatch_noteless(Action::Jump(dir));
+    }
+
+    /// Confirmation dialog for `E` (empty trash): "Empty trash?
+    /// N items?" — dispatches `Action::EmptyTrash` on OK. The entry
+    /// count comes from a fresh listing of the trash directory (not
+    /// from `state.entries`, which may be a different cwd).
+    fn confirm_empty_trash(&mut self) {
+        let Ok(names) = trash::list_names() else {
+            self.set_status(t0("y-trash-unavailable"));
+            return;
+        };
+        if names.is_empty() {
+            self.set_status(t0("y-trash-empty"));
+            return;
+        }
+        let count = names.len();
+        let title = t0("y-empty-trash-heading");
+        let body = t("y-empty-trash-body", &[("n", Value::num(count as i64))]);
+
+        let dialog = adw::AlertDialog::builder()
+            .heading(&title)
+            .body(&body)
+            .content_width(400)
+            .close_response("cancel")
+            .default_response("empty")
+            .build();
+        dialog.add_response("cancel", &t0("y-response-cancel"));
+        dialog.add_response("empty", &t0("y-response-empty"));
+        // Destructive response in red (underscores the danger).
+        dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
+
+        let myself = self.myself_weak();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            if response != "empty" {
+                return;
+            }
+            let Some(lock) = myself.upgrade() else {
+                return;
+            };
+            let Ok(mut this) = lock.try_borrow_mut() else {
+                return;
+            };
+            this.dispatch_noteless(Action::EmptyTrash);
         });
+        // Track open/close for the keyboard guard; remember the dialog
+        // so smoke tests can confirm without the real input stack.
+        self.open_dialogs += 1;
+        {
+            let myself = self.myself_weak();
+            dialog.connect_closed(move |_| {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                {
+                    this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    this.active_empty_trash = None;
+                }
+            });
+        }
+        self.active_empty_trash = Some(ActiveEmptyTrash {
+            dialog: dialog.clone(),
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// Smoke test helper: confirm the currently open remove or
+    /// empty-trash dialog as if the user had activated the default
+    /// response. Closes the dialog and dispatches the actual action
+    /// (`Remove` with the remembered paths, or `EmptyTrash`).
+    fn confirm_active_take_and_choose_default(&mut self) {
+        if let Some(active) = self.active_remove.take() {
+            // Close the dialog (fires `closed` → open_dialogs is
+            // already decremented there and active_remove set to
+            // None — no double bookkeeping here).
+            active.dialog.close();
+            self.dispatch_noteless(Action::Remove {
+                paths: active.paths,
+                permanently: active.permanently,
+            });
+            return;
+        }
+        if let Some(active) = self.active_empty_trash.take() {
+            active.dialog.close();
+            self.dispatch_noteless(Action::EmptyTrash);
+        }
     }
 
     /// Simplified dispatcher without status feedback (e.g. from dialogs).
@@ -2203,11 +2293,29 @@ impl Controller {
     }
 
     fn run_action(&mut self, action: Action) {
+        // Trash view: Enter/Open puts the focused entries back at
+        // their original location instead of opening/navigating (the
+        // view is flat — there is nothing to open or descend into).
+        if matches!(action, Action::Enter | Action::Open) && self.state.trash {
+            let paths = self.state.focused_paths();
+            if paths.is_empty() {
+                self.set_status(t0("y-nothing-to-restore"));
+            } else {
+                self.dispatch_noteless(Action::Restore { paths });
+            }
+            return;
+        }
         // Deleting deliberately goes through a dialog: the request action
         // is caught here and on confirmation re-dispatched as
-        // `Action::Remove`.
+        // `Action::Remove`. In the trash view `d` (trash) makes no
+        // sense — force permanent deletion.
         if let Action::RemoveRequest { permanently } = action {
-            self.confirm_remove(permanently);
+            self.confirm_remove(permanently || self.state.trash);
+            return;
+        }
+        // Emptying the trash goes through a confirmation dialog too.
+        if matches!(action, Action::EmptyTrashRequest) {
+            self.confirm_empty_trash();
             return;
         }
         // Which actions must update the visible store?
@@ -2265,6 +2373,9 @@ impl Controller {
             Effect::Rename { from, to } => self.run_rename(from, to),
             Effect::Create { path, is_dir } => self.run_create(path, is_dir),
             Effect::Remove { paths, permanently } => self.run_remove(paths, permanently),
+            Effect::TrashBin => self.open_trash_bin(),
+            Effect::Restore { paths } => self.run_restore(paths),
+            Effect::EmptyTrash => self.run_empty_trash(),
             Effect::OpenInteractive { path } => self.open_interactive_dialog(path),
             // Visibility changed (e.g. filter deleted via Esc or
             // tab switched) — refill the list, preview follows the cursor.
@@ -2943,6 +3054,143 @@ impl Controller {
             handle,
             done: Some(0),
             total: Some(total),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
+    }
+
+    /// Restore in the FileOps lane: each trashed entry is moved back
+    /// to its original location (`.trashinfo` decides; missing parent
+    /// or a foreign entry → home; same-kind name collision → `-1`, …
+    /// suffix) and the `.trashinfo` is deleted. Then the trash view
+    /// is reloaded. The success toast names the first target.
+    fn run_restore(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        let total = paths.len();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let label = t("y-task-restore", &[("n", Value::num(total as i64))]);
+        let handle = self
+            .scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let mut errors = Vec::new();
+                let mut restored = 0usize;
+                let mut first_target: Option<PathBuf> = None;
+                for (index, path) in paths.iter().enumerate() {
+                    if token.is_cancelled() {
+                        break;
+                    }
+                    match trash::restore_entry(path) {
+                        Ok(target) => {
+                            restored += 1;
+                            if first_target.is_none() {
+                                first_target = Some(target);
+                            }
+                        }
+                        Err(error) => {
+                            errors.push(format!("{}: {error}", path.display()));
+                        }
+                    }
+                    let _ = tx.send(WorkerMsg::TaskProgress {
+                        task_id,
+                        done: index + 1,
+                        total,
+                    });
+                }
+                let (message, error) = if errors.is_empty() {
+                    let target = first_target
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default();
+                    (
+                        t(
+                            "y-restored",
+                            &[
+                                ("n", Value::num(restored as i64)),
+                                ("target", Value::str(target)),
+                            ],
+                        ),
+                        false,
+                    )
+                } else {
+                    op_result_message("restore", restored, paths.len(), &errors)
+                };
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
+                !token.is_cancelled()
+            });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: Some(0),
+            total: Some(total),
+            running: true,
+            seq: task_id,
+        });
+        self.render_tasks();
+    }
+
+    /// Empty the trash in the FileOps lane: the entries are listed
+    /// freshly from the trash directory (never from `state.entries`)
+    /// and permanently deleted together with their `.trashinfo`
+    /// files. Then the trash view is reloaded.
+    fn run_empty_trash(&mut self) {
+        let tx = self.tx.clone();
+        let after = self.state.reload_effect();
+        let task_id = self.next_task_seq;
+        self.next_task_seq += 1;
+        let label = t0("y-task-empty-trash");
+        let handle = self
+            .scheduler
+            .submit(Lane::FileOps, Priority::User, move |token| {
+                let names = trash::list_names().unwrap_or_default();
+                let total = names.len();
+                let mut errors = Vec::new();
+                let mut erased = 0usize;
+                for (index, name) in names.iter().enumerate() {
+                    if token.is_cancelled() {
+                        break;
+                    }
+                    match trash::erase(name) {
+                        Ok(()) => erased += 1,
+                        Err(error) => errors.push(format!("{name}: {error}")),
+                    }
+                    let _ = tx.send(WorkerMsg::TaskProgress {
+                        task_id,
+                        done: index + 1,
+                        total,
+                    });
+                }
+                let (message, error) = if errors.is_empty() {
+                    (t0("y-empty-trash-done"), false)
+                } else {
+                    op_result_message("delete", erased, total, &errors)
+                };
+                let _ = tx.send(WorkerMsg::Toast {
+                    text: message,
+                    error,
+                });
+                if let Effect::LoadDirectory { path } = after {
+                    let _ = tx.send(WorkerMsg::ReloadDirectory { path });
+                }
+                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
+                !token.is_cancelled()
+            });
+        self.tasks.push(TaskRecord {
+            label,
+            handle,
+            done: Some(0),
+            total: None,
             running: true,
             seq: task_id,
         });
@@ -4590,6 +4838,9 @@ impl Controller {
         let in_place = self.pending_reload_in_place;
         self.pending_reload_in_place = false;
         let effects = apply_event(&mut self.state, event);
+        // Trash-view flag: the tab/window titles show the trash label
+        // while the cwd is the trash `files` directory.
+        self.state.active_mut().trash = trash::is_files_dir(&self.state.cwd);
         if in_place {
             self.refresh_list_in_place();
         } else {
@@ -5015,8 +5266,14 @@ impl Controller {
     }
 
     fn sync_ui(&mut self) {
-        self.path_label
-            .set_text(&self.state.cwd.display().to_string());
+        // The trash view shows the trash label instead of the raw
+        // `…/Trash/files` path (it carries no navigational value).
+        let path_text = if self.state.trash {
+            t0("y-tab-trash")
+        } else {
+            self.state.cwd.display().to_string()
+        };
+        self.path_label.set_text(&path_text);
         // Status line: mode ([VISUAL] / [SELECTED n]) + core status.
         // Yazi parity: "N selected" is prepended prominently so the
         // user always has the active multi-selection in view.
@@ -5070,8 +5327,13 @@ impl Controller {
         self.back_button.set_sensitive(self.state.can_go_back());
         self.forward_button
             .set_sensitive(self.state.can_go_forward());
+        let window_title = if self.state.trash {
+            t0("y-tab-trash")
+        } else {
+            self.state.cwd.display().to_string()
+        };
         self.window
-            .set_title(Some(&format!("{} — Yazi GTK", self.state.cwd.display())));
+            .set_title(Some(&format!("{window_title} — Yazi GTK")));
 
         // Rebuild the tab strip: one pill per tab with title and
         // close-X, and a "+" button at the end for new. Changes to the

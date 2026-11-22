@@ -45,9 +45,11 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 
 `AppState { tabs: Vec<TabState>, active_tab: usize, … }` with `Deref`/`DerefMut` to the active
 tab — all `state.cwd`-style accesses land in the active tab. **Global fields** such as `yank`,
-`show_hidden`, `sort_by`, `sort_order`, `status` live at the top in `AppState`. Tab titles:
-`TabState.name: Option<String>` (custom > cwd base name > `/`); an empty commit on `t r`
-resets the automatic title.
+`show_hidden`, `sort_by`, `sort_order`, `status` live at the top in `AppState`. Tab titles
+(`TabState::title()`): custom name > **trash label** (`y-tab-trash`, while the tab's cwd is
+the trash `files` dir) > cwd base name > `/`. The trash flag is `TabState.trash: bool`
+(per-tab, maintained by the UI in `apply_directory_batch`); an empty commit on `t r`
+resets the automatic title. The smoke report's `tab_title=` prints this computed title.
 
 **Doc-update obligation:** anyone who moves fields between tabs/global must document it here.
 
@@ -215,6 +217,30 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   Pure formatting (`format_mode`, `format_unix_time(_at)` via the `time` crate —
   `format_description!` only knows component names, no %-codes) lives in
   `yzg_core::fileinfo`.
+- **Trash bin (`g t`, `E` — v1):** flat, non-navigable view of the freesktop
+  trash `files` dir (`yzg_fs::trash`: root read from `XDG_DATA_HOME` (absolute
+  only) / `HOME` **at call time** → smoke overrides work via env; the `*_in`
+  variants take an explicit root and carry the testable logic).
+  `Action::TrashBin` (keymap `plugin trash`) → the UI resolves the path
+  (core stays filesystem-independent), creates the dir if missing (an empty
+  trash is browsable), and loads it like any other directory. While
+  `state.trash` is set, `run_action` intercepts `Action::Enter`/`Open` →
+  `Action::Restore` (focused paths; empty focus → `y-nothing-to-restore`
+  status), and `RemoveRequest` is forced `permanently` (trashing a trashed
+  entry is nonsense). `E` = `empty_trash` → `Action::EmptyTrashRequest` →
+  confirmation dialog (count freshly from the trash dir — never
+  `state.entries`; empty → `y-trash-empty` status, no dialog) →
+  `Action::EmptyTrash`. Both run as FileOps tasks (`run_restore`/
+  `run_empty_trash`): toast + `ReloadDirectory` of the trash view.
+  `.trashinfo` rules: percent-encoded `Path=` (relative → against HOME;
+  invalid sequences kept verbatim), `DeletionDate=` ignored; the original
+  parent dir is used only when it exists, is a directory, and is **not
+  inside** the trash root / not the files dir itself (otherwise fallback =
+  home); same-kind name collision → `-1`, `-2`, … via `unique_path_with_kind`
+  (`pub(crate)` in `archive.rs`). Restore = `std::fs::rename`
+  (cross-device → io error, no copy fallback in v1) + best-effort
+  `.trashinfo` delete. Window title, path label and tab title show
+  `y-tab-trash` instead of the raw path.
 - **FS auto-reload:** `gio::FileMonitor::monitor_directory` on the active cwd,
   installed in `load_directory` (RAII: the old monitor drops on tab/navigation change).
   Events → `WorkerMsg::WatchEvent` → 150ms debounce via `watch_generation`
@@ -243,7 +269,14 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
 - **Smoke injector layout**: if a dialog needs modal input, the injector
   must route the key directly to the dialog handles (`active_search`, `active_remove` …). The
   combined `dialog_open && keyval==Enter` pattern only works cleanly for the remove-confirmation
-  dialog; for the others, `is_active_remove` etc. must be ruled out first.
+  dialog; for the others, `is_active_remove` etc. must be ruled out first. The remove and
+  empty-trash confirm dialogs are confirmed by Enter via
+  `confirm_active_take_and_choose_default` (active_remove first, then
+  active_empty_trash → `Action::EmptyTrash`). Known artifact: that path
+  calls `dialog.close()` while holding `borrow_mut()`, so the `connect_closed`
+  callback's `try_borrow_mut()` fails and `dialogs_open=` stays 1 in the
+  report (pre-existing, identical for the remove dialog) — functional
+  behavior is unaffected.
 
 ## Borrow Discipline (important!)
 

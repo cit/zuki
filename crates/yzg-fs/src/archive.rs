@@ -407,7 +407,7 @@ fn unique_path(path: &Path) -> PathBuf {
 /// Like [`unique_path`], but the existence check is type-dependent
 /// (a directory is recognized as a directory, a file as a file) — prevents
 /// `a` (file) from shifting to `a-1` when `a` would be a directory, etc.
-fn unique_path_with_kind(path: &Path, is_dir: bool) -> PathBuf {
+pub(crate) fn unique_path_with_kind(path: &Path, is_dir: bool) -> PathBuf {
     let collides = |p: &Path| p.exists() && (is_dir == p.is_dir());
     if !collides(path) {
         return path.to_path_buf();
