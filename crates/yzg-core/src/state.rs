@@ -118,6 +118,10 @@ pub struct TabState {
     /// Optional custom tab name (yazi `t r` / `tab_rename`).
     /// `None` means: the title is derived automatically from `cwd`.
     pub name: Option<String>,
+    /// `true` while this tab shows the trash bin (its `files`
+    /// directory). The UI maintains it on directory load; the tab
+    /// title then shows the trash label instead of the basename.
+    pub trash: bool,
 }
 
 impl TabState {
@@ -137,16 +141,21 @@ impl TabState {
             visible_indices: Vec::new(),
             selected: std::collections::BTreeSet::new(),
             name: None,
+            trash: false,
         }
     }
 
-    /// Display title: custom name, otherwise cwd base name
-    /// (fallback `/`). No markup escaping — that is the UI's job.
+    /// Display title: custom name, then the trash label, otherwise
+    /// cwd base name (fallback `/`). No markup escaping — that is
+    /// the UI's job.
     pub fn title(&self) -> String {
         if let Some(name) = &self.name
             && !name.is_empty()
         {
             return name.clone();
+        }
+        if self.trash {
+            return t0("y-tab-trash");
         }
         self.cwd
             .file_name()
@@ -823,6 +832,31 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 ],
             ));
             vec![Effect::Remove { paths, permanently }]
+        }
+        Action::TrashBin => {
+            // The UI resolves the trash path (the core is
+            // filesystem-independent) and loads the `files` directory
+            // like any other directory.
+            vec![Effect::TrashBin]
+        }
+        Action::Restore { paths } => {
+            if paths.is_empty() {
+                return Vec::new();
+            }
+            state.visual_anchor = None;
+            let count = paths.len();
+            state.status = Status::Info(t("y-restoring", &[("n", Value::num(count as i64))]));
+            vec![Effect::Restore { paths }]
+        }
+        Action::EmptyTrashRequest => {
+            // Intercepted on the UI side (confirmation dialog), there
+            // `Action::EmptyTrash` is delivered afterwards.
+            state.status = Status::Info(t0("y-empty-trash-needs-confirm"));
+            Vec::new()
+        }
+        Action::EmptyTrash => {
+            state.status = Status::Info(t0("y-emptying-trash"));
+            vec![Effect::EmptyTrash]
         }
         Action::VisualToggle => {
             if state.visual_active() {
@@ -2543,6 +2577,82 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(&mut state, "/work", vec![entry("a.txt", false)]);
         assert!(reduce(&mut state, Action::RemoveRequest { permanently: false }).is_empty());
+    }
+
+    #[test]
+    fn trash_bin_emits_effect() {
+        // The core stays path-agnostic: the UI resolves the trash
+        // directory (env-based) and loads it.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(reduce(&mut state, Action::TrashBin), [Effect::TrashBin]);
+    }
+
+    #[test]
+    fn restore_sets_status_and_emits_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        let paths = vec![PathBuf::from("/tmp/Trash/files/a.txt")];
+        let effects = reduce(
+            &mut state,
+            Action::Restore {
+                paths: paths.clone(),
+            },
+        );
+        assert_eq!(effects, [Effect::Restore { paths }]);
+        assert_eq!(state.status.text(), "Restoring 1 item …");
+    }
+
+    #[test]
+    fn restore_with_multiple_items_counts_them() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        let paths = vec![
+            PathBuf::from("/tmp/Trash/files/a"),
+            PathBuf::from("/tmp/Trash/files/b"),
+        ];
+        let effects = reduce(
+            &mut state,
+            Action::Restore {
+                paths: paths.clone(),
+            },
+        );
+        assert_eq!(effects, [Effect::Restore { paths }]);
+        assert_eq!(state.status.text(), "Restoring 2 items …");
+    }
+
+    #[test]
+    fn restore_with_empty_paths_is_a_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert!(reduce(&mut state, Action::Restore { paths: Vec::new() }).is_empty());
+    }
+
+    #[test]
+    fn empty_trash_request_only_sets_status() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert!(reduce(&mut state, Action::EmptyTrashRequest).is_empty());
+        assert_eq!(
+            state.status.text(),
+            "Emptying the trash requires confirmation"
+        );
+    }
+
+    #[test]
+    fn empty_trash_emits_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(reduce(&mut state, Action::EmptyTrash), [Effect::EmptyTrash]);
+    }
+
+    #[test]
+    fn tab_title_shows_trash_label_when_in_trash_view() {
+        let mut state = AppState::new(PathBuf::from("/tmp/Trash/files"));
+        state.trash = true;
+        assert_eq!(state.title(), "Trash");
+        // A custom name wins over the trash label.
+        state.name = Some("custom".to_string());
+        assert_eq!(state.title(), "custom");
+        // Back to a normal directory → basename again.
+        state.name = None;
+        state.trash = false;
+        assert_eq!(state.title(), "files");
     }
 
     #[test]

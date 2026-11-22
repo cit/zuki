@@ -49,6 +49,22 @@ pub enum Action {
         paths: Vec<PathBuf>,
         permanently: bool,
     },
+    /// `g t` (yazi `plugin trash`): open the trash bin — its `files`
+    /// directory — as the current directory. The path is resolved in
+    /// the UI (yzg-core has no yzg-fs dependency).
+    TrashBin,
+    /// Restore (put back) trashed entries at their original
+    /// location. In the trash view, Enter/Open on an entry triggers
+    /// this instead of opening/navigating.
+    Restore {
+        paths: Vec<PathBuf>,
+    },
+    /// Request to empty the trash: the UI shows a confirmation
+    /// dialog and dispatches `Action::EmptyTrash` afterwards.
+    EmptyTrashRequest,
+    /// Empty the trash (confirmed): all entries are permanently
+    /// deleted together with their `.trashinfo` files.
+    EmptyTrash,
     SetSort(SortBy, SortOrder),
     VisualToggle,
     ExitVisual,
@@ -214,6 +230,17 @@ pub enum Effect {
         paths: Vec<PathBuf>,
         permanently: bool,
     },
+    /// Open the trash bin: the UI resolves the trash path (env-based)
+    /// and loads the `files` directory like any other directory.
+    TrashBin,
+    /// Restore trashed entries to their original location (fallback:
+    /// home directory); the UI moves them and reloads the view.
+    Restore {
+        paths: Vec<PathBuf>,
+    },
+    /// Empty the trash (confirmed): the UI permanently deletes all
+    /// entries and their `.trashinfo` files, then reloads.
+    EmptyTrash,
     /// The visible list has changed (e.g. filter cleared via
     /// Esc in normal mode). The UI should refill the list without
     /// touching anything else.
@@ -487,8 +514,12 @@ pub(crate) fn map_action(
         "plugin" => match first {
             Some("fzf") => Some(Action::JumpQuery),
             Some("zoxide") => Some(Action::ZoxideQuery),
+            Some("trash") => Some(Action::TrashBin),
             _ => None,
         },
+        // `empty_trash` (yzg `E`): yazi has no keymap action for
+        // emptying the trash (the plugin only shows it).
+        "empty_trash" => Some(Action::EmptyTrashRequest),
         // Archive operations: `compress` opens the name prompt,
         // `extract` extracts the cursor entry (yazi `task create
         // --compress` / `--extract`).
@@ -708,6 +739,24 @@ mod tests {
         let cwd = Path::new("/work");
         let mapped = actions_from_binding(&binding(&[("plugin", &["fzf"])]), cwd, None);
         assert_eq!(mapped, [Action::JumpQuery]);
+    }
+
+    #[test]
+    fn plugin_trash_maps_to_trash_bin() {
+        // yazi-z default: `g t` = `plugin trash` — the trash bin opens
+        // the `files` directory (the path is resolved in the UI).
+        let cwd = Path::new("/work");
+        let mapped = actions_from_binding(&binding(&[("plugin", &["trash"])]), cwd, None);
+        assert_eq!(mapped, [Action::TrashBin]);
+    }
+
+    #[test]
+    fn empty_trash_maps_to_empty_trash_request() {
+        // yzg `E`: emptying the trash goes through a confirmation
+        // dialog in the UI.
+        let cwd = Path::new("/work");
+        let mapped = actions_from_binding(&binding(&[("empty_trash", &[])]), cwd, None);
+        assert_eq!(mapped, [Action::EmptyTrashRequest]);
     }
 
     #[test]

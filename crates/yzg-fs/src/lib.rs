@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod fileinfo;
+pub mod trash;
 
 use std::fs;
 use std::path::{Path, PathBuf};
