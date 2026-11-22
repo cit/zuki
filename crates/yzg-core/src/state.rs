@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::action::{Action, Effect};
 use crate::archive::{ArchiveKind, default_compress_name};
@@ -500,6 +501,33 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::MoveBottom => {
             state.select(state.visible_len().saturating_sub(1));
+            Vec::new()
+        }
+        Action::JumpNewest => {
+            // Newest visible entry by mtime. The current sort order is
+            // deliberately ignored; ties keep the first entry in list
+            // order (strict `>`). Entries without an mtime are skipped.
+            let mut best: Option<(usize, SystemTime)> = None;
+            for (view_idx, &entries_idx) in state.visible_indices.iter().enumerate() {
+                let Some(mtime) = state.entries[entries_idx].modified else {
+                    continue;
+                };
+                let newer = best.as_ref().is_none_or(|(_, latest)| mtime > *latest);
+                if newer {
+                    best = Some((view_idx, mtime));
+                }
+            }
+            match best {
+                Some((view_idx, _)) => {
+                    state.select(view_idx);
+                }
+                None if !state.visible_indices.is_empty() => {
+                    state.status = Status::Info(t0("y-jump-newest-none"));
+                }
+                None => {
+                    // Empty listing: no-op like `g g`.
+                }
+            }
             Vec::new()
         }
         Action::PageUp => {
@@ -1278,6 +1306,7 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
 mod tests {
     use super::*;
     use crate::entry::EntryKind;
+    use std::time::{Duration, UNIX_EPOCH};
 
     fn entry(name: &str, dir: bool) -> FileEntry {
         FileEntry {
@@ -1291,6 +1320,14 @@ mod tests {
             size: 0,
             modified: None,
             selected: false,
+        }
+    }
+
+    /// Entry with a fixed mtime `secs` after the epoch.
+    fn entry_mtime(name: &str, secs: u64) -> FileEntry {
+        FileEntry {
+            modified: Some(UNIX_EPOCH + Duration::from_secs(secs)),
+            ..entry(name, false)
         }
     }
 
@@ -1449,6 +1486,112 @@ mod tests {
         assert_eq!(state.cursor, 1);
         state.select(99);
         assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn jump_newest_selects_entry_with_newest_mtime() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry_mtime("new", 300),
+                entry_mtime("mid", 200),
+                entry_mtime("old", 100),
+            ],
+        );
+        reduce(&mut state, Action::MoveBottom);
+        assert_eq!(state.cursor, 2);
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(state.cursor, 0);
+        assert_eq!(
+            state.visible_entry(state.cursor).expect("in-bounds").name,
+            "new"
+        );
+    }
+
+    #[test]
+    fn jump_newest_respects_active_filter() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry_mtime("a.txt", 100),
+                entry_mtime("b.md", 900),
+                entry_mtime("c.txt", 500),
+            ],
+        );
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("txt".into()),
+            },
+        );
+        assert_eq!(state.visible_len(), 2);
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(
+            state.visible_entry(state.cursor).expect("in-bounds").name,
+            "c.txt",
+            "the newer .md is hidden by the filter and must not win"
+        );
+    }
+
+    #[test]
+    fn jump_newest_skips_entries_without_mtime() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("no-time", false), entry_mtime("timed", 100)],
+        );
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(
+            state.visible_entry(state.cursor).expect("in-bounds").name,
+            "timed"
+        );
+    }
+
+    #[test]
+    fn jump_newest_without_any_mtime_sets_status() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b", false)],
+        );
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(state.cursor, 0, "cursor stays put");
+        assert_eq!(
+            state.status.text(),
+            t0("y-jump-newest-none"),
+            "… and the status explains why"
+        );
+    }
+
+    #[test]
+    fn jump_newest_tie_keeps_first_in_list_order() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry_mtime("first", 100), entry_mtime("second", 100)],
+        );
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(
+            state.visible_entry(state.cursor).expect("in-bounds").name,
+            "first"
+        );
+    }
+
+    #[test]
+    fn jump_newest_is_noop_on_empty_listing() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", Vec::new());
+        let status_before = state.status.clone();
+        reduce(&mut state, Action::JumpNewest);
+        assert_eq!(state.cursor, 0);
+        assert_eq!(state.status, status_before, "no status, no effect");
     }
 
     #[test]

@@ -241,6 +241,13 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (cross-device → io error, no copy fallback in v1) + best-effort
   `.trashinfo` delete. Window title, path label and tab title show
   `y-tab-trash` instead of the raw path.
+- **Jump to newest (`g n`):** `Action::JumpNewest` moves the cursor to the
+  visible entry with the newest `modified` time (mtime); the active sort
+  order is deliberately ignored. Ties keep the first entry in list order
+  (strict `>`); entries without an mtime are skipped. If no visible entry
+  has an mtime, the status `y-jump-newest-none` is shown (empty listing →
+  no-op like `g g`). No I/O, no effect — pure reducer logic; the keymap
+  action is `jump newest`.
 - **FS auto-reload:** `gio::FileMonitor::monitor_directory` on the active cwd,
   installed in `load_directory` (RAII: the old monitor drops on tab/navigation change).
   Events → `WorkerMsg::WatchEvent` → 150ms debounce via `watch_generation`
