@@ -7,18 +7,26 @@
 //! `image-x-generic`; the icon theme renders the first name it has.
 //!
 //! Only the `-symbolic` names are kept and a generic symbolic file icon
-//! is appended. That keeps the list monochrome: Adwaita, for example, has
-//! no `text-x-script-symbolic` but a full-color `text-x-script`, which
-//! would otherwise be picked for scripts and JSON. `gio::ThemedIcon` adds
-//! the non-symbolic variants back as a last resort, but only after the
-//! generic symbolic icon, so they matter only for themes without it.
+//! is appended. That keeps the file list monochrome: Adwaita, for
+//! example, has no `text-x-script-symbolic` but a full-color
+//! `text-x-script`, which would otherwise be picked for scripts and JSON.
+//! `gio::ThemedIcon` adds the non-symbolic variants back as a last
+//! resort, but only after the generic symbolic icon, so they matter only
+//! for themes without it.
+//!
+//! **Directories are the deliberate exception:** they use the theme's
+//! full-color `folder` icon (the classic blue GNOME folder). A monochrome
+//! `folder-symbolic` outline is hard to distinguish from file icons at
+//! list size, while the colored folder reads instantly (Nautilus look).
 
 use gio::prelude::*;
 use yzg_core::{EntryKind, FileEntry};
 
 /// Last resort for every file: the plain "document" icon.
 const GENERIC_FILE: &str = "text-x-generic-symbolic";
-const FOLDER: &str = "folder-symbolic";
+/// The theme's full-color folder (see the module docs why this one
+/// icon is not symbolic).
+const FOLDER: &str = "folder";
 const SYMLINK: &str = "emblem-symbolic-link-symbolic";
 
 /// The icon for `entry`, ready for `gtk::Image::set_from_gicon`.
@@ -31,9 +39,10 @@ pub(crate) fn icon_for(entry: &FileEntry) -> gio::ThemedIcon {
 /// Icon names for `entry` in order of preference (most specific first).
 pub(crate) fn icon_names(entry: &FileEntry) -> Vec<String> {
     match entry.kind {
-        // Directories always look like folders. The themed icons for
-        // Documents, Pictures, Music … resemble the file-type icons and
-        // would make a directory look like a file.
+        // Directories always look like folders (full-color, see module
+        // docs). The themed icons for Documents, Pictures, Music …
+        // resemble the file-type icons and would make a directory look
+        // like a file.
         EntryKind::Directory => vec![FOLDER.to_string()],
         // Only dangling links arrive as `Symlink`; the listing resolves
         // every other link to the type of its target.
@@ -166,7 +175,7 @@ mod tests {
         // A directory or link named like an archive is not a package.
         assert_eq!(
             icon_names(&entry("backup.zip", EntryKind::Directory)),
-            ["folder-symbolic"]
+            ["folder"]
         );
         assert_eq!(
             icon_names(&entry("backup.zip", EntryKind::Symlink)),
