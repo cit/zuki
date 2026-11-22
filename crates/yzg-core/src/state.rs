@@ -742,6 +742,9 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::Reload => vec![state.reload_effect()],
         Action::Jump(path) => state.navigate(path, NavigationKind::Push),
+        // `cd --interactive` (`g <Space>`): pure UI action — the
+        // location bar is focused by the window, nothing changes here.
+        Action::CwdPrompt => Vec::new(),
         Action::SetSort(by, order) => {
             state.sort_by = by;
             state.sort_order = order;
@@ -1592,6 +1595,17 @@ mod tests {
         reduce(&mut state, Action::JumpNewest);
         assert_eq!(state.cursor, 0);
         assert_eq!(state.status, status_before, "no status, no effect");
+    }
+
+    #[test]
+    fn cwd_prompt_is_a_ui_only_noop() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a", false)]);
+        let status_before = state.status.clone();
+        let effects = reduce(&mut state, Action::CwdPrompt);
+        assert!(effects.is_empty(), "the UI focuses the location bar");
+        assert_eq!(state.cwd, PathBuf::from("/work"));
+        assert_eq!(state.status, status_before);
     }
 
     #[test]

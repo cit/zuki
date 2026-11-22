@@ -19,7 +19,8 @@ use yzg_config::{
 use yzg_core::ensure_archive_ext;
 use yzg_core::i18n::{Value, t, t0};
 use yzg_core::{
-    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, reduce,
+    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, expand_path,
+    reduce,
 };
 use yzg_fs::archive::{compress, extract};
 use yzg_fs::{
@@ -131,7 +132,12 @@ struct Controller {
     which_key: BottomMenu,
     back_button: gtk::Button,
     forward_button: gtk::Button,
-    path_label: gtk::Label,
+    /// Location bar: the current directory as an editable entry
+    /// (GNOME/Nautilus convention). Ctrl+L focuses it and preselects
+    /// the text; Enter navigates, Esc reverts. While focused, keys are
+    /// routed through `handle_key`/`handle_location_key` (which also
+    /// makes it smoke-injectable without a real Gdk focus system).
+    path_entry: gtk::Entry,
     status_label: gtk::Label,
     preview_title: gtk::Label,
     preview_subtitle: gtk::Label,
@@ -174,6 +180,12 @@ struct Controller {
     /// dialogs are open, the global key controller must not process
     /// keys — otherwise Enter etc. would land twice (dialog + listing).
     open_dialogs: usize,
+    /// Location bar in editing mode (entered via Ctrl+L or
+    /// `Action::CwdPrompt`). Under smoke (Xvfb without a window
+    /// manager) GTK never applies real widget focus, so the mode is
+    /// tracked explicitly; in a real session the entry's own focus
+    /// state counts as well (the two are ORed).
+    location_active: bool,
     /// Inline prompt at the bottom (Find `/`/`?` or Filter `f`). When
     /// open, keys are rejected by handle_key — they belong to the entry.
     inline_prompt: InlinePrompt,
@@ -292,12 +304,24 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .icon_name("view-reveal-symbolic")
         .tooltip_text(t0("y-tooltip-hidden"))
         .build();
-    // Header bar contents: left Back/Forward, middle tab strip + path,
-    // right Reload/Hidden. We build the tab strip as a horizontal row
-    // of "pills" on the left; the path goes below it.
-    let path_label = gtk::Label::builder()
-        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+    // Header bar contents: left Back/Forward, middle tab strip +
+    // location bar, right Reload/Hidden. We build the tab strip as a
+    // horizontal row of "pills" on the left; the location bar (the
+    // current directory as an editable entry) goes below it.
+    let path_entry = gtk::Entry::builder()
+        .hexpand(true)
+        .focusable(true)
+        .placeholder_text(t0("y-prompt-location"))
+        .tooltip_text(t0("y-tooltip-location"))
         .build();
+    path_entry.add_css_class("yzg-location");
+    // Select the whole path on focus (Ctrl+L or click), so the first
+    // keystroke replaces it instead of inserting in the middle.
+    path_entry.connect_notify(Some("is-focus"), move |entry, _| {
+        if entry.is_focus() {
+            entry.select_region(0, -1);
+        }
+    });
     let header_center = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tab_row.set_halign(gtk::Align::Center);
@@ -308,7 +332,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     tab_bar.add_css_class("yzg-tab-bar");
     tab_row.append(&tab_bar);
     header_center.append(&tab_row);
-    header_center.append(&path_label);
+    header_center.append(&path_entry);
     header.set_title_widget(Some(&header_center));
     header.pack_start(&back_button);
     header.pack_start(&forward_button);
@@ -738,7 +762,14 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
              color: currentColor;\n\
              border-color: alpha(currentColor, 0.5);\n\
          }\n\
-         .yzg-tasks-summary {\n\
+                   /* Location bar (current directory, editable): slim so the\n\
+             header does not grow tall under the tab strip. */\n\
+          entry.yzg-location {\n\
+              min-height: 0;\n\
+              padding-top: 2px;\n\
+              padding-bottom: 2px;\n\
+          }\n\
+.yzg-tasks-summary {\n\
              color: alpha(currentColor, 0.6);\n\
              font-size: 0.9em;\n\
          }\n\
@@ -810,7 +841,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         which_key,
         back_button: back_button.clone(),
         forward_button: forward_button.clone(),
-        path_label,
+        path_entry,
         status_label,
         preview_title,
         preview_subtitle,
@@ -834,6 +865,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         myself: None,
         drag_press_pos: None,
         open_dialogs: 0,
+        location_active: false,
         active_search: None,
         active_fileinfo: None,
         inline_prompt,
@@ -1628,7 +1660,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1678,6 +1710,8 @@ impl Controller {
             fileinfo_rows,
             self.open_dialogs,
             cursor_icon,
+            self.path_entry.text().to_string(),
+            self.location_active || self.path_entry.is_focus(),
         );
     }
 
@@ -1768,6 +1802,32 @@ impl Controller {
             return self.handle_tasks_key(keyval, modifiers);
         }
 
+        // Location bar (GNOME/Nautilus convention): Ctrl+L focuses the
+        // editable cwd display and preselects its text (the select-all
+        // happens in the entry's own focus handler). While focused,
+        // keys belong to the entry — routed through
+        // `handle_location_key`, which also emulates typing (that is
+        // what makes the bar smoke-injectable without a real Gdk focus
+        // system).
+        if self.location_active || self.path_entry.is_focus() {
+            return self.handle_location_key(keyval, modifiers);
+        }
+        if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && keyval == gdk::Key::l {
+            if !self.pending_keys.is_empty() {
+                let was_shown = self.which_key.is_shown();
+                self.cancel_sequence();
+                if was_shown {
+                    self.set_status("");
+                }
+            }
+            self.location_active = true;
+            self.path_entry.grab_focus();
+            self.path_entry.select_region(0, -1);
+            // Overwrite a pending Which-Key hint: no action runs here.
+            self.set_status(t0("y-prompt-location"));
+            return true;
+        }
+
         let keyval_u32: u32 = keyval.into_glib();
         let Some(event) = from_keyval(keyval_u32, mods_from_gdk(modifiers)) else {
             return false;
@@ -1846,6 +1906,113 @@ impl Controller {
         self.cancel_sequence();
         self.set_status(t("y-no-binding", &[("chord", Value::str(chord))]));
         false
+    }
+
+    /// Keys while the location bar has focus. Returns `true` if the key
+    /// was consumed: the capture-phase window controller then keeps it
+    /// away from the entry itself, so nothing lands twice. Keys we do
+    /// not emulate (arrows, Home/End, C-w, …) are passed to the entry
+    /// natively (dropped in smoke, which only injects what it needs).
+    fn handle_location_key(&mut self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        match keyval {
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                self.commit_location();
+                true
+            }
+            gdk::Key::Escape => {
+                self.location_active = false;
+                self.revert_location();
+                self.unfocus_location();
+                // Back to the regular listing status.
+                self.set_status(t(
+                    "y-entries",
+                    &[("n", Value::num(self.state.entries.len() as i64))],
+                ));
+                true
+            }
+            gdk::Key::l if modifiers.contains(gdk::ModifierType::CONTROL_MASK) => {
+                // Re-select the (edited) text — same as a fresh Ctrl+L.
+                self.path_entry.select_region(0, -1);
+                true
+            }
+            gdk::Key::BackSpace => {
+                let entry = &self.path_entry;
+                if entry.selection_bounds().is_some() {
+                    entry.delete_selection();
+                } else {
+                    let pos = entry.position();
+                    if pos > 0 {
+                        entry.delete_text(pos - 1, pos);
+                        entry.set_position(pos - 1);
+                    }
+                }
+                true
+            }
+            _ => {
+                if modifiers.intersects(gdk::ModifierType::CONTROL_MASK)
+                    || modifiers.intersects(gdk::ModifierType::ALT_MASK)
+                {
+                    false
+                } else if let Some(c) = keyval.to_unicode()
+                    && !c.is_control()
+                {
+                    // Like real typing: an existing selection (Ctrl+L
+                    // opens the text preselected) is replaced by the
+                    // first character.
+                    let entry = &self.path_entry;
+                    if entry.selection_bounds().is_some() {
+                        entry.delete_selection();
+                    }
+                    let mut pos = entry.position();
+                    entry.insert_text(&c.to_string(), &mut pos);
+                    entry.set_position(-1);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Commits the location bar content: empty text reverts; otherwise
+    /// expand (`~`, relative) and navigate via the usual `cd` action.
+    /// The entry is unfocused first, so `sync_ui` may rewrite the text
+    /// once the load settles (success: the new path; failure: the old
+    /// path stays and the status shows the error).
+    fn commit_location(&mut self) {
+        self.location_active = false;
+        let text = self.path_entry.text();
+        let raw = text.trim();
+        if raw.is_empty() {
+            self.revert_location();
+            self.unfocus_location();
+            return;
+        }
+        let Some(path) = expand_path(raw, &self.state.cwd, self.home.as_deref()) else {
+            // Only possible for `~` without a home directory.
+            self.revert_location();
+            self.unfocus_location();
+            return;
+        };
+        self.unfocus_location();
+        self.run_action(Action::Jump(path));
+    }
+
+    /// Restores the location bar text to the current path display
+    /// (trash label in the trash view).
+    fn revert_location(&mut self) {
+        let path_text = if self.state.trash {
+            t0("y-tab-trash")
+        } else {
+            self.state.cwd.display().to_string()
+        };
+        self.path_entry.set_text(&path_text);
+    }
+
+    /// Returns focus to the active listing so the keys immediately work
+    /// on the file list again.
+    fn unfocus_location(&mut self) {
+        self.list_pages[self.active_page].view.grab_focus();
     }
 
     /// UI-side fallback for Yazi actions without a core mapping: rename/
@@ -2293,6 +2460,16 @@ impl Controller {
     }
 
     fn run_action(&mut self, action: Action) {
+        // Location bar: `cd --interactive` (`g <Space>`) focuses it and
+        // preselects the current path (same as Ctrl+L).
+        if matches!(action, Action::CwdPrompt) {
+            self.location_active = true;
+            self.path_entry.grab_focus();
+            self.path_entry.select_region(0, -1);
+            // Overwrite a pending Which-Key hint: no action runs here.
+            self.set_status(t0("y-prompt-location"));
+            return;
+        }
         // Trash view: Enter/Open puts the focused entries back at
         // their original location instead of opening/navigating (the
         // view is flat — there is nothing to open or descend into).
@@ -5268,12 +5445,16 @@ impl Controller {
     fn sync_ui(&mut self) {
         // The trash view shows the trash label instead of the raw
         // `…/Trash/files` path (it carries no navigational value).
-        let path_text = if self.state.trash {
-            t0("y-tab-trash")
-        } else {
-            self.state.cwd.display().to_string()
-        };
-        self.path_label.set_text(&path_text);
+        // While the location bar is being edited, its text is
+        // user-owned — never clobber it mid-typing.
+        if !self.location_active && !self.path_entry.is_focus() {
+            let path_text = if self.state.trash {
+                t0("y-tab-trash")
+            } else {
+                self.state.cwd.display().to_string()
+            };
+            self.path_entry.set_text(&path_text);
+        }
         // Status line: mode ([VISUAL] / [SELECTED n]) + core status.
         // Yazi parity: "N selected" is prepended prominently so the
         // user always has the active multi-selection in view.

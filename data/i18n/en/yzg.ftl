@@ -440,6 +440,8 @@ y-tooltip-close-tab = Close tab (C-c)
 
 y-tooltip-new-tab = New tab (t t)
 
+y-tooltip-location = Current directory (Ctrl+L to edit)
+
 # ---------------------------------------------------------------------------
 # Inline prompt placeholders
 # ---------------------------------------------------------------------------
@@ -455,6 +457,8 @@ y-prompt-shell = shell command (empty = cancel) …
 y-prompt-compress = archive name (empty = cancel) …
 
 y-prompt-pattern = Pattern …
+
+y-prompt-location = Type a path …
 
 # ---------------------------------------------------------------------------
 # File info dialog
