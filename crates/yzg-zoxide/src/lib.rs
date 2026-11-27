@@ -15,8 +15,11 @@
 //! - No caching: zoxide is fast (subprocess start ~10–20 ms), an
 //!   intermediate cache would undermine the auto-add semantics.
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A hit from `zoxide query --list --score`.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,18 +74,75 @@ pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
 /// the given `keywords`. With empty keywords the full
 /// list comes back (sorted descending by score).
 ///
-/// Errors are delivered as `Err(String)` — e.g. when zoxide is not installed
-/// or the call fails.
-pub fn query_list(keywords: &[&str]) -> Result<Vec<ZoxideEntry>, String> {
+/// `cancel`: shared flag set by the UI when the prompt is closed or a
+/// newer query supersedes this one — the zoxide child is killed within
+/// ~20 ms (also checked before spawning).
+///
+/// Errors are delivered as `Err(String)` — e.g. when zoxide is not
+/// installed or the call fails.
+pub fn query_list(keywords: &[&str], cancel: &Arc<AtomicBool>) -> Result<Vec<ZoxideEntry>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("zoxide query cancelled".to_string());
+    }
     let mut cmd = Command::new("zoxide");
     cmd.arg("query").arg("--list").arg("--score");
     for kw in keywords {
         cmd.arg(kw);
     }
-    let output = cmd
-        .output()
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
         .map_err(|error| format!("zoxide not available: {error}"))?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+
+    // Stream stdout line by line (the database listing can be long),
+    // observing `cancel` via a 20 ms poll timeout even when the child
+    // is silent.
+    let (line_tx, line_rx) = std::sync::mpsc::channel::<Result<String, std::io::Error>>();
+    let stdout_thread = std::thread::spawn(move || {
+        let reader = BufReader::new(stdout).lines();
+        for line in reader {
+            if line_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut reader = BufReader::new(stderr);
+        let _ = reader.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    let mut text = String::new();
+    let mut cancelled = false;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        match line_rx.recv_timeout(std::time::Duration::from_millis(20)) {
+            Ok(Ok(line)) => {
+                text.push_str(&line);
+                text.push('\n');
+            }
+            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    let _ = child.kill();
+    let status = child.wait().expect("child wait");
+    let stderr = stderr_thread.join().unwrap_or_default();
+    let _ = stdout_thread.join();
+    if cancelled {
+        return Err("zoxide query cancelled".to_string());
+    }
+    // The old call ignored the exit status; keep that tolerance for
+    // status-only edge cases and only report errors with a message.
+    if !status.success() && !stderr.trim().is_empty() {
+        return Err(format!("zoxide query exited {status}: {}", stderr.trim()));
+    }
     Ok(parse_query_output(&text))
 }
 
@@ -159,5 +219,12 @@ mod tests {
             path: "/home/x".into(),
         };
         assert_eq!(e2.display_label(), "/home/x");
+    }
+
+    #[test]
+    fn query_list_cancel_before_spawn_errors() {
+        let cancel = Arc::new(AtomicBool::new(true));
+        let err = query_list(&[], &cancel).unwrap_err();
+        assert!(err.contains("cancelled"), "got: {err}");
     }
 }
