@@ -1217,10 +1217,33 @@ fn status_selected(state: &AppState) -> Status {
 /// lowercase letters, the search is case-insensitive; otherwise case-sensitive.
 fn matches(haystack: &str, needle: &str) -> bool {
     if needle.chars().all(|c| !c.is_uppercase()) {
-        haystack.to_lowercase().contains(&needle.to_lowercase())
+        contains_ignore_case(haystack, needle)
     } else {
         haystack.contains(needle)
     }
+}
+
+/// Case-insensitive substring test without materializing a lowercased
+/// copy of `haystack` (the filter re-runs this for every entry on
+/// every keystroke). `char::to_lowercase` is allocation-free per
+/// char; only the (short) needle is lowercased, into a small window.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    let needle_chars: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle_chars.is_empty() {
+        return true;
+    }
+    let mut window: std::collections::VecDeque<char> =
+        std::collections::VecDeque::with_capacity(needle_chars.len());
+    for c in haystack.chars().flat_map(char::to_lowercase) {
+        window.push_back(c);
+        if window.len() > needle_chars.len() {
+            window.pop_front();
+        }
+        if window.len() == needle_chars.len() && window == needle_chars {
+            return true;
+        }
+    }
+    false
 }
 
 /// Searches from visible position `from_index` for the next visible hit for
@@ -2160,6 +2183,25 @@ mod tests {
         );
         assert_eq!(state.visible_len(), 1);
         assert_eq!(state.current().unwrap().name, "README.md");
+    }
+
+    #[test]
+    fn filter_match_keeps_to_lowercase_semantics() {
+        // The allocation-free search must keep the exact semantics of
+        // the old `haystack.to_lowercase().contains(...)` check.
+        assert!(matches("Hello World", "world"));
+        assert!(matches("Hello World", "llo w"));
+        assert!(!matches("Hello World", "xyz"));
+        // Multi-char lowercase expansion ('İ' → i + combining dot).
+        assert!(matches("İstanbul", "i̇s"));
+        assert!(matches("Äpfel", "äpf"));
+        // Empty needle matches everything (like `contains("")`).
+        assert!(matches("anything", ""));
+        assert!(matches("", ""));
+        assert!(!matches("", "a"));
+        // An uppercase needle stays case-sensitive.
+        assert!(!matches("Hello World", "WORLD"));
+        assert!(matches("Hello World", "World"));
     }
 
     #[test]

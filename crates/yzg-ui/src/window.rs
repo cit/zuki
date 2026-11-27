@@ -237,9 +237,20 @@ struct Controller {
     zoxide_entry: Option<gtk::Entry>,
     zoxide_dialog: Option<adw::Dialog>,
     zoxide_results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
-    /// Tab-strip container in the header bar: re-filled on every
-    /// `sync_ui` with one button per tab (title = cwd basename + index).
+    /// Jump prompt (`z`): dialog + entry + list of the open dialog,
+    /// so the smoke injector can drive it like the zoxide prompt
+    /// (dialog-local otherwise; `None` while closed).
+    jump_dialog: Option<adw::Dialog>,
+    jump_entry: Option<gtk::Entry>,
+    jump_list: Option<gtk::ListBox>,
+    /// Tab-strip container in the header bar: one pill per tab (title
+    /// = cwd basename + index). Rebuilt by `sync_tab_bar` only when the
+    /// tab state (count, active tab, titles) changed since the last
+    /// render.
     tab_bar: gtk::Box,
+    /// Cache of the tab state that produced the current tab strip
+    /// (see `sync_tab_bar`); sync_ui runs on every keystroke.
+    tab_bar_signature: String,
     /// Task-Manager (yazi `w`): overlay + registry of running/recently
     /// run file ops. The key is a local, monotonically increasing
     /// task ID (not the scheduler job ID), so we keep the holding
@@ -911,7 +922,11 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         zoxide_entry: None,
         zoxide_dialog: None,
         zoxide_results: Rc::new(RefCell::new(Vec::new())),
+        jump_dialog: None,
+        jump_entry: None,
+        jump_list: None,
         tab_bar,
+        tab_bar_signature: String::new(),
         tasks_overlay,
         tasks: Vec::new(),
         next_task_seq: 1,
@@ -1385,6 +1400,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.zoxide_dialog.is_some())
                 .unwrap_or(false);
+            // Jump prompt open? Same injection treatment (the prompt's
+            // own EventControllerKey never sees the smoke keys either).
+            let jump_active = controller_lock
+                .try_borrow()
+                .map(|c| c.jump_dialog.is_some())
+                .unwrap_or(false);
             // File-info dialog (`i`) open? Then Esc/Enter/w close
             // the dialog. Catch before the general "dialog_open + Enter" rule,
             // otherwise `confirm_active_take_and_choose_default`
@@ -1425,6 +1446,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         && c.active_search.is_none()
                         && c.active_fileinfo.is_none()
                         && c.zoxide_dialog.is_none()
+                        && c.jump_dialog.is_none()
                 })
                 .unwrap_or(false);
             if dialog_open
@@ -1606,6 +1628,76 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     }
                     _ => {
                         if let Some(entry) = zentry
+                            && let Some(c) = keyval.to_unicode()
+                            && !c.is_control()
+                        {
+                            if entry.selection_bounds().is_some() {
+                                entry.delete_selection();
+                            }
+                            let pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos.clone());
+                            entry.set_position(-1);
+                        }
+                        return;
+                    }
+                }
+            }
+            // Jump prompt open? Inject like the zoxide prompt: Esc
+            // closes, Enter activates the selected (or first) row,
+            // characters type the filter query.
+            if jump_active {
+                let (jdialog, jentry, jlist) = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .map(|c| {
+                        (
+                            c.jump_dialog.clone(),
+                            c.jump_entry.clone(),
+                            c.jump_list.clone(),
+                        )
+                    })
+                    .unwrap_or((None, None, None));
+                let Some(jdialog) = jdialog else {
+                    return;
+                };
+                match keyval {
+                    gdk::Key::Escape => {
+                        glib::idle_add_local_once(move || {
+                            jdialog.close();
+                        });
+                        return;
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                        // The row-activated handler resolves the path
+                        // and dispatches Action::JumpTo — the prompt's
+                        // real Enter path (row.activate() emits the
+                        // list's row-activated signal without needing
+                        // real focus).
+                        let row = jlist
+                            .as_ref()
+                            .and_then(|l| l.selected_row().or_else(|| l.row_at_index(0)));
+                        if let Some(row) = row {
+                            row.activate();
+                        }
+                        return;
+                    }
+                    gdk::Key::BackSpace => {
+                        let Some(entry) = jentry else {
+                            return;
+                        };
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        } else {
+                            let pos = entry.position();
+                            if pos > 0 {
+                                entry.delete_text(pos - 1, pos);
+                                entry.set_position(pos - 1);
+                            }
+                        }
+                        return;
+                    }
+                    _ => {
+                        if let Some(entry) = jentry
                             && let Some(c) = keyval.to_unicode()
                             && !c.is_control()
                         {
@@ -1937,6 +2029,7 @@ impl Controller {
                 } else {
                     None
                 };
+                self.prune_finished_tasks();
                 if let Some(label) = cancelled_label {
                     self.render_tasks();
                     self.set_status(t("y-cancelled", &[("label", Value::str(label))]));
@@ -4320,9 +4413,15 @@ impl Controller {
         toolbar.set_content(Some(&main_box));
 
         // Walker state: all hits collected so far in their original
-        // order. The filter is simply substring on the relative
-        // path — cheap enough for >10k entries.
+        // order. The filter is substring on the relative path.
         let all_entries: Rc<RefCell<Vec<yzg_jump::JumpEntry>>> = Rc::new(RefCell::new(Vec::new()));
+        // Cached display labels, one (display, lower) pair per
+        // all_entries index. Computed once per entry when the walker
+        // delivers it — apply_jump_filter re-runs on every keystroke
+        // AND every walker tick, and recomputing strip_prefix +
+        // to_lowercase for 10k+ entries on each pass was the hot
+        // path of the jump prompt.
+        let jump_labels: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
         // Visible projection: indices into all_entries. The hit-index list
         // is light, cloning is cheap.
         let visible: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
@@ -4335,6 +4434,7 @@ impl Controller {
         let tick = {
             let list = list.clone();
             let all = all_entries.clone();
+            let labels = jump_labels.clone();
             let vis = visible.clone();
             let walker = walker.clone();
             let dialog_weak = dialog.downgrade();
@@ -4346,14 +4446,24 @@ impl Controller {
                 };
                 let done = {
                     let mut guard = all.borrow_mut();
-                    walker.drain_into(&mut guard)
+                    let before = guard.len();
+                    let done = walker.drain_into(&mut guard);
+                    // Cache the display labels of the new entries
+                    // (see the `jump_labels` doc above).
+                    let mut label_guard = labels.borrow_mut();
+                    for entry in &guard[before..] {
+                        let display = entry.display_label(&root_for_tick);
+                        let lower = display.to_lowercase();
+                        label_guard.push((display, lower));
+                    }
+                    done
                 };
                 // Re-filter on new hits (only if the entry is not empty).
                 let query = entry_weak
                     .upgrade()
                     .map(|e| e.text().to_string())
                     .unwrap_or_default();
-                Self::apply_jump_filter(&list, &all, &vis, &root_for_tick, &query);
+                Self::apply_jump_filter(&list, &labels, &vis, &query);
                 let _keep = dialog;
                 !done
             }
@@ -4370,12 +4480,11 @@ impl Controller {
         // Entry filter: instant, no debounce needed (no I/O in the way).
         {
             let list_ref = list.clone();
-            let all_ref = all_entries.clone();
+            let labels_ref = jump_labels.clone();
             let vis_ref = visible.clone();
-            let root_ref = root.clone();
             entry.connect_changed(move |e| {
                 let query = e.text().to_string();
-                Self::apply_jump_filter(&list_ref, &all_ref, &vis_ref, &root_ref, &query);
+                Self::apply_jump_filter(&list_ref, &labels_ref, &vis_ref, &query);
             });
         }
 
@@ -4510,6 +4619,11 @@ impl Controller {
 
         // Dialog guard.
         self.open_dialogs += 1;
+        // Smoke-injectable handles (like the zoxide prompt): set now,
+        // cleared on close.
+        self.jump_dialog = Some(dialog.clone());
+        self.jump_entry = Some(entry.clone());
+        self.jump_list = Some(list.clone());
         let myself_guard = self.myself_weak();
         dialog.connect_closed(move |_| {
             let myself = myself_guard.clone();
@@ -4518,6 +4632,9 @@ impl Controller {
                     && let Ok(mut this) = lock.try_borrow_mut()
                 {
                     this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    this.jump_dialog = None;
+                    this.jump_entry = None;
+                    this.jump_list = None;
                 }
             });
         });
@@ -4531,9 +4648,8 @@ impl Controller {
     /// even for 10k hits (with ~100 visible).
     fn apply_jump_filter(
         list: &gtk::ListBox,
-        all: &Rc<RefCell<Vec<yzg_jump::JumpEntry>>>,
+        labels: &Rc<RefCell<Vec<(String, String)>>>,
         vis: &Rc<RefCell<Vec<usize>>>,
-        root: &std::path::Path,
         query: &str,
     ) {
         let query_lower = query.to_lowercase();
@@ -4545,24 +4661,23 @@ impl Controller {
         }
         vis.borrow_mut().clear();
 
-        let all_borrowed = all.borrow();
+        let labels_borrowed = labels.borrow();
         const MAX_ROWS: usize = 100;
         let mut shown = 0;
-        for (idx, entry) in all_borrowed.iter().enumerate() {
+        for (idx, (display, label_lower)) in labels_borrowed.iter().enumerate() {
             if shown >= MAX_ROWS {
                 break;
             }
-            let label = entry.display_label(root);
-            let label_lower = label.to_lowercase();
             // Substring match: every keyword must appear in the path
-            // (fzf-like, without a fuzzy score).
-            let matches = keywords.iter().all(|kw| label_lower.contains(kw));
-            if !matches {
+            // (fzf-like, without a fuzzy score). The lowercased label
+            // comes from the cache (see `jump_labels`), not from a
+            // per-keystroke recompute.
+            if !keywords.iter().all(|kw| label_lower.contains(kw)) {
                 continue;
             }
             vis.borrow_mut().push(idx);
             let label_widget = gtk::Label::builder()
-                .label(&label)
+                .label(display)
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::Middle)
@@ -4579,9 +4694,9 @@ impl Controller {
             shown += 1;
         }
         if shown == 0 {
-            let hint = if keywords.is_empty() && all_borrowed.is_empty() {
+            let hint = if keywords.is_empty() && labels_borrowed.is_empty() {
                 t0("y-jump-walking")
-            } else if all_borrowed.is_empty() {
+            } else if labels_borrowed.is_empty() {
                 t0("y-jump-walking-files")
             } else {
                 t0("y-jump-no-match")
@@ -5558,6 +5673,7 @@ impl Controller {
                     task.running = false;
                     task.done = task.total.or(task.done);
                 }
+                self.prune_finished_tasks();
                 self.render_tasks();
             }
             WorkerMsg::FileInfo { paths, rows } => {
@@ -5615,6 +5731,28 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Task history cap: the list must not grow unboundedly in long
+    /// sessions. Running tasks always stay; of the finished ones only
+    /// the newest MAX entries remain (the vec is in seq order, so the
+    /// oldest finished are dropped first).
+    fn prune_finished_tasks(&mut self) {
+        const MAX_FINISHED: usize = 100;
+        let n_finished = self.tasks.iter().filter(|t| !t.running).count();
+        if n_finished <= MAX_FINISHED {
+            return;
+        }
+        let mut to_drop = n_finished - MAX_FINISHED;
+        let mut keep = Vec::with_capacity(self.tasks.len());
+        for task in self.tasks.drain(..) {
+            if !task.running && to_drop > 0 {
+                to_drop -= 1;
+            } else {
+                keep.push(task);
+            }
+        }
+        self.tasks = keep;
     }
 
     /// Rebuilds the task overlay from the registry. Runs on every
@@ -5917,9 +6055,29 @@ impl Controller {
         self.window
             .set_title(Some(&format!("{window_title} — Yazi GTK")));
 
-        // Rebuild the tab strip: one pill per tab with title and
-        // close-X, and a "+" button at the end for new. Changes to the
-        // tabs happen exclusively via reducer actions.
+        self.sync_tab_bar();
+    }
+
+    /// Rebuilds the tab strip: one pill per tab with title and close-X,
+    /// and a "+" button at the end for new. Changes to the tabs happen
+    /// exclusively via reducer actions. The rebuild is skipped when the
+    /// tab state (count, active tab, titles) is unchanged since the
+    /// last render — sync_ui runs on every keystroke, and tearing down
+    /// and recreating the pills with their signal connections is the
+    /// expensive part.
+    fn sync_tab_bar(&mut self) {
+        let signature = self
+            .state
+            .tabs
+            .iter()
+            .map(|tab| tab.title())
+            .collect::<Vec<_>>()
+            .join("\u{0}")
+            + &format!("\u{1}{}", self.state.active_tab);
+        if signature == self.tab_bar_signature {
+            return;
+        }
+        self.tab_bar_signature = signature;
         while let Some(first) = self.tab_bar.first_child() {
             self.tab_bar.remove(&first);
         }
