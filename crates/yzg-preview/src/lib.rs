@@ -727,7 +727,29 @@ fn pretty_json(text: &str) -> Option<String> {
     serde_json::to_string_pretty(&value).ok()
 }
 
+/// Language detection for the preview subtitle AND the GtkSourceView
+/// buffer — the returned id is a GtkSourceView language id (the single
+/// source of truth, so the buffer can apply it directly). Extension
+/// based; a few special file names are handled first.
 fn language_for(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+
+    // Special file names without a (useful) extension.
+    let special = match name {
+        "Dockerfile" => Some("docker"),
+        "Makefile" | "GNUmakefile" | "makefile" => Some("makefile"),
+        "CMakeLists.txt" => Some("cmake"),
+        "meson.build" => Some("meson"),
+        "Podfile" | "Rakefile" | "Gemfile" | "Vagrantfile" => Some("ruby"),
+        ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".zprofile"
+        | ".zshenv" => Some("sh"),
+        ".env" | ".editorconfig" => Some("ini"),
+        _ => None,
+    };
+    if let Some(language) = special {
+        return Some(language.to_string());
+    }
+
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     let language = match extension.as_str() {
         "rs" => "rust",
@@ -735,17 +757,89 @@ fn language_for(path: &Path) -> Option<String> {
         "md" | "markdown" => "markdown",
         "json" => "json",
         "yaml" | "yml" => "yaml",
-        "sh" | "bash" | "zsh" => "shell",
-        "py" => "python",
-        "js" | "mjs" | "cjs" => "javascript",
+        "sh" | "bash" | "ksh" | "zsh" => "sh",
+        "fish" => "fish",
+        "py" | "pyw" => "python",
+        "js" | "mjs" | "cjs" => "js",
+        "jsx" => "jsx",
         "ts" | "tsx" => "typescript",
         "c" | "h" => "c",
-        "cpp" | "cc" | "hpp" => "cpp",
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" => "cpp",
+        "cs" => "c-sharp",
+        "java" => "java",
         "go" => "go",
-        "html" | "htm" => "html",
-        "css" => "css",
+        "kt" | "kts" => "kotlin",
+        "scala" => "scala",
+        "swift" => "swift",
+        "dart" => "dart",
+        "groovy" | "gradle" => "groovy",
+        "php" | "phtml" => "php",
+        "rb" | "rake" | "gemspec" => "ruby",
+        "pl" | "pm" => "perl",
         "lua" => "lua",
         "nix" => "nix",
+        "html" | "htm" => "html",
+        "erb" => "erb",
+        "css" => "css",
+        "scss" => "scss",
+        "less" => "less",
+        "xml" => "xml",
+        "xsl" => "xslt",
+        "dtd" => "dtd",
+        "sql" => "sql",
+        "ini" | "cfg" | "config" => "ini",
+        "desktop" => "desktop",
+        "cmake" => "cmake",
+        "tex" | "sty" => "latex",
+        "texi" | "texinfo" => "texinfo",
+        "rst" => "rst",
+        "adoc" | "asciidoc" => "asciidoc",
+        "wiki" => "mediawiki",
+        "po" => "gettext-translation",
+        "bib" => "bibtex",
+        "awk" => "awk",
+        "pas" => "pascal",
+        "erl" | "hrl" => "erlang",
+        "ex" | "exs" => "elixir",
+        "hs" => "haskell",
+        "lhs" => "haskell-literate",
+        "ml" | "mli" => "ocaml",
+        "fs" | "fsi" | "fsx" => "fsharp",
+        "v" => "verilog",
+        "sv" | "svh" => "systemverilog",
+        "vhd" | "vhdl" => "vhdl",
+        "vala" | "vapi" => "vala",
+        "zig" => "zig",
+        "jl" => "julia",
+        "r" => "r",
+        "bat" | "cmd" => "dosbatch",
+        "ps1" | "psm1" | "psd1" => "powershell",
+        "vb" => "vbnet",
+        "tf" | "tfvars" => "terraform",
+        "gd" => "gdscript",
+        "cu" | "cuh" => "cuda",
+        "twig" => "twig",
+        "pp" => "puppet",
+        "proto" => "proto",
+        "y" => "yacc",
+        "l" => "lex",
+        "m4" => "m4",
+        "dot" => "dot",
+        "csv" => "csv",
+        "diff" | "patch" => "diff",
+        "yar" => "yara",
+        "spec" => "rpmspec",
+        "oct" => "octave",
+        "cl" => "opencl",
+        "glsl" => "glsl",
+        "d" => "d",
+        "as" => "actionscript",
+        "ada" => "ada",
+        "sol" => "solidity",
+        "re" | "rei" => "reasonml",
+        "sparql" | "rq" => "sparql",
+        "m" => "matlab",
+        "asp" => "asp",
         _ => return None,
     };
     Some(language.to_string())
@@ -797,6 +891,96 @@ mod tests {
         assert_eq!(preview.language.as_deref(), Some("rust"));
         assert_eq!(preview.body, "fn main() {}\n");
         assert!(!preview.truncated);
+    }
+
+    /// `language_for` returns GtkSourceView language ids (the buffer
+    /// applies them directly), including many common extensions.
+    #[test]
+    fn language_for_maps_extensions_to_sourceview_ids() {
+        for (name, want) in [
+            ("a.rs", "rust"),
+            ("a.toml", "toml"),
+            ("a.md", "markdown"),
+            ("a.json", "json"),
+            ("a.yaml", "yaml"),
+            ("a.yml", "yaml"),
+            ("a.sh", "sh"),
+            ("a.zsh", "sh"),
+            ("a.fish", "fish"),
+            ("a.py", "python"),
+            ("a.js", "js"),
+            ("a.jsx", "jsx"),
+            ("a.ts", "typescript"),
+            ("a.tsx", "typescript"),
+            ("a.c", "c"),
+            ("a.h", "c"),
+            ("a.cpp", "cpp"),
+            ("a.cs", "c-sharp"),
+            ("a.java", "java"),
+            ("a.go", "go"),
+            ("a.kt", "kotlin"),
+            ("a.scala", "scala"),
+            ("a.swift", "swift"),
+            ("a.php", "php"),
+            ("a.rb", "ruby"),
+            ("a.pl", "perl"),
+            ("a.lua", "lua"),
+            ("a.nix", "nix"),
+            ("a.html", "html"),
+            ("a.css", "css"),
+            ("a.scss", "scss"),
+            ("a.xml", "xml"),
+            ("a.sql", "sql"),
+            ("a.ini", "ini"),
+            ("a.tex", "latex"),
+            ("a.rst", "rst"),
+            ("a.adoc", "asciidoc"),
+            ("a.hs", "haskell"),
+            ("a.ml", "ocaml"),
+            ("a.ex", "elixir"),
+            ("a.erl", "erlang"),
+            ("a.ps1", "powershell"),
+            ("a.vb", "vbnet"),
+            ("a.tf", "terraform"),
+            ("a.csv", "csv"),
+            ("a.zig", "zig"),
+            ("a.jl", "julia"),
+            ("a.r", "r"),
+        ] {
+            assert_eq!(
+                language_for(Path::new(name)).as_deref(),
+                Some(want),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn language_for_special_filenames() {
+        for (name, want) in [
+            ("Dockerfile", "docker"),
+            ("Makefile", "makefile"),
+            ("CMakeLists.txt", "cmake"),
+            ("meson.build", "meson"),
+            ("Podfile", "ruby"),
+            (".bashrc", "sh"),
+            (".zshrc", "sh"),
+            (".env", "ini"),
+            (".editorconfig", "ini"),
+        ] {
+            assert_eq!(
+                language_for(Path::new(name)).as_deref(),
+                Some(want),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn language_for_unknown_stays_none() {
+        assert_eq!(language_for(Path::new("a.txt")), None);
+        assert_eq!(language_for(Path::new("README")), None);
+        assert_eq!(language_for(Path::new("noext.bin2")), None);
     }
 
     #[test]

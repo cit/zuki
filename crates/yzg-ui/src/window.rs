@@ -5388,12 +5388,14 @@ impl Controller {
         } else {
             self.preview_buffer
                 .set_text(&truncate_for_display(&preview.body));
-            // Syntax highlighting: map the yzg-preview language id to a
-            // GtkSourceView language (None for plain text, which also
-            // resets a language left over from a previous preview).
-            let language = preview.language.as_deref().and_then(|id| {
-                sourceview::LanguageManager::default().language(sourceview_language_id(id))
-            });
+            // Syntax highlighting: Preview.language is a GtkSourceView
+            // language id (yzg-preview::language_for); None for plain
+            // text, which also resets a language left over from a
+            // previous preview.
+            let language = preview
+                .language
+                .as_deref()
+                .and_then(|id| sourceview::LanguageManager::default().language(id));
             self.preview_buffer.set_language(language.as_ref());
             self.preview_language = language.as_ref().map(|l| l.id().to_string());
             // The style scheme must track the color scheme: the
@@ -6015,17 +6017,6 @@ fn truncate_for_display(text: &str) -> String {
     out
 }
 
-/// Maps a display language id from `yzg-preview` onto the GtkSourceView
-/// language id. Most ids are identical; SourceView spells shell "sh"
-/// and JavaScript "js".
-fn sourceview_language_id(id: &str) -> &str {
-    match id {
-        "shell" => "sh",
-        "javascript" => "js",
-        other => other,
-    }
-}
-
 /// Picks a GtkSourceView style scheme for the effective color scheme:
 /// Adwaita variants preferred, classic as fallback. `None` when the
 /// manager offers neither (the buffer stays on the default scheme).
@@ -6076,35 +6067,7 @@ fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileM
 
 #[cfg(test)]
 mod highlight_tests {
-    use super::{preferred_scheme_id, sourceview_language_id};
-
-    #[test]
-    fn maps_sourceview_aliases() {
-        assert_eq!(sourceview_language_id("shell"), "sh");
-        assert_eq!(sourceview_language_id("javascript"), "js");
-    }
-
-    #[test]
-    fn passes_native_ids_through() {
-        for id in [
-            "rust",
-            "toml",
-            "markdown",
-            "json",
-            "yaml",
-            "python",
-            "typescript",
-            "c",
-            "cpp",
-            "go",
-            "html",
-            "css",
-            "lua",
-            "nix",
-        ] {
-            assert_eq!(sourceview_language_id(id), id);
-        }
-    }
+    use super::preferred_scheme_id;
 
     #[test]
     fn scheme_prefers_adwaita_variants() {

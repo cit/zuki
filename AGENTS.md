@@ -283,15 +283,16 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   the preview pane is a `sourceview::View` + `sourceview::Buffer`
   (GtkSourceView 5, system package `gtksourceview5` — CI installs it;
   the look is unchanged: monospace, non-editable, no wrap).
-  `show_preview` resolves `Preview.language` (the display id from
-  `yzg-preview::language_for`, e.g. `rust`/`python`/`shell`) through
-  `sourceview_language_id` (SourceView spells shell `sh` and
-  JavaScript `js`; everything else is identical) and
-  `LanguageManager::default().language(id)` → `buffer.set_language(…)`.
-  Unknown ids or `None` pass `None` and the buffer stays plain — the
-  call is made on every preview, so a language from a previous
-  preview is always reset. The resolved id (or `none`) goes into the
-  smoke report as `highlight=`.
+  `show_preview` resolves `Preview.language` — a **GtkSourceView
+  language id** straight from `yzg-preview::language_for` (extension
+  map covering ~60 extensions + special file names like Dockerfile,
+  Makefile, CMakeLists.txt, .bashrc, .env — the ids are validated
+  against the installed GtkSourceView database, and unit-tested) —
+  via `LanguageManager::default().language(id)`. Unknown ids or
+  `None` pass `None` and the buffer stays plain — the call is made on
+  every preview, so a language from a previous preview is always
+  reset. The resolved id (or `none`) goes into the smoke report as
+  `highlight=`. The subtitle shows the same id.
   **Style scheme:** the buffer's background and token colors come from
   the GtkSourceView *style scheme*, and the default scheme is light —
   on a dark theme the preview pane would be a white box.
