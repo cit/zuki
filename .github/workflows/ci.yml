@@ -107,3 +107,4 @@ jobs:
             2>&1 | tee highlight.log
           grep -q 'preview="highlight.py"' highlight.log
           grep -q 'highlight=python' highlight.log
+          grep -qE 'highlight_scheme=[A-Za-z-]+' highlight.log

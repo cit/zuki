@@ -291,9 +291,20 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   Unknown ids or `None` pass `None` and the buffer stays plain — the
   call is made on every preview, so a language from a previous
   preview is always reset. The resolved id (or `none`) goes into the
-  smoke report as `highlight=`. Highlighting runs on the UI thread
-  over the already display-truncated text (≤ 512 KiB) — keep it that
-  way; SourceView's regex highlighting is fast enough for that size.
+  smoke report as `highlight=`.
+  **Style scheme:** the buffer's background and token colors come from
+  the GtkSourceView *style scheme*, and the default scheme is light —
+  on a dark theme the preview pane would be a white box.
+  `apply_preview_style` therefore always applies the scheme matching
+  the effective libadwaita color scheme (`StyleManager::is_dark()`):
+  `Adwaita-dark`/`Adwaita` preferred, `classic-dark`/`classic` as
+  fallback (`preferred_scheme_id`, pure + unit-tested). It runs for
+  every preview and on live theme switches via
+  `StyleManager::connect_dark_notify` (weak + `try_borrow_mut`).
+  The applied scheme id is in the smoke report as `highlight_scheme=`.
+  Highlighting runs on the UI thread over the already display-truncated
+  text (≤ 512 KiB) — keep it that way; SourceView's regex highlighting
+  is fast enough for that size.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =

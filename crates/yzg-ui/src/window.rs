@@ -147,6 +147,9 @@ struct Controller {
     /// GtkSourceView language id applied to `preview_buffer` ("none"
     /// in the smoke report when there is no highlighting).
     preview_language: Option<String>,
+    /// GtkSourceView style scheme id applied to `preview_buffer` —
+    /// follows the libadwaita color scheme (see `apply_preview_style`).
+    preview_scheme: Option<String>,
     preview_stack: gtk::Stack,
     preview_picture: gtk::Picture,
     /// Toast overlay for non-intrusive success/error messages of file ops.
@@ -860,6 +863,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_subtitle,
         preview_buffer,
         preview_language: None,
+        preview_scheme: None,
         preview_stack,
         preview_picture,
         toast_overlay,
@@ -901,6 +905,22 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         clipboard_text: String::new(),
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
+
+    // The GtkSourceView buffer paints its background and token colors
+    // from the style scheme; the default scheme is light, so a dark
+    // theme would leave a white box in the preview pane. Follow the
+    // effective libadwaita color scheme and re-apply on every switch.
+    adw::StyleManager::default().connect_dark_notify({
+        let controller_weak = Rc::downgrade(&controller);
+        move |_manager| {
+            let Some(ctl_lock) = controller_weak.upgrade() else {
+                return;
+            };
+            if let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
+                ctl.apply_preview_style();
+            }
+        }
+    });
 
     // Install the click gesture on the row widget from the shared factory.
     // We build a fresh sub-factory whose setup glues the controller access
@@ -1675,7 +1695,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1717,6 +1737,9 @@ impl Controller {
             // ("none" = plain text) — smoke-checkable proof that the
             // language was actually applied to the buffer.
             self.preview_language.as_deref().unwrap_or("none"),
+            // The style scheme that paints the preview's background —
+            // empty when no scheme resolved (plain default).
+            self.preview_scheme.as_deref().unwrap_or("<none>"),
             self.preview_stack.visible_child_name().as_deref(),
             preview_bytes,
             self.state.tabs.len(),
@@ -5327,6 +5350,21 @@ impl Controller {
         self.tasks_overlay.render(&rows);
     }
 
+    /// Applies the GtkSourceView style scheme matching the effective
+    /// color scheme (`preferred_scheme_id`): the default SourceView
+    /// scheme is light, so without this a dark theme shows a white
+    /// preview box. Called for every preview and on live theme
+    /// switches (see `connect_dark_notify` in `build`).
+    fn apply_preview_style(&mut self) {
+        let dark = adw::StyleManager::default().is_dark();
+        let manager = sourceview::StyleSchemeManager::default();
+        let scheme_ids = manager.scheme_ids();
+        let ids: Vec<&str> = scheme_ids.iter().map(|id| id.as_str()).collect();
+        let scheme = preferred_scheme_id(dark, &ids).and_then(|id| manager.scheme(id));
+        self.preview_buffer.set_style_scheme(scheme.as_ref());
+        self.preview_scheme = scheme.as_ref().map(|s| s.id().to_string());
+    }
+
     fn show_preview(&mut self, preview: Preview) {
         self.preview_title.set_text(&preview.title);
         let mut subtitle = preview.subtitle.clone();
@@ -5358,6 +5396,11 @@ impl Controller {
             });
             self.preview_buffer.set_language(language.as_ref());
             self.preview_language = language.as_ref().map(|l| l.id().to_string());
+            // The style scheme must track the color scheme: the
+            // SourceView default scheme is light (white background,
+            // dark text), which would look like a foreign box on a
+            // dark theme.
+            self.apply_preview_style();
             self.preview_stack.set_visible_child_name("text");
         }
     }
@@ -5983,6 +6026,18 @@ fn sourceview_language_id(id: &str) -> &str {
     }
 }
 
+/// Picks a GtkSourceView style scheme for the effective color scheme:
+/// Adwaita variants preferred, classic as fallback. `None` when the
+/// manager offers neither (the buffer stays on the default scheme).
+fn preferred_scheme_id<'a>(dark: bool, available: &'a [&'a str]) -> Option<&'a str> {
+    let candidates: &[&str] = if dark {
+        &["Adwaita-dark", "classic-dark"]
+    } else {
+        &["Adwaita", "classic"]
+    };
+    candidates.iter().copied().find(|id| available.contains(id))
+}
+
 /// FS monitor for auto-reload: watches exactly one directory (not
 /// recursively). On Create/Delete/Move/Attribute-Change we fire a
 /// `WorkerMsg::WatchEvent` through the controller channel; the debounce
@@ -6021,7 +6076,7 @@ fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileM
 
 #[cfg(test)]
 mod highlight_tests {
-    use super::sourceview_language_id;
+    use super::{preferred_scheme_id, sourceview_language_id};
 
     #[test]
     fn maps_sourceview_aliases() {
@@ -6049,5 +6104,25 @@ mod highlight_tests {
         ] {
             assert_eq!(sourceview_language_id(id), id);
         }
+    }
+
+    #[test]
+    fn scheme_prefers_adwaita_variants() {
+        let ids = ["Adwaita", "Adwaita-dark", "classic", "classic-dark"];
+        assert_eq!(preferred_scheme_id(true, &ids), Some("Adwaita-dark"));
+        assert_eq!(preferred_scheme_id(false, &ids), Some("Adwaita"));
+    }
+
+    #[test]
+    fn scheme_falls_back_to_classic() {
+        let ids = ["classic", "classic-dark", "tango"];
+        assert_eq!(preferred_scheme_id(true, &ids), Some("classic-dark"));
+        assert_eq!(preferred_scheme_id(false, &ids), Some("classic"));
+    }
+
+    #[test]
+    fn scheme_none_available() {
+        assert_eq!(preferred_scheme_id(true, &["tango"]), None);
+        assert_eq!(preferred_scheme_id(false, &["tango"]), None);
     }
 }
