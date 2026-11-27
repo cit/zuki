@@ -265,7 +265,20 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   smoke report's `clipboard=` is populated one event after the `c …`
   key; newlines are escaped in the report to keep it single-line).
   Status `y-copied` (n = lines actually copied), `y-nothing-to-copy`
-  when empty.
+  when empty. **Wayland gotcha:** wlroots rejects
+  `wl_data_device.set_selection` whose serial was never given to the
+  client — GDK sends the serial of the last *real* input event, and
+  smoke-key injection is in-process, so a synthetic `c c` under
+  Wayland writes nothing to the compositor's clipboard while the
+  `clipboard=` read-back (served by GDK from its local content
+  provider) still shows the text and lies. Verify Wayland delivery
+  externally: `wl-paste` while the instance is alive, with real keys
+  (e.g. `ydotool key -d 300 46:1 46:0 46:1 46:0` for `c c`). The
+  report's `backend=` field (normalized to `x11`/`wayland` — GDK
+  reports the X display string `:0` on X11) tells which clipboard
+  world the write went to; X11 (XWayland) and Wayland clipboards are
+  separate, the usual cause of "status says copied, paste is empty" —
+  check the launcher terminal's `WAYLAND_DISPLAY`.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =

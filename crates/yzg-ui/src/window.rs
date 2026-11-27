@@ -1667,7 +1667,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1719,6 +1719,21 @@ impl Controller {
             cursor_icon,
             self.path_entry.text().to_string(),
             self.location_active || self.path_entry.is_focus(),
+            // Which GDK backend the clipboard was written to — X11 and
+            // Wayland keep separate clipboards, so this is the first
+            // thing to check when a paste lands in the "wrong" place.
+            // GDK's display "name" is "wayland" on Wayland but the X
+            // display string (e.g. ":0") on X11 — normalize it.
+            {
+                let name =
+                    gdk::prelude::DisplayExt::name(&gtk::prelude::WidgetExt::display(&self.window))
+                        .to_string();
+                if name.starts_with(':') {
+                    "x11".to_string()
+                } else {
+                    name
+                }
+            },
             // Multi-line clipboard (several marked entries) must not
             // break the single-line report — escape the newlines.
             self.clipboard_text.replace('\n', "\\n"),
