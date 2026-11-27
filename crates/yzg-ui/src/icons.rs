@@ -91,6 +91,7 @@ mod tests {
             kind,
             0,
             None,
+            None,
         )
     }
 

@@ -35,6 +35,12 @@ pub struct FsEntry {
     pub kind: EntryKind,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// Raw symlink target as stored on disk (`read_link`), `Some` only
+    /// for symlinks — independent of `kind`, which for a *valid* link
+    /// is the target's type (a link to a directory is listed as a
+    /// directory). Displayed in the listing as `name -> target`
+    /// (yazi parity).
+    pub symlink_target: Option<String>,
 }
 
 impl FsEntry {
@@ -244,6 +250,17 @@ fn build_entry(entry: &fs::DirEntry, show_hidden: bool) -> Option<FsEntry> {
 
     let entry_path = entry.path();
     let symlink = entry.file_type().ok().is_some_and(|kind| kind.is_symlink());
+    // The raw target as stored (relative or absolute) — for the
+    // `name -> target` display in the listing. A failed read_link
+    // (race: removed between readdir and readlink) just hides the
+    // arrow, the entry itself stays listed.
+    let symlink_target = if symlink {
+        fs::read_link(&entry_path)
+            .ok()
+            .map(|target| target.to_string_lossy().into_owned())
+    } else {
+        None
+    };
     // Links are listed as the type of their target, so a link to a
     // directory can be entered like one.
     let target = fs::metadata(&entry_path).ok();
@@ -267,6 +284,7 @@ fn build_entry(entry: &fs::DirEntry, show_hidden: bool) -> Option<FsEntry> {
             .map(|metadata| metadata.len())
             .unwrap_or(0),
         modified: metadata.and_then(|metadata| metadata.modified().ok()),
+        symlink_target,
     })
 }
 
@@ -598,25 +616,43 @@ mod tests {
         let dir = TempDir::new("links");
         fs::create_dir(dir.0.join("real-dir")).unwrap();
         File::create(dir.0.join("real-file")).unwrap();
+        // One absolute and one relative link: the raw target (as stored
+        // on disk) is what the listing shows, so both forms are kept.
         std::os::unix::fs::symlink(dir.0.join("real-dir"), dir.0.join("to-dir")).unwrap();
-        std::os::unix::fs::symlink(dir.0.join("real-file"), dir.0.join("to-file")).unwrap();
+        std::os::unix::fs::symlink("real-file", dir.0.join("to-file")).unwrap();
         std::os::unix::fs::symlink(dir.0.join("missing"), dir.0.join("dangling")).unwrap();
         std::os::unix::fs::symlink(dir.0.join("loop"), dir.0.join("loop")).unwrap();
 
         let entries = read_directory(&dir.0, &ListingOptions::default()).unwrap();
-        let kind = |name: &str| {
+        let find = |name: &str| -> &FsEntry {
             entries
                 .iter()
                 .find(|entry| entry.name == name)
                 .unwrap_or_else(|| panic!("{name} not listed"))
-                .kind
         };
-        assert_eq!(kind("to-dir"), EntryKind::Directory);
-        assert_eq!(kind("to-file"), EntryKind::File);
-        assert_eq!(kind("dangling"), EntryKind::Symlink);
-        assert_eq!(kind("loop"), EntryKind::Symlink);
-        assert_eq!(kind("real-dir"), EntryKind::Directory);
-        assert_eq!(kind("real-file"), EntryKind::File);
+        assert_eq!(find("to-dir").kind, EntryKind::Directory);
+        assert_eq!(find("to-file").kind, EntryKind::File);
+        assert_eq!(find("dangling").kind, EntryKind::Symlink);
+        assert_eq!(find("loop").kind, EntryKind::Symlink);
+        assert_eq!(find("real-dir").kind, EntryKind::Directory);
+        assert_eq!(find("real-file").kind, EntryKind::File);
+        // Symlink targets: Some for every symlink (valid or dangling),
+        // with the raw stored path; None for regular entries.
+        assert_eq!(
+            find("to-dir").symlink_target.as_deref(),
+            Some(dir.0.join("real-dir").to_str().unwrap())
+        );
+        assert_eq!(find("to-file").symlink_target.as_deref(), Some("real-file"));
+        assert_eq!(
+            find("dangling").symlink_target.as_deref(),
+            Some(dir.0.join("missing").to_str().unwrap())
+        );
+        assert_eq!(
+            find("loop").symlink_target.as_deref(),
+            Some(dir.0.join("loop").to_str().unwrap())
+        );
+        assert_eq!(find("real-dir").symlink_target, None);
+        assert_eq!(find("real-file").symlink_target, None);
     }
 
     #[test]
