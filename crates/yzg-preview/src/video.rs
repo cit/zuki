@@ -235,19 +235,29 @@ fn probe_first_frame(path: &Path) -> Option<ProbeResult> {
     }
 
     let (tx, rx) = mpsc::channel::<ProbeResult>();
-    let spawned = std::thread::Builder::new()
+    let Ok(handle) = std::thread::Builder::new()
         .name("yzg-video-probe".into())
         .spawn(move || {
-            let result = run_probe(&uri);
+            // catch_unwind: a panic in the probe plumbing (caps math,
+            // mutex lock) must not abort the process. Note: panics
+            // INSIDE GStreamer-called-back Rust callbacks cannot be
+            // caught (the unwind would cross C frames), so the callback
+            // body stays panic-free by construction.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_probe(&uri)))
+                .unwrap_or_default();
             let _ = tx.send(result);
-        });
-    if spawned.is_err() {
+        })
+    else {
         return None;
-    }
-    // The worker is not joined: it terminates by itself (internal
-    // deadline), and the preview lane must not block longer than
-    // PROBE_TIMEOUT in any case.
-    rx.recv_timeout(PROBE_TIMEOUT).ok()
+    };
+    let result = rx.recv_timeout(PROBE_TIMEOUT).ok();
+    // Join: the worker is bounded by its internal budget (PROBE_BUDGET
+    // + two ~0.5 s state waits < PROBE_TIMEOUT), so the join returns
+    // promptly — in the normal case the worker already finished. This
+    // reaps the thread (its GStreamer resources) before the preview
+    // lane moves on, instead of leaking a zombie until process exit.
+    let _ = handle.join();
+    result
 }
 
 /// The probe itself. Runs on the worker thread, which owns `ctx`.
@@ -338,7 +348,12 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
                 let _ = frame_tx_cb.send(frame);
                 sink_loop.quit();
             } else {
-                *latest_cb.lock().unwrap() = Some(frame);
+                // Panic-free by construction (this closure runs called
+                // back from GStreamer's C stack — a panic here could not
+                // be caught and would abort the process).
+                if let Ok(mut latest) = latest_cb.lock() {
+                    *latest = Some(frame);
+                }
             }
             Ok(FlowSuccess::Ok)
         })

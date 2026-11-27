@@ -1,4 +1,5 @@
-//! Behavior tests for priority, FIFO, cancellation and lane isolation.
+//! Behavior tests for priority, FIFO, cancellation, lane isolation,
+//! panic survival and drop-time cancellation.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -190,5 +191,106 @@ fn dedicated_lanes_isolate_user_operations_from_a_preview_storm() {
     assert!(
         latency < 150.0,
         "user job waited {latency:.1} ms on the preview lane"
+    );
+}
+
+#[test]
+fn panicking_job_does_not_kill_the_worker() {
+    let (scheduler, rx) = Scheduler::new(&LaneConfig::uniform(1), true);
+
+    let panicky = scheduler.submit(Lane::FileOps, Priority::User, |_token| panic!("boom"));
+    let next = scheduler.submit(Lane::FileOps, Priority::User, work(10));
+
+    let mut panicky_outcome = None;
+    let mut next_finished = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(yzg_scheduler::Event::Finished { job, outcome, .. }) if job == panicky.id() => {
+                panicky_outcome = Some(outcome)
+            }
+            Ok(yzg_scheduler::Event::Finished { job, .. }) if job == next.id() => {
+                next_finished = true;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if panicky_outcome.is_some() && next_finished {
+            break;
+        }
+    }
+
+    // The panicking job reports as cancelled (the worker caught the panic),
+    // and the following job ran on the same worker thread.
+    assert_eq!(
+        panicky_outcome,
+        Some(yzg_scheduler::Outcome::Cancelled),
+        "panicking job must deliver a finish event"
+    );
+    assert!(next_finished, "worker must keep serving after a panic");
+}
+
+#[test]
+fn drop_cancels_queued_jobs() {
+    let (scheduler, _rx) = Scheduler::new(&LaneConfig::uniform(1), true);
+
+    let _gate = scheduler.submit(Lane::FileOps, Priority::User, work(200));
+    thread::sleep(Duration::from_millis(20));
+    let victim = scheduler.submit(Lane::FileOps, Priority::Preview, work(50));
+    assert!(!victim.token().is_cancelled());
+
+    // Drop while a job is running and one is queued: the queued job's
+    // token must be cancelled, and the drop must not hang (the running
+    // gate is cancelled too and stops at its next chunk boundary).
+    let dropped_at = Instant::now();
+    drop(scheduler);
+    let join_latency = dropped_at.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        join_latency < 1000.0,
+        "drop waited {join_latency:.1} ms for cancelled jobs"
+    );
+
+    assert!(
+        victim.token().is_cancelled(),
+        "queued job must be cancelled on scheduler drop"
+    );
+}
+
+#[test]
+fn drop_cancels_running_job_at_the_next_chunk_boundary() {
+    let (scheduler, rx) = Scheduler::new(&LaneConfig::uniform(1), true);
+
+    let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = completed.clone();
+    let handle = scheduler.submit(Lane::FileOps, Priority::User, move |token| {
+        // 500 chunks x 2 ms = a full second if nobody cancels.
+        for _ in 0..500 {
+            if token.is_cancelled() {
+                return false;
+            }
+            thread::sleep(CHUNK);
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        true
+    });
+    // Wait until the worker has taken the job (it is running now).
+    let mut started = false;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Ok(yzg_scheduler::Event::Started { job, .. }) =
+            rx.recv_timeout(Duration::from_millis(10))
+            && job == handle.id()
+        {
+            started = true;
+            break;
+        }
+    }
+    assert!(started, "job must have started");
+
+    drop(scheduler);
+
+    assert!(
+        !completed.load(std::sync::atomic::Ordering::Relaxed),
+        "running job must not run to completion when the scheduler is dropped"
     );
 }

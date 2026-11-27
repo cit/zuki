@@ -5,7 +5,7 @@
 //! Within a lane the higher priority wins; on a tie
 //! FIFO (submission order) applies.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -38,7 +38,9 @@ struct QueuedJob {
 #[derive(Default)]
 struct Inner {
     queue: Vec<QueuedJob>,
-    running: HashSet<JobId>,
+    /// Running job id → its token, so `close()` can cancel jobs that are
+    /// in flight (the token is otherwise only reachable inside `worker`).
+    running: HashMap<JobId, CancelToken>,
     closed: bool,
 }
 
@@ -63,7 +65,7 @@ impl LaneState {
 
     fn cancel(&self, id: JobId) -> CancelKind {
         let mut inner = self.shared.inner.lock().expect("lane mutex");
-        if inner.running.contains(&id) {
+        if inner.running.contains_key(&id) {
             return CancelKind::Running;
         }
         if let Some(index) = inner.queue.iter().position(|job| job.id == id) {
@@ -81,6 +83,15 @@ impl LaneState {
     fn close(&self) {
         let mut inner = self.shared.inner.lock().expect("lane mutex");
         inner.closed = true;
+        // Cancel everything still pending: queued jobs never run, running
+        // jobs stop at their next chunk boundary. Drop joins the workers
+        // afterwards, so an un-cancelled in-flight job would block exit.
+        for job in inner.queue.drain(..) {
+            job.token.cancel();
+        }
+        for token in inner.running.values() {
+            token.cancel();
+        }
         drop(inner);
         self.shared.cv.notify_all();
     }
@@ -266,7 +277,7 @@ fn worker(lane: Arc<LaneState>) {
                 }
                 if let Some(index) = pick(&inner.queue, lane.prioritize) {
                     let job = inner.queue.remove(index);
-                    inner.running.insert(job.id);
+                    inner.running.insert(job.id, job.token.clone());
                     break job;
                 }
                 inner = lane.shared.cv.wait(inner).expect("lane condvar");
@@ -277,7 +288,12 @@ fn worker(lane: Arc<LaneState>) {
             job: job.id,
             at: Instant::now(),
         });
-        let completed = (job.work)(&job.token);
+        // A panicking job must not take the worker thread down: a panic
+        // in a std::thread::spawn closure aborts the whole process.
+        // Catch it, report the job as cancelled, and keep serving.
+        let completed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (job.work)(&job.token)))
+                .unwrap_or(false);
         let outcome = if completed && !job.token.is_cancelled() {
             Outcome::Completed
         } else {

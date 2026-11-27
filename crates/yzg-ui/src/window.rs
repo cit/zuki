@@ -3,6 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
@@ -111,6 +113,19 @@ struct TaskRecord {
     running: bool,
     /// Monotonically increasing visibility order (older first).
     seq: u64,
+}
+
+/// Renders a `catch_unwind` panic payload as a reportable message
+/// (worker threads are wrapped in `catch_unwind` so a panic in a
+/// search/zoxide job degrades to an error instead of aborting the app).
+fn panic_payload_message(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
 }
 
 struct Controller {
@@ -1364,6 +1379,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.active_search.is_some())
                 .unwrap_or(false);
+            // Zoxide prompt open? Its keys are injected the same way
+            // (the prompt's own EventControllerKey never sees them).
+            let zoxide_active = controller_lock
+                .try_borrow()
+                .map(|c| c.zoxide_dialog.is_some())
+                .unwrap_or(false);
             // File-info dialog (`i`) open? Then Esc/Enter/w close
             // the dialog. Catch before the general "dialog_open + Enter" rule,
             // otherwise `confirm_active_take_and_choose_default`
@@ -1400,7 +1421,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let dialog_open = controller_lock
                 .try_borrow()
                 .map(|c| {
-                    c.open_dialogs > 0 && c.active_search.is_none() && c.active_fileinfo.is_none()
+                    c.open_dialogs > 0
+                        && c.active_search.is_none()
+                        && c.active_fileinfo.is_none()
+                        && c.zoxide_dialog.is_none()
                 })
                 .unwrap_or(false);
             if dialog_open
@@ -1502,6 +1526,89 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             && !c.is_control()
                         {
                             let entry = handles.entry.clone();
+                            if entry.selection_bounds().is_some() {
+                                entry.delete_selection();
+                            }
+                            let pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos.clone());
+                            entry.set_position(-1);
+                        }
+                        return;
+                    }
+                }
+            }
+            // Zoxide prompt open? Then smoke keys go to its entry like
+            // a real session: Esc closes, Enter jumps to the selected
+            // hit (or the first row), characters type the query.
+            if zoxide_active {
+                let (zdialog, zentry, zlist, zresults) = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .map(|c| {
+                        (
+                            c.zoxide_dialog.clone(),
+                            c.zoxide_entry.clone(),
+                            c.zoxide_list.clone(),
+                            c.zoxide_results.clone(),
+                        )
+                    })
+                    .unwrap_or((None, None, None, Rc::new(RefCell::new(Vec::new()))));
+                let Some(zdialog) = zdialog else {
+                    return;
+                };
+                match keyval {
+                    gdk::Key::Escape => {
+                        glib::idle_add_local_once(move || {
+                            zdialog.close();
+                        });
+                        return;
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                        // Mirror the prompt's own Enter handler: the
+                        // selected row, or the first row when nothing
+                        // is selected.
+                        let path = zlist
+                            .as_ref()
+                            .and_then(|l| l.selected_row().or_else(|| l.row_at_index(0)))
+                            .and_then(|row| {
+                                zresults
+                                    .borrow()
+                                    .get(row.index() as usize)
+                                    .map(|e| PathBuf::from(e.path.clone()))
+                            });
+                        glib::idle_add_local_once(move || {
+                            zdialog.close();
+                            // Dispatch AFTER close — the closed callback's
+                            // cleanup must release the controller first.
+                            if let Some(lock) = controller.upgrade()
+                                && let Ok(mut this) = lock.try_borrow_mut()
+                                && let Some(path) = path
+                            {
+                                this.dispatch_noteless(Action::ZoxideJump(path));
+                            }
+                        });
+                        return;
+                    }
+                    gdk::Key::BackSpace => {
+                        let Some(entry) = zentry else {
+                            return;
+                        };
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        } else {
+                            let pos = entry.position();
+                            if pos > 0 {
+                                entry.delete_text(pos - 1, pos);
+                                entry.set_position(pos - 1);
+                            }
+                        }
+                        return;
+                    }
+                    _ => {
+                        if let Some(entry) = zentry
+                            && let Some(c) = keyval.to_unicode()
+                            && !c.is_control()
+                        {
                             if entry.selection_bounds().is_some() {
                                 entry.delete_selection();
                             }
@@ -3784,6 +3891,11 @@ impl Controller {
         let show_hidden = self.state.show_hidden;
         let myself = self.myself_weak();
         let tx = self.tx.clone();
+        // The cancel flag of the CURRENTLY RUNNING fd/rg worker. Each
+        // query generation gets its own flag; a superseding query or
+        // closing the dialog sets the flag, which kills the child
+        // within ~20 ms.
+        let active_flag: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
 
         // Helper: renders hits + the "querying …" cell into the ListBox.
         fn render_hits(
@@ -3894,19 +4006,44 @@ impl Controller {
             let tx = tx.clone();
             let cwd = cwd.clone();
             let myself = myself.clone();
+            let active_flag = active_flag.clone();
             move |query: String| {
                 let gen_id = generation.get().wrapping_add(1);
                 generation.set(gen_id);
+                // This query supersedes the previous one: kill its
+                // still-running fd/rg worker (the old thread sees its
+                // own flag set within ~20 ms and kills the child).
+                if let Some(previous) = active_flag.borrow_mut().take() {
+                    previous.store(true, Ordering::Relaxed);
+                }
+                let flag = Arc::new(AtomicBool::new(false));
+                *active_flag.borrow_mut() = Some(flag.clone());
                 let cwd = cwd.clone();
                 let (search_tx, search_rx) = std::sync::mpsc::sync_channel::<
                     Result<Vec<yzg_search::SearchHit>, yzg_search::SearchError>,
                 >(1);
                 std::thread::spawn(move || {
-                    let result = if by_content {
-                        yzg_search::search_files_by_content(&cwd, &query, 200)
-                    } else {
-                        yzg_search::search_files_by_name(&cwd, &query, show_hidden, 200)
-                    };
+                    // catch_unwind: a panic in fd/rg parsing would
+                    // abort the process (thread root).
+                    let result =
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            if by_content {
+                                yzg_search::search_files_by_content(&cwd, &query, 200, &flag)
+                            } else {
+                                yzg_search::search_files_by_name(
+                                    &cwd,
+                                    &query,
+                                    show_hidden,
+                                    200,
+                                    &flag,
+                                )
+                            }
+                        })) {
+                            Ok(result) => result,
+                            Err(payload) => Err(yzg_search::SearchError::Panic {
+                                message: panic_payload_message(&payload),
+                            }),
+                        };
                     let _ = search_tx.send(result);
                 });
                 let hits = hits.clone();
@@ -3930,16 +4067,22 @@ impl Controller {
                                     render_hits(&list, &hits, false);
                                 }
                                 Err(err) => {
-                                    let _ = tx.send(WorkerMsg::Toast {
-                                        text: t(
-                                            "y-tool-failed",
-                                            &[
-                                                ("tool", Value::str(tool)),
-                                                ("error", Value::str(err.to_string())),
-                                            ],
-                                        ),
-                                        error: true,
-                                    });
+                                    if matches!(err, yzg_search::SearchError::Cancelled) {
+                                        // The user closed the dialog or
+                                        // refined the query — nothing
+                                        // to report.
+                                    } else {
+                                        let _ = tx.send(WorkerMsg::Toast {
+                                            text: t(
+                                                "y-tool-failed",
+                                                &[
+                                                    ("tool", Value::str(tool)),
+                                                    ("error", Value::str(err.to_string())),
+                                                ],
+                                            ),
+                                            error: true,
+                                        });
+                                    }
                                     render_hits(&list, &hits, false);
                                 }
                             }
@@ -4109,7 +4252,13 @@ impl Controller {
             hits: hits.clone(),
         });
         let myself_close = self.myself_weak();
+        let active_flag_close = active_flag.clone();
         dialog.connect_closed(move |_| {
+            // Kill the fd/rg worker that is still running (Esc, Enter
+            // on a hit, or any other close path all go through here).
+            if let Some(flag) = active_flag_close.borrow_mut().take() {
+                flag.store(true, Ordering::Relaxed);
+            }
             if let Some(lock) = myself_close.upgrade()
                 && let Ok(mut this) = lock.try_borrow_mut()
             {
@@ -4523,6 +4672,11 @@ impl Controller {
         // handlers (changed, activate, row-activated) must read them.
         let results: Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let query_counter: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        // The cancel flag of the CURRENTLY RUNNING zoxide query worker.
+        // Each query generation gets its own flag; a superseding query
+        // or closing the prompt sets the flag, which kills the child
+        // within ~20 ms.
+        let zoxide_active: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
 
         // Update the query on every edit. We debounce 120 ms — otherwise
         // a subprocess runs on every key press, and that cost perceptibly
@@ -4531,6 +4685,7 @@ impl Controller {
         let counter_for_changed = query_counter.clone();
         let list_for_changed = list.clone();
         let results_for_changed = results.clone();
+        let zoxide_active_changed = zoxide_active.clone();
         entry.connect_changed(move |e| {
             let query = e.text().to_string();
             counter_for_changed.set(counter_for_changed.get() + 1);
@@ -4539,13 +4694,14 @@ impl Controller {
             let list = list_for_changed.clone();
             let results = results_for_changed.clone();
             let counter = counter_for_changed.clone();
+            let zoxide_active = zoxide_active_changed.clone();
             glib::timeout_add_local_once(Duration::from_millis(120), move || {
                 // A later keystroke already superseded this shot: the
                 // newer shot spawns the query.
                 if counter.get() != my_query_id {
                     return;
                 }
-                Self::spawn_zoxide_query(&list, &results, &counter, query);
+                Self::spawn_zoxide_query(&list, &results, &counter, &zoxide_active, query);
             });
         });
 
@@ -4724,9 +4880,15 @@ impl Controller {
         self.open_dialogs += 1;
         let myself_guard = self.myself_weak();
         let results_for_close = results.clone();
+        let zoxide_active_close = zoxide_active.clone();
         // `adw::Dialog` has `closed` (no signal return like close_request) —
         // from there we clean up as soon as the dialog is done.
         dialog.connect_closed(move |_| {
+            // Kill the zoxide worker that is still running (Esc, Enter
+            // on a hit, or any other close path all go through here).
+            if let Some(flag) = zoxide_active_close.borrow_mut().take() {
+                flag.store(true, Ordering::Relaxed);
+            }
             let myself = myself_guard.clone();
             let results = results_for_close.clone();
             glib::idle_add_local_once(move || {
@@ -4747,7 +4909,13 @@ impl Controller {
         // Initial query: an empty string yields the whole database —
         // on a worker thread, so a large ZODB does not stall the
         // presentation.
-        Self::spawn_zoxide_query(&list, &results, &query_counter, String::new());
+        Self::spawn_zoxide_query(
+            &list,
+            &results,
+            &query_counter,
+            &zoxide_active,
+            String::new(),
+        );
 
         entry.grab_focus();
     }
@@ -4764,16 +4932,35 @@ impl Controller {
         list: &gtk::ListBox,
         results: &Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
         counter: &Rc<Cell<u64>>,
+        active: &Rc<RefCell<Option<Arc<AtomicBool>>>>,
         query: String,
     ) {
         let my_query_id = counter.get().wrapping_add(1);
         counter.set(my_query_id);
+        // This query supersedes the previous one: kill its still-running
+        // zoxide worker (the old thread sees its own flag set within
+        // ~20 ms and kills the child).
+        if let Some(previous) = active.borrow_mut().take() {
+            previous.store(true, Ordering::Relaxed);
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        *active.borrow_mut() = Some(flag.clone());
         let keywords: Vec<String> = query.split_whitespace().map(ToString::to_string).collect();
         let (query_tx, query_rx) =
             std::sync::mpsc::sync_channel::<Result<Vec<yzg_zoxide::ZoxideEntry>, String>>(1);
         std::thread::spawn(move || {
             let refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
-            let result = yzg_zoxide::query_list(&refs);
+            // catch_unwind: a panic in the query worker would abort the
+            // process (thread root).
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                yzg_zoxide::query_list(&refs, &flag)
+            }))
+            .unwrap_or_else(|payload| {
+                Err(format!(
+                    "zoxide query panicked: {}",
+                    panic_payload_message(&payload)
+                ))
+            });
             let _ = query_tx.send(result);
         });
         let list = list.clone();

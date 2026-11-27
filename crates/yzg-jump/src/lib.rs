@@ -77,49 +77,54 @@ impl JumpWalker {
         let root_thread = root.clone();
 
         std::thread::spawn(move || {
-            let walker = WalkBuilder::new(&root_thread)
-                // respect .gitignore etc. — that is what you almost always want.
-                .git_ignore(true)
-                .git_global(true)
-                .git_exclude(true)
-                .ignore(true)
-                .parents(true)
-                // Include hidden files. Default: ignore crate
-                // skips dotfiles — yazi users do not want that
-                // (you can still restrict C-n/C-p to visible ones).
-                .hidden(false)
-                // Skip .git itself: never a jump target, saves a lot of IO
-                // in repositories.
-                .filter_entry(|entry| {
-                    !entry
-                        .file_name()
-                        .to_str()
-                        .map(|name| name == ".git")
-                        .unwrap_or(false)
-                })
-                // Do not follow symlinks — otherwise there are cycles
-                // (e.g. node_modules -> ../shared).
-                .follow_links(false)
-                .build();
+            // catch_unwind: a panic in the ignore walker (hostile tree
+            // entry) must not abort the process — the walk simply
+            // stops, and `finished` is set so the UI stops polling.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let walker = WalkBuilder::new(&root_thread)
+                    // respect .gitignore etc. — that is what you almost always want.
+                    .git_ignore(true)
+                    .git_global(true)
+                    .git_exclude(true)
+                    .ignore(true)
+                    .parents(true)
+                    // Include hidden files. Default: ignore crate
+                    // skips dotfiles — yazi users do not want that
+                    // (you can still restrict C-n/C-p to visible ones).
+                    .hidden(false)
+                    // Skip .git itself: never a jump target, saves a lot of IO
+                    // in repositories.
+                    .filter_entry(|entry| {
+                        !entry
+                            .file_name()
+                            .to_str()
+                            .map(|name| name == ".git")
+                            .unwrap_or(false)
+                    })
+                    // Do not follow symlinks — otherwise there are cycles
+                    // (e.g. node_modules -> ../shared).
+                    .follow_links(false)
+                    .build();
 
-            for item in walker {
-                if cancel_thread.load(Ordering::Relaxed) {
-                    break;
+                for item in walker {
+                    if cancel_thread.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(entry) = item else {
+                        continue;
+                    };
+                    let path = entry.path().to_path_buf();
+                    // Do not list the root itself — we always jump to
+                    // subdirectories.
+                    if path == root_thread {
+                        continue;
+                    }
+                    let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+                    if tx.send(JumpEntry { path, is_dir }).is_err() {
+                        break;
+                    }
                 }
-                let Ok(entry) = item else {
-                    continue;
-                };
-                let path = entry.path().to_path_buf();
-                // Do not list the root itself — we always jump to
-                // subdirectories.
-                if path == root_thread {
-                    continue;
-                }
-                let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-                if tx.send(JumpEntry { path, is_dir }).is_err() {
-                    break;
-                }
-            }
+            }));
             finished_thread.store(true, Ordering::Relaxed);
         });
 

@@ -35,8 +35,18 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
 - **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
-- **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously.
+- **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously;
+  streaming stdout with a hit cap (`max`) and a shared
+  `&Arc<AtomicBool>` cancel flag (see Invasive Async section).
 - **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
+  Since fix/stability: the worker wraps every job in `catch_unwind`
+  (a panicking job degrades to `Outcome::Cancelled` + a `Finished`
+  event, the worker keeps serving — a panic in a worker thread would
+  abort the process), and `Scheduler::drop` cancels all pending work
+  (queued tokens immediately, running jobs at the next chunk boundary
+  via the `running: HashMap<JobId, CancelToken>` registry) before
+  joining the workers, so app exit is prompt. Jobs observe cancellation
+  only via `token.is_cancelled()` between chunks.
 - **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
 - **`crates/yzg-zoxide/`** — `zoxide query` wrapper.
 - **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), key parsing, `config.toml` (`AppConfig`).
@@ -111,7 +121,13 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   --list --score` runs on a worker thread (120 ms input debounce, 20 ms
   mpsc poll, one generation id per query — superseded results are
   dropped): the subprocess must never block the main loop, the initial
-  whole-database query is the worst case.
+  whole-database query is the worst case. **Cancellable (since
+  fix/stability):** `query_list` streams stdout line by line (side
+  thread + 20 ms poll) and takes a `&Arc<AtomicBool>` cancel flag — the
+  UI holds one flag per query generation (`zoxide_active`), set on
+  superseding query and on `connect_closed`, which kills the child
+  within ~20 ms. Exit status is tolerated as before (error only with a
+  stderr message), cancelled = `Err("zoxide query cancelled")`.
 - **External commands (`spawn`/`shell`):** keymap actions `spawn <cmd>` and
   `shell [flags] <cmd>` run through the **RAW run string** (`yzg_config::Action.raw`),
   because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw
@@ -211,8 +227,15 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   races the async Playing transition otherwise and returns None.
   Regression fixtures: `video-black-start.mp4` (2 s black + testsrc)
   and `video-long-intro.mp4` (4 s black + testsrc). The caller waits
-  `recv_timeout(8 s)` on an mpsc channel
-  and never joins the worker. Frame → `gdk_pixbuf::Pixbuf::from_mut_slice`
+  `recv_timeout(8 s)` on an mpsc channel and **joins the worker
+  afterwards** (since fix/stability): the join is bounded because the
+  worker's internal budget (5 s + two ~0.5 s state waits) is below the
+  recv timeout — it reaps the thread and its GStreamer resources
+  instead of leaking them. The worker body is wrapped in
+  `catch_unwind` (a panic degrades to the default probe result);
+  panics inside GStreamer-called-back closures are impossible by
+  construction (the callback bodies stay panic-free — an unwind
+  crossing C frames would abort). Frame → `gdk_pixbuf::Pixbuf::from_mut_slice`
   (RGB) → same pixel budgets as images via `target_dimensions`
   (scale_simple). Any failure (init, missing decoder, corrupt file,
   timeout, oversized `> max_video_bytes` = 16 GiB) returns `None` → binary
@@ -465,7 +488,12 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   calls `dialog.close()` while holding `borrow_mut()`, so the `connect_closed`
   callback's `try_borrow_mut()` fails and `dialogs_open=` stays 1 in the
   report (pre-existing, identical for the remove dialog) — functional
-  behavior is unaffected.
+  behavior is unaffected. The zoxide prompt (`zoxide_dialog`) gets the
+  same treatment (since fix/stability): Esc closes (via idle, so the
+  `connect_closed` cleanup can `try_borrow_mut`), characters type into
+  `zoxide_entry`, Enter jumps to the selected/first row
+  (`Action::ZoxideJump`, dispatched AFTER close) — and it is excluded
+  from the `dialog_open + Enter` alert rule above.
 
 ## Borrow Discipline (important!)
 
@@ -481,9 +509,22 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 ## Invasive Async Deletion Pattern (Subprocess → UI)
 
 - The subprocess runs in `std::thread::spawn`; the result via `sync_channel`/`mpsc`.
+  Since fix/stability the worker bodies are wrapped in `catch_unwind`
+  (a panic in a thread-root closure aborts the process): search reports
+  `SearchError::Panic`, zoxide a plain error string, the jump walker
+  simply stops (`finished` is set).
 - Poll via `glib::timeout_add_local(20ms)` (no closures in the subprocess thread on GTK widgets).
 - **Generation counter (`Rc<Cell<u64>>`)** as race guard against late responses after
   query changes (see `open_search_prompt`).
+- **Cancel flag (`Arc<AtomicBool>`, since fix/stability):** one per query generation,
+  held in an `Rc<RefCell<Option<…>>>` slot; a superseding query or the
+  dialog's `connect_closed` sets the old flag. Subprocess wrappers
+  (`yzg_search`, `yzg_zoxide`) stream stdout on a side thread polled
+  with 20 ms timeouts — so the flag is observed even when the child is
+  silent — then `child.kill()` + `child.wait()` (no zombies). `max`
+  works the same way: the reader stops after `max` hits and kills the
+  child (fd also gets `--max-results`; rg has no global cap). A
+  `Cancelled` result is NOT toasted in the UI (user-caused).
 - **Debounce via `timeout_add_local_once`**: note, this automatically removes the source after
   firing. Calling `SourceId::remove()` on a fired source ID **panics**. Pattern:
   a shared flag (`Rc<Cell<bool>>` `debounce_fired`) that the closure itself sets; only call
@@ -504,4 +545,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 231).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 306).
