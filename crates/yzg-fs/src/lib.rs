@@ -175,10 +175,16 @@ pub const LISTING_BATCH: usize = 300;
 /// The application of the sorting happens after the last batch, provided
 /// sorting is needed. Calls receive `done=true` only with the last
 /// (sorted) complete result.
+///
+/// Intermediate batches carry only the GROWTH since the previous batch
+/// (the caller accumulates; the final batch is the full sorted list and
+/// replaces the accumulation). Sending the full cumulative snapshot each
+/// time would be O(n²) in the number of entries. `send` returning `false`
+/// stops the read (cancellation): no final batch is sent for that run.
 pub fn read_directory_incremental(
     path: &Path,
     options: &ListingOptions,
-    mut send: impl FnMut(Vec<FsEntry>, bool),
+    mut send: impl FnMut(Vec<FsEntry>, bool) -> bool,
 ) -> Result<(), FsError> {
     let metadata = fs::metadata(path)?;
     if !metadata.is_dir() {
@@ -186,24 +192,32 @@ pub fn read_directory_incremental(
     }
 
     let mut entries = Vec::new();
+    let mut sent = 0usize;
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         if let Some(entry) = build_entry(&entry, options.show_hidden) {
             entries.push(entry);
             if entries.len() % LISTING_BATCH == 0 {
-                send(entries.clone(), false);
+                let batch = entries[sent..].to_vec();
+                sent = entries.len();
+                if !send(batch, false) {
+                    return Ok(()); // cancelled: stop, no final batch
+                }
             }
         }
     }
 
     // Remainder batch or total content below the batch threshold is sent
     // unsorted first, so the UI does not have to wait for the sorting.
-    if !entries.is_empty() {
-        send(entries.clone(), false);
+    if entries.len() > sent {
+        let batch = entries[sent..].to_vec();
+        if !send(batch, false) {
+            return Ok(());
+        }
     }
 
     sort_entries(&mut entries, options);
-    send(entries, true);
+    let _ = send(entries, true);
     Ok(())
 }
 
@@ -665,11 +679,40 @@ mod tests {
             } else {
                 batch.len()
             });
+            true
         })
         .unwrap();
-        // At least one intermediate batch plus a sorted final result.
-        assert!(sizes.len() >= 2);
-        assert_eq!(*sizes.last().unwrap(), (LISTING_BATCH * 2 + 10) * 10_000);
+        // Delta batches: each intermediate carries only the growth
+        // (300 + 300 + the 10-entry remainder), then the sorted full
+        // result (marked by the 10_000 factor).
+        assert_eq!(
+            &sizes[..],
+            &[
+                LISTING_BATCH,
+                LISTING_BATCH,
+                10,
+                (LISTING_BATCH * 2 + 10) * 10_000
+            ]
+        );
+    }
+
+    #[test]
+    fn incremental_stops_when_send_refuses() {
+        let dir = TempDir::new("incr-stop");
+        for index in 0..LISTING_BATCH * 3 {
+            File::create(dir.0.join(format!("{index:04}"))).unwrap();
+        }
+        let mut batches = 0usize;
+        let mut sent_total = 0usize;
+        read_directory_incremental(&dir.0, &Default::default(), |batch, done| {
+            assert!(!done, "a refused run must not send a final batch");
+            batches += 1;
+            sent_total += batch.len();
+            batches < 2
+        })
+        .unwrap();
+        assert_eq!(batches, 2);
+        assert_eq!(sent_total, LISTING_BATCH * 2);
     }
 
     #[test]

@@ -1246,6 +1246,22 @@ fn find_match(state: &AppState, query: &str, from: usize, previous: bool) -> Opt
 pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
     match event {
         CoreEvent::DirectoryLoaded { path, entries } => {
+            // Stale loads must not touch state at all: a load for a
+            // directory that is no longer the active navigation (tab
+            // switch, faster re-navigation, reload of a directory the
+            // user already left) would replace cwd/entries and eat the
+            // pending navigation. The UI drops stale runs via its
+            // listing generation; this guard covers direct callers.
+            // Active = the pending navigation targets `path`, or (no
+            // pending) `path` is the current cwd (a reload).
+            let active = state
+                .pending
+                .as_ref()
+                .map(|pending| pending.path == path)
+                .unwrap_or_else(|| path == state.cwd);
+            if !active {
+                return Vec::new();
+            }
             let previous = state.current().map(|entry| entry.name.clone());
             let pending = state.pending.take();
             let matched = pending.as_ref().is_some_and(|pending| pending.path == path);
@@ -1307,6 +1323,18 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
             vec![track_effect]
         }
         CoreEvent::DirectoryFailed { path, message } => {
+            // Same staleness rule as DirectoryLoaded: a failure for a
+            // directory that is no longer active must not clear the
+            // active navigation's pending/loading state or flash an
+            // error for a directory the user is no longer looking at.
+            let active = state
+                .pending
+                .as_ref()
+                .map(|pending| pending.path == path)
+                .unwrap_or_else(|| path == state.cwd);
+            if !active {
+                return Vec::new();
+            }
             state.loading = false;
             state.pending = None;
             state.status = Status::Error(t(
@@ -2173,6 +2201,7 @@ mod tests {
             },
         );
         assert_eq!(state.visible_len(), 1);
+        reduce(&mut state, Action::Jump(PathBuf::from("/other")));
         loaded(
             &mut state,
             "/other",
@@ -3251,6 +3280,8 @@ mod tests {
         // Every successful navigation should tell zoxide the new cwd.
         // The UI catches the effect and feeds it into a background lane.
         let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        reduce(&mut state, Action::Jump(PathBuf::from("/tmp")));
         let effects = apply_event(
             &mut state,
             CoreEvent::DirectoryLoaded {
@@ -3264,5 +3295,53 @@ mod tests {
             ),
             "expected ZoxideTrack, got {effects:?}"
         );
+    }
+
+    #[test]
+    fn stale_directory_loaded_is_dropped() {
+        // A load result for a directory the user already left must not
+        // replace cwd/entries or eat the pending navigation.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        reduce(&mut state, Action::Jump(PathBuf::from("/tmp")));
+        assert!(state.loading);
+        // The (slow) /work load finishes after the navigation to /tmp.
+        let effects = apply_event(
+            &mut state,
+            CoreEvent::DirectoryLoaded {
+                path: PathBuf::from("/work"),
+                entries: vec![entry("stale", false)],
+            },
+        );
+        assert!(
+            effects.is_empty(),
+            "stale load must not emit effects: {effects:?}"
+        );
+        assert_eq!(state.cwd, PathBuf::from("/work"));
+        assert_eq!(state.current().unwrap().name, "a.txt");
+        assert!(state.loading);
+        let pending = state.pending.as_ref().expect("pending must be kept");
+        assert_eq!(pending.path, PathBuf::from("/tmp"));
+    }
+
+    #[test]
+    fn stale_directory_failed_is_dropped() {
+        // A failure for a directory the user already left must not clear
+        // the active navigation's pending/loading state or flash an error.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        reduce(&mut state, Action::Jump(PathBuf::from("/tmp")));
+        apply_event(
+            &mut state,
+            CoreEvent::DirectoryFailed {
+                path: PathBuf::from("/work"),
+                message: "denied".into(),
+            },
+        );
+        assert_eq!(state.cwd, PathBuf::from("/work"));
+        assert!(state.loading);
+        assert!(!state.status.is_error());
+        let pending = state.pending.as_ref().expect("pending must be kept");
+        assert_eq!(pending.path, PathBuf::from("/tmp"));
     }
 }

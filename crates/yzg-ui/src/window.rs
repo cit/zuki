@@ -57,10 +57,12 @@ enum WorkerMsg {
         path: PathBuf,
         entries: Vec<FsEntry>,
         done: bool,
+        generation: u64,
     },
     DirectoryFailed {
         path: PathBuf,
         message: String,
+        generation: u64,
     },
     ParentDirectory {
         path: PathBuf,
@@ -74,19 +76,12 @@ enum WorkerMsg {
     },
     /// Non-intrusive message as a toast: `(text, is_error)`. Errors stay
     /// up longer and are additionally visible in the (red) status line.
-    Toast {
-        text: String,
-        error: bool,
-    },
+    Toast { text: String, error: bool },
     /// After a file op: cwd should be reloaded.
-    ReloadDirectory {
-        path: PathBuf,
-    },
+    ReloadDirectory { path: PathBuf },
     /// FS watch: file in the watched dir was created/deleted/moved.
     /// Controller debounced + re-loads via `Effect::ReloadCurrentDir`.
-    WatchEvent {
-        path: PathBuf,
-    },
+    WatchEvent { path: PathBuf },
     /// Progress of a file op: `done` units of `total` finished.
     /// Sent per processed item (Copy/Move/Delete are chunked).
     TaskProgress {
@@ -96,9 +91,7 @@ enum WorkerMsg {
     },
     /// Task has finished normally (completed or aborted) — the
     /// Task-Manager dialog marks the row as done.
-    TaskFinished {
-        task_id: u64,
-    },
+    TaskFinished { task_id: u64 },
     /// File info (from the FileOps lane) is ready. `paths` must match
     /// the open dialog (it may have been closed in the meantime
     /// if the user moved on quickly).
@@ -161,6 +154,13 @@ struct Controller {
     listing_job: Option<JobHandle>,
     parent_job: Option<JobHandle>,
     parent_generation: u64,
+    /// Bumped on every new listing run (`load_directory`) and on every
+    /// cancel without replacement (`RefreshList`). Late `DirectoryBatch`
+    /// / `DirectoryFailed` messages from a superseded or cancelled run
+    /// carry the old generation and are dropped — cancellation is
+    /// cooperative (the task may already have sent a message), so the
+    /// generation is the real staleness guard, like for parent/preview.
+    listing_generation: u64,
     scheduler: Scheduler,
     tx: Sender<WorkerMsg>,
     updating: Rc<Cell<bool>>,
@@ -874,6 +874,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         listing_job: None,
         parent_job: None,
         parent_generation: 0,
+        listing_generation: 0,
         scheduler,
         tx,
         updating: updating.clone(),
@@ -2630,6 +2631,13 @@ impl Controller {
                 if let Some(job) = self.parent_job.take() {
                     job.cancel();
                 }
+                // Bump the generations: cancellation is cooperative, so a
+                // task that already ran past its last cancellation check
+                // can still send — late messages must not land in the new
+                // tab's accumulator or clear its pending state.
+                self.listing_generation += 1;
+                self.parent_generation += 1;
+                self.preview_generation += 1;
                 self.pending_batches.clear();
                 self.batch_dirty = false;
                 self.batch_path = None;
@@ -4889,6 +4897,15 @@ impl Controller {
         if let Some(job) = self.listing_job.take() {
             job.cancel();
         }
+        // Supersede every previous run: its (possibly in-flight) batches
+        // carry the old generation and are dropped by the worker
+        // message handler. Reset the accumulator for the new run (a
+        // reload of the same path would otherwise keep stale growth).
+        self.listing_generation += 1;
+        let generation = self.listing_generation;
+        self.batch_path = Some(path.clone());
+        self.pending_batches.clear();
+        self.batch_dirty = false;
         // FS watch (re)set: let the old monitor be dropped via RAII
         // (drop stops the watcher), then monitor the new cwd.
         // For remote paths (smb://) or permissions that fails — we
@@ -4907,15 +4924,29 @@ impl Controller {
                 let batch_tx = tx.clone();
                 let path_inner = path.clone();
                 let result = read_directory_incremental(&path, &options, move |entries, done| {
+                    // Cooperative cancellation: stop sending once the
+                    // run is superseded (the generation guard on the
+                    // receiving side is the backstop).
+                    if token.is_cancelled() {
+                        return false;
+                    }
                     let _ = batch_tx.send(WorkerMsg::DirectoryBatch {
                         path: path_inner.clone(),
                         entries,
                         done,
+                        generation,
                     });
+                    !token.is_cancelled()
                 })
                 .map_err(|error| error.to_string());
-                if let Err(message) = result {
-                    let _ = tx.send(WorkerMsg::DirectoryFailed { path, message });
+                if let Err(message) = result
+                    && !token.is_cancelled()
+                {
+                    let _ = tx.send(WorkerMsg::DirectoryFailed {
+                        path,
+                        message,
+                        generation,
+                    });
                 }
                 !token.is_cancelled()
             });
@@ -4947,21 +4978,23 @@ impl Controller {
                     let tx = tx.clone();
                     let parent_inner = parent.clone();
                     move |entries, done| {
-                        if !done {
-                            return;
+                        if done {
+                            let _ = tx.send(WorkerMsg::ParentDirectory {
+                                path: parent_inner.clone(),
+                                generation,
+                                result: Ok(entries),
+                            });
                         }
-                        let _ = tx.send(WorkerMsg::ParentDirectory {
-                            path: parent_inner.clone(),
-                            generation,
-                            result: Ok(entries),
-                        });
+                        !token.is_cancelled()
                     }
                 })
                 .map_err(|error| error.to_string());
-                if let Err(message) = result {
+                if let Err(message) = result
+                    && !token.is_cancelled()
+                {
                     let _ = tx.send(WorkerMsg::ParentDirectory {
                         path: parent,
-                        generation: 0,
+                        generation,
                         result: Err(message),
                     });
                 }
@@ -5144,7 +5177,15 @@ impl Controller {
                 path,
                 entries,
                 done,
+                generation,
             } => {
+                // Stale run (superseded navigation, tab switch, reload of
+                // a directory the user already left): drop without touching
+                // the accumulator. Cancellation is cooperative, so this
+                // generation check — not the job cancel — is the guard.
+                if generation != self.listing_generation {
+                    return;
+                }
                 // Incremental merging: intermediate batches are
                 // *only* accumulated. Only the final batch updates state
                 // and store — that makes the 50k case O(n) instead of O(n²).
@@ -5186,7 +5227,14 @@ impl Controller {
                     self.batch_dirty = true;
                 }
             }
-            WorkerMsg::DirectoryFailed { path, message } => {
+            WorkerMsg::DirectoryFailed {
+                path,
+                message,
+                generation,
+            } => {
+                if generation != self.listing_generation {
+                    return;
+                }
                 self.batch_path = None;
                 self.pending_batches.clear();
                 self.batch_dirty = false;
