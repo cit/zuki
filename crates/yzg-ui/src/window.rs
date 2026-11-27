@@ -1006,52 +1006,41 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let Some(ctl_lock) = controller_weak.upgrade() else {
                 return false;
             };
-            let cwd = {
-                let Ok(ctl) = ctl_lock.try_borrow() else {
-                    return false;
-                };
-                ctl.state.cwd.clone()
+            // Only on the active page: the hidden background view of the
+            // other tab must not accept drops (a tab switch mid-drag
+            // would otherwise copy into that tab's cwd).
+            let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                return false;
             };
-            let mut copied_any = false;
+            if ctl.active_page != page_idx {
+                return false;
+            }
+            let mut sources = Vec::new();
             for file in file_list.files() {
-                let Some(src) = file.path() else { continue };
-                let Some(name) = src.file_name() else {
-                    continue;
-                };
-                let dst = cwd.join(name);
-                // Same file / already exists → skip without
-                // a wall of errors (Yazi behavior would confirm, we
-                // leave that out deliberately in the minimum version).
-                if src == dst || dst.exists() {
-                    continue;
+                if let Some(src) = file.path() {
+                    sources.push(src);
                 }
-                if let Err(err) = std::fs::copy(&src, &dst) {
-                    if let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
-                        ctl.set_status(t(
-                            "y-dnd-copy-error",
-                            &[
-                                (
-                                    "name",
-                                    Value::str(
-                                        src.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
-                                    ),
-                                ),
-                                ("error", Value::str(err.to_string())),
-                            ],
-                        ));
-                    }
-                    continue;
-                }
-                copied_any = true;
             }
-            if copied_any && let Ok(mut ctl) = ctl_lock.try_borrow_mut() {
-                // Reload the current directory — the copy changed it.
-                // Not via Action::Navigate, otherwise
-                // we would write into the history.
-                let cwd2 = ctl.state.cwd.clone();
-                ctl.load_directory(cwd2);
+            if sources.is_empty() {
+                return false;
             }
-            copied_any
+            // Debug trace for the SwayFX drop-in SIGSEGV investigation
+            // (from the parked fix/drop-in-segv branch): keep the
+            // `yzg-dbg-drop:` prefix so reproduction logs stay greppable.
+            eprintln!(
+                "yzg-dbg-drop: drop of {} source(s) into {}",
+                sources.len(),
+                ctl.state.cwd.display()
+            );
+            // Drop-in is a copy of the dropped files into the current
+            // directory — exactly what yank/paste does, so it runs as
+            // the same FileOps task (directory drops work via
+            // copy_tree, the main loop never blocks, skips and errors
+            // surface as toast + task record instead of silent `fs::copy`
+            // failures on the main thread).
+            let dst = ctl.state.cwd.clone();
+            ctl.run_paste(sources, dst, false, false);
+            true
         });
         // Visual feedback: DropTargetHighlighter is the default handler.
         // A CSS indicator style in .yzg-drop-hover would be a nice-to-have;
@@ -4543,13 +4532,12 @@ impl Controller {
             let results = results_for_changed.clone();
             let counter = counter_for_changed.clone();
             glib::timeout_add_local_once(Duration::from_millis(120), move || {
-                // If more was typed since: this shot is stale.
+                // A later keystroke already superseded this shot: the
+                // newer shot spawns the query.
                 if counter.get() != my_query_id {
                     return;
                 }
-                let keywords: Vec<&str> = query.split_whitespace().collect();
-                let res = yzg_zoxide::query_list(&keywords);
-                Self::update_zoxide_list(&list, &results, my_query_id, &counter, &query, res);
+                Self::spawn_zoxide_query(&list, &results, &counter, query);
             });
         });
 
@@ -4748,20 +4736,69 @@ impl Controller {
 
         dialog.present(Some(&self.window));
 
-        // Initial query: an empty string yields the whole database.
-        query_counter.set(query_counter.get() + 1);
-        let initial_id = query_counter.get();
-        let initial_results = yzg_zoxide::query_list(&[]);
-        Self::update_zoxide_list(
-            &list,
-            &results,
-            initial_id,
-            &query_counter,
-            "",
-            initial_results,
-        );
+        // Initial query: an empty string yields the whole database —
+        // on a worker thread, so a large ZODB does not stall the
+        // presentation.
+        Self::spawn_zoxide_query(&list, &results, &query_counter, String::new());
 
         entry.grab_focus();
+    }
+
+    /// Runs `zoxide query` for `query` on a worker thread and applies the
+    /// result to the prompt list via a 20 ms poll. `query_list` is a
+    /// subprocess (`Command::output`) and must never block the main
+    /// loop — the initial whole-database query is the worst case. The
+    /// generation counter (bumped per query) drops results of runs
+    /// superseded by a newer keystroke: with the old synchronous call
+    /// that check could never fire, with the worker thread it is the
+    /// real guard.
+    fn spawn_zoxide_query(
+        list: &gtk::ListBox,
+        results: &Rc<RefCell<Vec<yzg_zoxide::ZoxideEntry>>>,
+        counter: &Rc<Cell<u64>>,
+        query: String,
+    ) {
+        let my_query_id = counter.get().wrapping_add(1);
+        counter.set(my_query_id);
+        let keywords: Vec<String> = query.split_whitespace().map(ToString::to_string).collect();
+        let (query_tx, query_rx) =
+            std::sync::mpsc::sync_channel::<Result<Vec<yzg_zoxide::ZoxideEntry>, String>>(1);
+        std::thread::spawn(move || {
+            let refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
+            let result = yzg_zoxide::query_list(&refs);
+            let _ = query_tx.send(result);
+        });
+        let list = list.clone();
+        let results = results.clone();
+        let counter = counter.clone();
+        glib::timeout_add_local(Duration::from_millis(20), move || {
+            match query_rx.try_recv() {
+                Ok(result) => {
+                    // A newer query superseded this run (or the dialog
+                    // is already gone): drop the result.
+                    if counter.get() != my_query_id || !list.is_mapped() {
+                        return glib::ControlFlow::Break;
+                    }
+                    Self::update_zoxide_list(
+                        &list,
+                        &results,
+                        my_query_id,
+                        &counter,
+                        &query,
+                        result,
+                    );
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    if list.is_mapped() {
+                        glib::ControlFlow::Continue
+                    } else {
+                        glib::ControlFlow::Break
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            }
+        });
     }
 
     /// Refill the listbox in the zoxide prompt with the current hits.
