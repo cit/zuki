@@ -305,11 +305,16 @@ pub mod gdk_keyval {
     pub const ISO_LEVEL5_SHIFT: u32 = 0xfe11;
     pub const ISO_LEFT_TAB: u32 = 0xfe20;
     pub const F1: u32 = 0xffbe;
+    /// Real GDK F keys are contiguous, F1..=F35 = 0xffbe..=0xffe0.
+    /// The modifier keyvals start at 0xffe1 (Shift_L).
+    pub const F28: u32 = 0xffd9;
+    pub const F35: u32 = 0xffe0;
     pub const SHIFT_L: u32 = 0xffe1;
     pub const SHIFT_R: u32 = 0xffe2;
     pub const CONTROL_L: u32 = 0xffe3;
     pub const CONTROL_R: u32 = 0xffe4;
     pub const CAPS_LOCK: u32 = 0xffe5;
+    pub const SHIFT_LOCK: u32 = 0xffe6;
     pub const META_L: u32 = 0xffe7;
     pub const META_R: u32 = 0xffe8;
     pub const ALT_L: u32 = 0xffe9;
@@ -378,6 +383,7 @@ pub fn is_modifier_keyval(keyval: u32) -> bool {
             | gdk_keyval::HYPER_R
         // Lock keys
             | gdk_keyval::CAPS_LOCK
+            | gdk_keyval::SHIFT_LOCK
             | gdk_keyval::NUM_LOCK
             | gdk_keyval::SCROLL_LOCK
     )
@@ -412,7 +418,7 @@ pub fn from_keyval(keyval: u32, mods: Modifiers) -> Option<KeyEvent> {
         gdk_keyval::DOWN => Key::Down,
         gdk_keyval::LEFT => Key::Left,
         gdk_keyval::RIGHT => Key::Right,
-        value @ gdk_keyval::F1..=0xffe7 => Key::F((value - gdk_keyval::F1 + 1) as u8),
+        value @ gdk_keyval::F1..=gdk_keyval::F35 => Key::F((value - gdk_keyval::F1 + 1) as u8),
         value if value & 0xff00_0000 == gdk_keyval::UNICODE_PREFIX => {
             Key::Char(char::from_u32(value & 0x00ff_ffff)?)
         }
@@ -529,6 +535,7 @@ mod tests {
             gdk_keyval::HYPER_L,
             gdk_keyval::HYPER_R,
             gdk_keyval::CAPS_LOCK,
+            gdk_keyval::SHIFT_LOCK,
             gdk_keyval::NUM_LOCK,
             gdk_keyval::SCROLL_LOCK,
             gdk_keyval::MODE_SWITCH,
@@ -544,6 +551,20 @@ mod tests {
         assert_eq!(
             from_keyval(gdk_keyval::F1, Modifiers::empty()).unwrap().key,
             Key::F(1)
+        );
+        // The F range ends at F35 (0xffe0) in real GDK; the modifier
+        // keyvals from 0xffe1 on must never be mapped to F keys.
+        assert_eq!(
+            from_keyval(gdk_keyval::F28, Modifiers::empty())
+                .unwrap()
+                .key,
+            Key::F(28)
+        );
+        assert_eq!(
+            from_keyval(gdk_keyval::F35, Modifiers::empty())
+                .unwrap()
+                .key,
+            Key::F(35)
         );
         assert!(from_keyval(0x6d, Modifiers::empty()).is_some());
     }

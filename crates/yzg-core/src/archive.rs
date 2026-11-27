@@ -40,49 +40,55 @@ impl ArchiveKind {
     /// Detects the format based on the (base) file name.
     ///
     /// Double extensions (`tar.xz`, `tar.gz`) are checked before the single
-    /// extension, so `foo.tar.gz` is not recognized as `.gz`.
+    /// extension, so `foo.tar.gz` is not recognized as `.gz`. A leading dot
+    /// is not an extension separator: a dotfile named exactly after a
+    /// known suffix (`.zip`, `.tgz`, …) has no extension and is
+    /// `Unknown`.
     pub fn detect(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
         let base = lower.rsplit('/').next().unwrap_or(&lower);
         // Double extensions first.
-        if base.ends_with(".tar.gz") || base.ends_with(".tgz") {
+        if Self::has_suffix(base, ".tar.gz") || Self::has_suffix(base, ".tgz") {
             return Self::TarGz;
         }
-        if base.ends_with(".tar.xz") || base.ends_with(".txz") {
+        if Self::has_suffix(base, ".tar.xz") || Self::has_suffix(base, ".txz") {
             return Self::TarXz;
         }
-        if base.ends_with(".tar.zst") || base.ends_with(".tar.zstd") {
+        if Self::has_suffix(base, ".tar.zst") || Self::has_suffix(base, ".tar.zstd") {
             return Self::TarZst;
         }
-        if base.ends_with(".tar.bz2") || base.ends_with(".tbz") || base.ends_with(".tbz2") {
+        if Self::has_suffix(base, ".tar.bz2")
+            || Self::has_suffix(base, ".tbz")
+            || Self::has_suffix(base, ".tbz2")
+        {
             return Self::TarBz2;
         }
-        // Single extensions.
-        if base.ends_with(".tar") {
-            return Self::Tar;
+        // Single extension: the part after the last dot, but only if that
+        // dot has a non-empty stem before it (`.zip` → no extension).
+        let Some((stem, ext)) = base.rsplit_once('.') else {
+            return Self::Unknown;
+        };
+        if stem.is_empty() {
+            return Self::Unknown;
         }
-        if base.ends_with(".zip") {
-            return Self::Zip;
+        match ext {
+            "tar" => Self::Tar,
+            "zip" => Self::Zip,
+            "7z" => Self::SevenZip,
+            "rar" => Self::Rar,
+            "gz" => Self::Gz,
+            "xz" => Self::Xz,
+            "zst" | "zstd" => Self::Zst,
+            "bz2" | "bzip2" => Self::Bz2,
+            _ => Self::Unknown,
         }
-        if base.ends_with(".7z") {
-            return Self::SevenZip;
-        }
-        if base.ends_with(".rar") {
-            return Self::Rar;
-        }
-        if base.ends_with(".gz") {
-            return Self::Gz;
-        }
-        if base.ends_with(".xz") {
-            return Self::Xz;
-        }
-        if base.ends_with(".zst") || base.ends_with(".zstd") {
-            return Self::Zst;
-        }
-        if base.ends_with(".bz2") || base.ends_with(".bzip2") {
-            return Self::Bz2;
-        }
-        Self::Unknown
+    }
+
+    /// `ends_with` with the dotfile guard: a name that *is* the suffix
+    /// (e.g. the dotfile `.tar.gz`) has no stem and therefore no
+    /// extension.
+    fn has_suffix(base: &str, suffix: &str) -> bool {
+        base.len() > suffix.len() && base.ends_with(suffix)
     }
 
     /// Can be packed into this format (Compress)?
@@ -183,6 +189,27 @@ mod tests {
         assert_eq!(ArchiveKind::detect("a.tar.zst"), ArchiveKind::TarZst);
         assert_eq!(ArchiveKind::detect("a.tar.bz2"), ArchiveKind::TarBz2);
         assert_eq!(ArchiveKind::detect("a.tbz"), ArchiveKind::TarBz2);
+    }
+
+    #[test]
+    fn dotfile_names_are_not_archives() {
+        // A leading dot is not an extension separator: a dotfile named
+        // exactly after a known suffix has no extension at all.
+        for name in [
+            ".zip", ".tar", ".7z", ".rar", ".gz", ".xz", ".zst", ".bz2", ".tgz", ".txz", ".tbz",
+            ".tbz2",
+        ] {
+            assert_eq!(ArchiveKind::detect(name), ArchiveKind::Unknown, "{name}");
+        }
+        // The last-dot rule still applies below the first dot: the stem
+        // `.tar` is non-empty, so the extension is `gz`.
+        assert_eq!(ArchiveKind::detect(".tar.gz"), ArchiveKind::Gz);
+        // With a real stem it is an archive again.
+        assert_eq!(ArchiveKind::detect(".hidden.zip"), ArchiveKind::Zip);
+        assert_eq!(ArchiveKind::detect(".hidden.tar.gz"), ArchiveKind::TarGz);
+        // The dotfile must not be treated as an existing archive when
+        // compressing: the default extension is appended.
+        assert_eq!(ensure_archive_ext(".zip"), ".zip.zip");
     }
 
     #[test]

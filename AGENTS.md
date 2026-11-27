@@ -49,7 +49,9 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
   only via `token.is_cancelled()` between chunks.
 - **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
 - **`crates/yzg-zoxide/`** — `zoxide query` wrapper.
-- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), key parsing, `config.toml` (`AppConfig`).
+- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), optional
+  yazi keymap import (best-effort: a broken import is skipped with an error
+  diagnostic, since fix/keymap-config), key parsing, `config.toml` (`AppConfig`).
 
 ## Multi-Tab Architecture (`since feat/tabs`)
 
@@ -133,7 +135,8 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw
   string (4-argument signature, 9 tests) — `spawn`/`shell` are handled separately in
   `actions_from_binding`. The reducer resolves placeholders (CWD/PWD, SELECTED, CURRENT);
-  the UI runs detached `sh -c` (`run_shell_command` + `shell_quote`). Flags
+  the UI runs detached `sh -c` with the env vars `PWD`/`CWD`/`SELECTED`/`CURRENT`
+  (`spawn_shell_command` + `shell_quote`). Flags
   `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` are filtered; v1: everything
   detached; bare `shell`/`--interactive` → `$` inline prompt
   (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
@@ -143,8 +146,11 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   yield `None` and are ignored: on X11 a modifier arrives as a key press
   of its own, and treating it as a key would abort running sequences
   (`,` + `Shift+M` broke until `is_modifier_keyval` was added). The F-key
-  range in `from_keyval` ends at `0xffe7` for a reason — beyond it lie
-  the modifier keyvals.
+  range in `from_keyval` is `F1..=F35` = `0xffbe..=0xffe0` (real GDK
+  layout): the modifier keyvals start right after at `0xffe1` (Shift_L)
+  and every one of them is filtered by `is_modifier_keyval` — including
+  Shift_Lock (`0xffe6`), which an earlier range ending at `0xffe7`
+  silently mapped to an F key.
 - **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
   archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
   via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
@@ -545,4 +551,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 306).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 314).
