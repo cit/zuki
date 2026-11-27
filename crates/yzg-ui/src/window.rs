@@ -5148,6 +5148,9 @@ impl Controller {
 
         let path = entry.path;
         let show_hidden = self.state.show_hidden;
+        // Effective color scheme for the font specimen palette; captured
+        // on the main thread (the preview job runs on a worker).
+        let dark = adw::StyleManager::default().is_dark();
         let tx = self.tx.clone();
         let request_path = path.clone();
         let job = self
@@ -5156,7 +5159,7 @@ impl Controller {
                 if token.is_cancelled() {
                     return false;
                 }
-                let preview = preview_path(&path, show_hidden, &PreviewLimits::default());
+                let preview = preview_path(&path, show_hidden, &PreviewLimits::default(), dark);
                 let _ = tx.send(WorkerMsg::Preview {
                     path: request_path,
                     generation,

@@ -20,6 +20,7 @@ toml = "0.9"
 
 glib = "0.22"
 gio = "0.22"
+cairo-rs = "0.22"
 gdk4 = "0.11"
 gdk-pixbuf = "0.22"
 gstreamer = "0.25.4"
@@ -27,6 +28,7 @@ gstreamer-app = "0.25.2"
 gtk4 = { version = "0.11", features = ["v4_12"] }
 libadwaita = { version = "0.9", features = ["v1_6"] }
 sourceview5 = "0.11"
+ttf-parser = "0.25"
 
 yzg-config = { path = "crates/yzg-config" }
 yzg-core = { path = "crates/yzg-core" }

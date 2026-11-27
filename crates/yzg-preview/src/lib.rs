@@ -15,6 +15,7 @@ use yzg_core::i18n::{Value, t, t0};
 use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory};
 
 mod archive;
+mod font;
 mod video;
 
 /// Upper limits from ADR-0002. Bytes refer to read file contents.
@@ -34,6 +35,9 @@ pub struct PreviewLimits {
     /// binary preview. Decoding is streamed, so this is only a size
     /// sanity cap, not a memory bound.
     pub max_video_bytes: u64,
+    /// Fonts larger than this are not rendered and fall back to the
+    /// binary preview (a giant variable font would slow the parse).
+    pub max_font_bytes: u64,
     pub max_image_bytes: usize,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
@@ -51,6 +55,7 @@ impl Default for PreviewLimits {
             max_archive_entries: 500,
             max_archive_bytes: 4 * 1024 * 1024 * 1024,
             max_video_bytes: 16 * 1024 * 1024 * 1024,
+            max_font_bytes: 32 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
@@ -67,6 +72,7 @@ pub enum PreviewMode {
     Binary,
     Image,
     Video,
+    Font,
     Empty,
     Error,
 }
@@ -107,7 +113,9 @@ impl Preview {
 }
 
 /// Creates a preview for `path`.
-pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> Preview {
+/// `dark` is the effective UI color scheme (cosmetic: it selects the
+/// font specimen's sheet/ink palette).
+pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark: bool) -> Preview {
     let title = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -170,6 +178,13 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits) -> P
     // otherwise just be an opaque hex dump. Any probe failure (missing
     // decoder, timeout, corrupt file) falls back to the binary preview.
     if let Some(preview) = video::video_preview(path, &title, &metadata, limits) {
+        return preview;
+    }
+    // Font specimen (ttf/otf/ttc): glyph outlines rendered with cairo.
+    // Must come before the text/binary branch, because font files are
+    // binary and would otherwise just be a hex dump. Any parse failure
+    // falls back to the binary preview.
+    if let Some(preview) = font::font_preview(path, &title, &metadata, limits, dark) {
         return preview;
     }
 
@@ -902,7 +917,7 @@ mod tests {
     fn previews_text_with_language() {
         let dir = TempDir::new("text");
         let path = dir.write("main.rs", b"fn main() {}\n");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Text);
         assert_eq!(preview.language.as_deref(), Some("rust"));
         assert_eq!(preview.body, "fn main() {}\n");
@@ -1003,7 +1018,7 @@ mod tests {
     fn previews_json_pretty_printed() {
         let dir = TempDir::new("json");
         let path = dir.write("data.json", br#"{"a":1,"b":[true,false]}"#);
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Json);
         assert!(preview.body.contains("\n  \"a\": 1"));
     }
@@ -1012,7 +1027,7 @@ mod tests {
     fn invalid_json_falls_back_to_text() {
         let dir = TempDir::new("badjson");
         let path = dir.write("data.json", b"{not json");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Text);
     }
 
@@ -1020,7 +1035,7 @@ mod tests {
     fn previews_binary_as_hexdump() {
         let dir = TempDir::new("binary");
         let path = dir.write("blob.bin", &[0, 1, 2, 0xff, b'A']);
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Binary);
         assert!(preview.body.starts_with("00000000  00 01 02 ff 41"));
         assert!(preview.body.contains("|.....A|") || preview.body.contains("|....A|"));
@@ -1085,7 +1100,7 @@ mod tests {
         }
         let dir = TempDir::new("pdf");
         let path = dir.write("hello.pdf", &make_minimal_pdf());
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(
             preview.mode,
             PreviewMode::Image,
@@ -1103,7 +1118,7 @@ mod tests {
     fn non_pdf_does_not_take_pdf_path() {
         let dir = TempDir::new("notpdf");
         let path = dir.write("plain.txt", b"just text\n");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Text);
         assert!(preview.body.contains("just text"));
     }
@@ -1123,7 +1138,7 @@ mod tests {
         let mut bytes = b"%PDF-1.4\n".to_vec();
         bytes.extend_from_slice(&[0u8, 0xff, 0xfe, 0xfd, 0x00, 0x01, 0x02, 0x03]);
         let path = dir.write("broken.pdf", &bytes);
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         // Must NOT crash or return "empty" — should end up in the
         // binary fallback, because a broken PDF contains binary data.
         assert_ne!(preview.mode, PreviewMode::Image);
@@ -1233,7 +1248,7 @@ mod tests {
             "stuff.zip",
             &make_zip(&[("a.txt", b"hello"), ("sub/", b"")]),
         );
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(
             preview.mode,
             PreviewMode::Archive,
@@ -1292,7 +1307,7 @@ mod tests {
         let dir = TempDir::new("targz");
         let tar = make_tar(&[("notes.md", b"# hi", false)]);
         let path = dir.write("backup.tar.gz", &gzip_compress(&tar));
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(
             preview.mode,
             PreviewMode::Archive,
@@ -1315,7 +1330,7 @@ mod tests {
             max_archive_entries: 2,
             ..PreviewLimits::default()
         };
-        let preview = preview_path(&path, false, &limits);
+        let preview = preview_path(&path, false, &limits, false);
         assert_eq!(preview.mode, PreviewMode::Archive);
         assert!(preview.truncated);
         assert!(preview.body.contains("one"));
@@ -1335,7 +1350,7 @@ mod tests {
     fn corrupt_archive_falls_back_to_binary() {
         let dir = TempDir::new("badarchive");
         let path = dir.write("broken.zip", b"PK\x03\x04garbage-not-really-zip");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         // Misnamed or broken archives must not show an empty preview;
         // the existing hex fallback applies.
         assert_ne!(preview.mode, PreviewMode::Archive);
@@ -1347,7 +1362,7 @@ mod tests {
         // A bare .gz wraps a single file, not a set of entries.
         let dir = TempDir::new("gz");
         let path = dir.write("notes.txt.gz", &gzip_compress(b"just a file\n"));
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_ne!(preview.mode, PreviewMode::Archive);
     }
 
@@ -1359,7 +1374,7 @@ mod tests {
             max_archive_bytes: 4,
             ..PreviewLimits::default()
         };
-        let preview = preview_path(&path, false, &limits);
+        let preview = preview_path(&path, false, &limits, false);
         assert_ne!(preview.mode, PreviewMode::Archive);
     }
 
@@ -1370,13 +1385,13 @@ mod tests {
         dir.write("file.txt", b"hello");
         dir.write(".secret", b"x");
 
-        let preview = preview_path(&dir.0, false, &PreviewLimits::default());
+        let preview = preview_path(&dir.0, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Directory);
         assert!(preview.body.contains("sub/"));
         assert!(preview.body.contains("file.txt"));
         assert!(!preview.body.contains(".secret"));
 
-        let preview = preview_path(&dir.0, true, &PreviewLimits::default());
+        let preview = preview_path(&dir.0, true, &PreviewLimits::default(), false);
         assert!(preview.body.contains(".secret"));
     }
 
@@ -1384,7 +1399,7 @@ mod tests {
     fn empty_file_is_reported() {
         let dir = TempDir::new("empty");
         let path = dir.write("empty", b"");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Empty);
         assert_eq!(preview.body, "(empty file)");
     }
@@ -1397,7 +1412,7 @@ mod tests {
             max_text_bytes: 4,
             ..PreviewLimits::default()
         };
-        let preview = preview_path(&path, false, &limits);
+        let preview = preview_path(&path, false, &limits, false);
         assert!(preview.truncated);
         assert_eq!(preview.body, "0123");
         assert!(preview.subtitle.contains("truncated"));
@@ -1428,7 +1443,7 @@ mod tests {
     fn previews_png_as_image() {
         let dir = TempDir::new("image");
         let path = write_png(&dir, "pixel.png", 4, 3);
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Image);
         let image = preview.image.expect("image payload");
         assert_eq!((image.width, image.height), (4, 3));
@@ -1446,7 +1461,7 @@ mod tests {
             max_image_dimension: 20,
             ..PreviewLimits::default()
         };
-        let preview = preview_path(&path, false, &limits);
+        let preview = preview_path(&path, false, &limits, false);
         assert_eq!(preview.mode, PreviewMode::Image);
         let image = preview.image.expect("image payload");
         assert!(image.width <= 20, "width = {}", image.width);
@@ -1458,7 +1473,7 @@ mod tests {
     fn invalid_image_falls_back_to_text() {
         let dir = TempDir::new("badimage");
         let path = dir.write("not-really.png", b"plain text\n");
-        let preview = preview_path(&path, false, &PreviewLimits::default());
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
         assert_eq!(preview.mode, PreviewMode::Text);
         assert_eq!(preview.body, "plain text\n");
     }
@@ -1471,7 +1486,7 @@ mod tests {
             max_image_bytes: 8,
             ..PreviewLimits::default()
         };
-        let preview = preview_path(&path, false, &limits);
+        let preview = preview_path(&path, false, &limits, false);
         assert_ne!(preview.mode, PreviewMode::Image);
     }
 }
