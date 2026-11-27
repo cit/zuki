@@ -12,6 +12,8 @@ use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use sourceview5 as sourceview;
+use sourceview5::prelude::BufferExt;
 
 use yzg_config::{
     Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval, to_keyval,
@@ -141,7 +143,10 @@ struct Controller {
     status_label: gtk::Label,
     preview_title: gtk::Label,
     preview_subtitle: gtk::Label,
-    preview_buffer: gtk::TextBuffer,
+    preview_buffer: sourceview::Buffer,
+    /// GtkSourceView language id applied to `preview_buffer` ("none"
+    /// in the smoke report when there is no highlighting).
+    preview_language: Option<String>,
     preview_stack: gtk::Stack,
     preview_picture: gtk::Picture,
     /// Toast overlay for non-intrusive success/error messages of file ops.
@@ -625,8 +630,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
     preview_subtitle.add_css_class("dim-label");
-    let preview_buffer = gtk::TextBuffer::new(None);
-    let preview_view = gtk::TextView::new();
+    // SourceView buffer/view: identical look and feel (monospace,
+    // non-editable) plus syntax highlighting via the buffer's language.
+    let preview_buffer = sourceview::Buffer::new(None);
+    let preview_view = sourceview::View::new();
     preview_view.set_buffer(Some(&preview_buffer));
     preview_view.set_editable(false);
     preview_view.set_cursor_visible(false);
@@ -852,6 +859,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_title,
         preview_subtitle,
         preview_buffer,
+        preview_language: None,
         preview_stack,
         preview_picture,
         toast_overlay,
@@ -1667,7 +1675,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1705,6 +1713,10 @@ impl Controller {
             },
             preview_title.as_str(),
             preview_subtitle.as_str(),
+            // Which GtkSourceView language highlights the preview
+            // ("none" = plain text) — smoke-checkable proof that the
+            // language was actually applied to the buffer.
+            self.preview_language.as_deref().unwrap_or("none"),
             self.preview_stack.visible_child_name().as_deref(),
             preview_bytes,
             self.state.tabs.len(),
@@ -5338,6 +5350,14 @@ impl Controller {
         } else {
             self.preview_buffer
                 .set_text(&truncate_for_display(&preview.body));
+            // Syntax highlighting: map the yzg-preview language id to a
+            // GtkSourceView language (None for plain text, which also
+            // resets a language left over from a previous preview).
+            let language = preview.language.as_deref().and_then(|id| {
+                sourceview::LanguageManager::default().language(sourceview_language_id(id))
+            });
+            self.preview_buffer.set_language(language.as_ref());
+            self.preview_language = language.as_ref().map(|l| l.id().to_string());
             self.preview_stack.set_visible_child_name("text");
         }
     }
@@ -5952,6 +5972,17 @@ fn truncate_for_display(text: &str) -> String {
     out
 }
 
+/// Maps a display language id from `yzg-preview` onto the GtkSourceView
+/// language id. Most ids are identical; SourceView spells shell "sh"
+/// and JavaScript "js".
+fn sourceview_language_id(id: &str) -> &str {
+    match id {
+        "shell" => "sh",
+        "javascript" => "js",
+        other => other,
+    }
+}
+
 /// FS monitor for auto-reload: watches exactly one directory (not
 /// recursively). On Create/Delete/Move/Attribute-Change we fire a
 /// `WorkerMsg::WatchEvent` through the controller channel; the debounce
@@ -5986,4 +6017,37 @@ fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileM
         });
     });
     Some(monitor)
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::sourceview_language_id;
+
+    #[test]
+    fn maps_sourceview_aliases() {
+        assert_eq!(sourceview_language_id("shell"), "sh");
+        assert_eq!(sourceview_language_id("javascript"), "js");
+    }
+
+    #[test]
+    fn passes_native_ids_through() {
+        for id in [
+            "rust",
+            "toml",
+            "markdown",
+            "json",
+            "yaml",
+            "python",
+            "typescript",
+            "c",
+            "cpp",
+            "go",
+            "html",
+            "css",
+            "lua",
+            "nix",
+        ] {
+            assert_eq!(sourceview_language_id(id), id);
+        }
+    }
 }

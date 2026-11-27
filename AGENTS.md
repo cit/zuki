@@ -279,6 +279,21 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   world the write went to; X11 (XWayland) and Wayland clipboards are
   separate, the usual cause of "status says copied, paste is empty" —
   check the launcher terminal's `WAYLAND_DISPLAY`.
+- **Syntax highlighting in the preview (`since feat/syntax-highlighting`):**
+  the preview pane is a `sourceview::View` + `sourceview::Buffer`
+  (GtkSourceView 5, system package `gtksourceview5` — CI installs it;
+  the look is unchanged: monospace, non-editable, no wrap).
+  `show_preview` resolves `Preview.language` (the display id from
+  `yzg-preview::language_for`, e.g. `rust`/`python`/`shell`) through
+  `sourceview_language_id` (SourceView spells shell `sh` and
+  JavaScript `js`; everything else is identical) and
+  `LanguageManager::default().language(id)` → `buffer.set_language(…)`.
+  Unknown ids or `None` pass `None` and the buffer stays plain — the
+  call is made on every preview, so a language from a previous
+  preview is always reset. The resolved id (or `none`) goes into the
+  smoke report as `highlight=`. Highlighting runs on the UI thread
+  over the already display-truncated text (≤ 512 KiB) — keep it that
+  way; SourceView's regex highlighting is fast enough for that size.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =
