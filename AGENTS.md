@@ -95,11 +95,23 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   is `connect_closed`, not `connect_close_request`.
 - **`<C-n>`/`<C-p>` Emacs keys** in ALL modal dialogs/overlays (zoxide, Jump, Open-with,
   Tasks, Search) and globally in the `[mgr]` context as `arrow next/prev`.
-- **Drag&Drop (minimum):** `gtk::DragSource` + `gtk::DropTarget(gdk::FileList)` per ListPage,
-  installed directly after controller init in `build()`. Dragging out provides `text/uri-list`
-  with the cursor path. Dropping in accepts `FileList` and copies (std::fs::copy) into the cwd.
-  On success `load_directory(cwd)`, otherwise a toast. Multi-selection is deliberately NOT
-  included — only the cursor entry.
+- **Drag&Drop:** `gtk::DragSource` + `gtk::DropTarget(gdk::FileList)` per ListPage,
+  installed directly after controller init in `build()`. Dragging out provides
+  `text/uri-list` (marks > row under the mouse press > cursor, in that
+  priority) — both controllers carry an `active_page` guard, the hidden
+  background view must not start drags or accept drops (tab switch
+  mid-drag). Dropping in is a **copy** of the dropped files into the
+  current tab's cwd — routed through `run_paste` (same FileOps task as
+  yank/paste: `copy_tree` so directory drops work, the main loop never
+  blocks, skips/errors surface as toast + task record). Kept from the
+  parked `fix/drop-in-segv` WIP: an `eprintln!` trace with the
+  `yzg-dbg-drop:` prefix on every drop for the SwayFX drop-in SIGSEGV
+  investigation (remove once the crash is understood).
+- **Zoxide prompt (`Z`, async since fix/ui-freezes):** `zoxide query
+  --list --score` runs on a worker thread (120 ms input debounce, 20 ms
+  mpsc poll, one generation id per query — superseded results are
+  dropped): the subprocess must never block the main loop, the initial
+  whole-database query is the worst case.
 - **External commands (`spawn`/`shell`):** keymap actions `spawn <cmd>` and
   `shell [flags] <cmd>` run through the **RAW run string** (`yzg_config::Action.raw`),
   because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw

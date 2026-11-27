@@ -215,8 +215,6 @@ y-create-cancelled = Create cancelled: empty name
 
 y-rename-cancelled = Rename cancelled: empty name
 
-y-dnd-copy-error = copy { $name }: { $error }
-
 y-cannot-open = Cannot open { $path }: { $message }
 
 y-no-selection = No selection

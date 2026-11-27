@@ -126,11 +126,16 @@ impl InlinePrompt {
         // old query text — so we always set the text in
         // `open_with_initial`, where `open()` is called with "".
         self.entry.set_text(text);
-        if !text.is_empty() {
+        // `GtkEditable::set_position` CLEARS any selection (GTK4
+        // contract), so it may only run when nothing is preselected —
+        // calling it after `select_region` would collapse the
+        // selection and rename/compress prompts would APPEND to the
+        // prefill instead of replacing it.
+        if text.is_empty() {
+            self.entry.set_position(-1);
+        } else {
             self.entry.select_region(0, -1);
         }
-        // Cursor to the end if nothing is selected.
-        self.entry.set_position(-1);
         self.revealer.set_reveal_child(true);
         // Focus into the entry as soon as the revealer is unfolded.
         let target = self.entry.clone();

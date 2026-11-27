@@ -214,8 +214,6 @@ y-create-cancelled = Erstellen abgebrochen: leerer Name
 
 y-rename-cancelled = Umbenennen abgebrochen: leerer Name
 
-y-dnd-copy-error = { $name } konnte nicht kopiert werden: { $error }
-
 y-cannot-open = { $path } kann nicht geöffnet werden: { $message }
 
 y-no-selection = Keine Auswahl
