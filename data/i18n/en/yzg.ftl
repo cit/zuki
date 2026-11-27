@@ -568,6 +568,8 @@ y-preview-video = { $format } · { $duration } · { $width }×{ $height } · { $
 
 y-preview-video-noduration = { $format } · { $width }×{ $height } · { $size }
 
+y-preview-font = font · { $family } · { $size }
+
 # ---------------------------------------------------------------------------
 # Filesystem errors (OpError)
 # ---------------------------------------------------------------------------

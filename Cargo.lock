@@ -1206,6 +1206,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "type-map"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1346,12 +1352,14 @@ dependencies = [
 name = "yzg-preview"
 version = "0.1.0"
 dependencies = [
+ "cairo-rs",
  "gdk-pixbuf",
  "glib",
  "gstreamer",
  "gstreamer-app",
  "serde_json",
  "thiserror",
+ "ttf-parser",
  "yzg-core",
  "yzg-fs",
 ]
