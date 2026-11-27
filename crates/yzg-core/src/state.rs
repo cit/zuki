@@ -1368,6 +1368,7 @@ mod tests {
             size: 0,
             modified: None,
             selected: false,
+            symlink_target: None,
         }
     }
 

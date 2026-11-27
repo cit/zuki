@@ -377,6 +377,16 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `DirectoryFailed` whose path is neither the pending navigation target nor
   (without pending) the current cwd — a stale result must not replace
   cwd/entries, eat `pending`, or clear `loading`/flash an error.
+- **Symlink target in the listing (`since feat/symlink-target`):**
+  `FsEntry.symlink_target` (raw `fs::read_link` result, `Some` only for
+  symlinks — valid *and* dangling, relative or absolute as stored on
+  disk) flows into `FileEntry.symlink_target` and is displayed in the
+  main listing as `name -> target` (yazi parity, e.g.
+  `makefile -> ../Makefile`) via `FileEntry::display_name()`. The
+  parent/breadcrumb column and the preview title keep the plain name.
+  `kind` is unchanged: a valid link keeps the target's type, only
+  dangling links are `EntryKind::Symlink`. The smoke report prints the
+  cursor entry's raw target as `cursor_target=`.
 - **Row position without introspection:** no `widget.property("item")` on `GtkListItemWidget` —
   the item property is internal in GTK4 up to 4.20 (see crash history 18f4f96/0216006). Instead:
   in `factory.connect_bind` we anchor the position via qdata using

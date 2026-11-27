@@ -520,7 +520,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             icon.set_from_gicon(&icon_for(&entry));
         }
         if let Some(name) = name {
-            name.set_text(&entry.name);
+            name.set_text(&entry.display_name());
         }
         if let Some(detail) = detail {
             detail.set_text(&if entry.is_dir() {
@@ -1642,6 +1642,13 @@ impl Controller {
             .current()
             .map(|entry| icon_names(entry).join(","))
             .unwrap_or_else(|| "<none>".into());
+        // Symlink target of the cursor entry (smoke check for the
+        // `name -> target` listing display); `<none>` if not a symlink.
+        let cursor_target = self
+            .state
+            .current()
+            .and_then(|entry| entry.symlink_target.clone())
+            .unwrap_or_else(|| "<none>".into());
         let preview_title = self.preview_title.text();
         let preview_subtitle = self.preview_subtitle.text();
         let preview_bytes = self.preview_buffer.char_count();
@@ -1685,7 +1692,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1695,6 +1702,7 @@ impl Controller {
             self.current_page().scroll.vadjustment().value(),
             self.state.filter_query.as_deref().unwrap_or(""),
             self.state.cursor,
+            &cursor_target,
             selected,
             sel_count,
             sel_preview,
@@ -6084,6 +6092,7 @@ fn file_entry(entry: FsEntry) -> FileEntry {
         size: entry.size,
         modified: entry.modified,
         selected: false,
+        symlink_target: entry.symlink_target,
     }
 }
 
