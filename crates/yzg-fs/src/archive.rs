@@ -49,6 +49,27 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
         })
         .collect();
 
+    // A source whose name starts with "-" would be parsed as an
+    // option by zip/7z (tar is guarded with "--"); reject with a
+    // clear error instead of misbehaving.
+    if let Some(bad) = basenames.iter().find(|b| b.starts_with('-')) {
+        return Err(OpError::SourceNameStartsWithDash(bad.clone()));
+    }
+
+    // The archive must not be one of its own sources: the existing
+    // target is deleted below, so a self-referencing archive would
+    // delete its input and then read its own growing output (an
+    // unbounded loop for gzip-style single-file formats).
+    if let Ok(archive_real) = archive.canonicalize()
+        && sources
+            .iter()
+            .any(|s| s.canonicalize().ok().as_ref() == Some(&archive_real))
+    {
+        return Err(OpError::ArchiveIsSource(
+            archive.to_string_lossy().into_owned(),
+        ));
+    }
+
     // Replace an existing target archive (no mixed archives).
     if archive.exists() {
         fs::remove_file(archive)?;
@@ -95,23 +116,63 @@ pub fn extract(src: &Path, dst: &Path) -> Result<PathBuf, OpError> {
         return Err(OpError::NotArchive(name));
     }
 
-    let tmp = unique_path(&dst.join(format!(".yzg-extract-{}", std::process::id())));
-    fs::create_dir(&tmp)?;
+    let tmp = create_extract_tmp(dst)?;
+    let mut created = vec![tmp.clone()];
     // First really extract into tmp, then tidy (single entry /
     // multiple / doubly wrapped tar compression).
     let archive_name = name.clone();
     let result = (|| -> Result<PathBuf, OpError> {
         extract_into(src, &tmp)?;
-        tidy(&tmp, dst, &archive_name)
+        tidy(&tmp, dst, &archive_name, &mut created)
     })();
-    // tmp is no longer there after a successful rename — cleanup
-    // is then a no-op.
-    let _ = fs::remove_dir_all(&tmp);
+    // On success the temp dirs were renamed away (no-op); on error
+    // this removes everything still around (including the inner
+    // temps of the doubly wrapped tar loop).
+    for dir in &created {
+        let _ = fs::remove_dir_all(dir);
+    }
     result
 }
 
-/// "Tidy" after extraction from `cur` → `dst` (yazi `tidy`).
-fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> {
+/// Creates a private extraction temp dir in `dst`
+/// (`.yzg-extract-<pid>`, `-1`, `-2`, … on collision). The `create_dir`
+/// call is the atomic collision check (so concurrent FileOps tasks
+/// never share a dir) and the mode is 0700, so an extraction is not
+/// observable by other local users while in flight.
+fn create_extract_tmp(dst: &Path) -> Result<PathBuf, OpError> {
+    use std::os::unix::fs::PermissionsExt;
+    let base = format!(".yzg-extract-{}", std::process::id());
+    for i in 0..1000u32 {
+        let candidate = if i == 0 {
+            dst.join(&base)
+        } else {
+            dst.join(format!("{base}-{i}"))
+        };
+        match fs::create_dir(&candidate) {
+            Ok(()) => {
+                fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
+                return Ok(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "too many concurrent extractions",
+    )
+    .into())
+}
+
+/// "Tidy" after extraction from `cur` → `dst` (yazi `tidy`). Every
+/// extra temp dir created along the way is recorded in `created` so
+/// the caller can clean it up on failure.
+fn tidy(
+    cur: &Path,
+    dst: &Path,
+    archive_name: &str,
+    created: &mut Vec<PathBuf>,
+) -> Result<PathBuf, OpError> {
     // Doubly wrapped tar compression: `a.tar.gz` → in tmp `a.tar` →
     // that is further extracted into `cur2`, until no plain tar is
     // left (yazi recursion).
@@ -131,6 +192,7 @@ fn tidy(cur: &Path, dst: &Path, archive_name: &str) -> Result<PathBuf, OpError> 
             let inner = single.clone();
             let next = unique_path(&dst.join(format!(".yzg-extract-{}", std::process::id())));
             fs::create_dir(&next)?;
+            created.push(next.clone());
             extract_into(&inner, &next)?;
             let _ = fs::remove_file(&inner);
             let _ = fs::remove_dir(&cur);
@@ -197,6 +259,10 @@ fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
     }
 
     // Primary tool; on "tool missing" falls back to 7z (almost all formats).
+    // Entry validation first: the tools' own protections against
+    // traversal depend on their versions — reject `..`-entries before
+    // anything is written (see `validate_entries`).
+    validate_entries(src, kind)?;
     let (program, args) = primary_extract_command(src, into);
     match run_tool_prog(&program, &args, None) {
         Ok(()) => Ok(()),
@@ -206,6 +272,93 @@ fn extract_into(src: &Path, into: &Path) -> Result<(), OpError> {
         }
         Err(error) => Err(error),
     }
+}
+
+// ---------- Entry validation (path traversal) ----------
+
+/// Checks one archive entry name. An entry containing a `..`
+/// component could write outside the extraction directory (path
+/// traversal) — legitimate archives never store such entries.
+/// Leading slashes are tolerated (the tools strip them on extraction;
+/// e.g. zips created from absolute paths).
+fn check_entry_name(name: &str) -> Result<(), String> {
+    let stripped = name.strip_prefix('/').unwrap_or(name);
+    if stripped.is_empty() {
+        return Ok(());
+    }
+    if Path::new(stripped)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!("entry contains a '..' component: {name}"));
+    }
+    Ok(())
+}
+
+/// Parses `7z l -slt` output: the `Path = <name>` lines. The archive
+/// itself is listed before the first all-dash separator line and is
+/// no entry.
+fn parse_7z_listing(stdout: &str) -> Vec<String> {
+    let is_separator = |line: &str| {
+        let t = line.trim_end();
+        t.len() >= 7 && t.chars().all(|c| c == '-')
+    };
+    let mut names = Vec::new();
+    let mut past_header = false;
+    for line in stdout.lines() {
+        if is_separator(line) {
+            past_header = true;
+            continue;
+        }
+        if past_header && let Some(name) = line.strip_prefix("Path = ") {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// Lists the entry names of `src` (header-only, no extraction) with
+/// the tool that would extract it.
+fn list_entry_names(src: &Path, kind: ArchiveKind) -> Result<Vec<String>, OpError> {
+    let s = src.to_string_lossy().into_owned();
+    let (program, args) = match kind {
+        ArchiveKind::Zip => ("unzip", vec!["-Z1".to_string(), s]),
+        ArchiveKind::SevenZip | ArchiveKind::Rar => {
+            ("7z", vec!["l".to_string(), "-slt".to_string(), s])
+        }
+        // tar auto-detects the gzip/xz/bz2/zstd wrapper
+        _ => ("tar", vec!["-tf".to_string(), s]),
+    };
+    let output = Command::new(program).args(&args).output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(OpError::ToolFailed {
+            program: program.to_string(),
+            detail: stderr,
+        });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let names = if program == "7z" {
+        parse_7z_listing(&stdout)
+    } else {
+        stdout.lines().map(|l| l.to_string()).collect()
+    };
+    Ok(names)
+}
+
+/// Rejects the archive before any extraction when an entry is unsafe
+/// (a `..` component): the entry could write outside the extraction
+/// directory. Symlink entries are covered by the tools' own
+/// protections (GNU tar refuses to extract through a symlink member;
+/// UnZip strips parent components) — a symlink target that merely
+/// points outside is legitimate (e.g. venv archives) and kept.
+fn validate_entries(src: &Path, kind: ArchiveKind) -> Result<(), OpError> {
+    for name in list_entry_names(src, kind)? {
+        if let Err(_detail) = check_entry_name(&name) {
+            return Err(OpError::UnsafeArchiveEntry(name));
+        }
+    }
+    Ok(())
 }
 
 // ---------- Command builder (pure & testable) ----------
@@ -232,11 +385,13 @@ pub(crate) fn compress_many_command(
             a.extend(basenames.iter().cloned());
             a
         }
-        ArchiveKind::Tar => vec!["-c".into(), "-f".into(), base],
-        ArchiveKind::TarGz => vec!["-c".into(), "-z".into(), "-f".into(), base],
-        ArchiveKind::TarXz => vec!["-c".into(), "-J".into(), "-f".into(), base],
-        ArchiveKind::TarBz2 => vec!["-c".into(), "-j".into(), "-f".into(), base],
-        ArchiveKind::TarZst => vec!["-c".into(), "--zstd".into(), "-f".into(), base],
+        // "--" ends option parsing, so a source named e.g.
+        // "--remove-files" is treated as a file, not an option.
+        ArchiveKind::Tar => vec!["-c".into(), "-f".into(), base, "--".into()],
+        ArchiveKind::TarGz => vec!["-c".into(), "-z".into(), "-f".into(), base, "--".into()],
+        ArchiveKind::TarXz => vec!["-c".into(), "-J".into(), "-f".into(), base, "--".into()],
+        ArchiveKind::TarBz2 => vec!["-c".into(), "-j".into(), "-f".into(), base, "--".into()],
+        ArchiveKind::TarZst => vec!["-c".into(), "--zstd".into(), "-f".into(), base, "--".into()],
         _ => return Err(OpError::CannotCompressAs(archive_name.to_string())),
     };
     let args = if kind == ArchiveKind::Zip || kind == ArchiveKind::SevenZip {
@@ -343,7 +498,9 @@ fn run_tool_prog(program: &str, args: &[String], cwd: Option<&Path>) -> Result<(
     Ok(())
 }
 
-/// Runs `program args` and writes the stdout to `out`.
+/// Runs `program args` and writes the stdout to `out`. A backstop
+/// timeout kills pathological runs (e.g. a growing input); on any
+/// failure the partially written `out` is removed.
 fn run_with_stdout(
     program: &str,
     args: &[String],
@@ -356,13 +513,38 @@ fn run_with_stdout(
         .current_dir(cwd.unwrap_or_else(|| Path::new(".")))
         .stdout(std::process::Stdio::from(file))
         .spawn()?;
-    let status = child.wait()?;
-    if !status.success() {
+    let success = wait_with_timeout(&mut child, std::time::Duration::from_secs(600))?
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !success {
+        let _ = fs::remove_file(out);
         return Err(OpError::Io(std::io::Error::other(format!(
-            "{program} failed ({status})"
+            "{program} failed or timed out"
         ))));
     }
     Ok(())
+}
+
+/// `child.wait()` with a backstop timeout (kills the child first).
+/// `None` on timeout or wait error.
+fn wait_with_timeout(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<Option<std::process::ExitStatus>, OpError> {
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait()? {
+            Some(status) => return Ok(Some(status)),
+            None => {
+                if start.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 // ---------- Helpers ----------
@@ -452,14 +634,18 @@ mod tests {
         let (p, a) =
             compress_many_command(&["a".into()], "out.tar.gz", ArchiveKind::TarGz).unwrap();
         assert_eq!(p, "tar");
-        assert_eq!(a, ["-c", "-z", "-f", "out.tar.gz", "a"]);
+        assert_eq!(a, ["-c", "-z", "-f", "out.tar.gz", "--", "a"]);
         let (_, a) = compress_many_command(&["a".into()], "out.txz", ArchiveKind::TarXz).unwrap();
-        assert_eq!(a, ["-c", "-J", "-f", "out.txz", "a"]);
+        assert_eq!(a, ["-c", "-J", "-f", "out.txz", "--", "a"]);
         let (_, a) = compress_many_command(&["a".into()], "out.tar", ArchiveKind::Tar).unwrap();
-        assert_eq!(a, ["-c", "-f", "out.tar", "a"]);
+        assert_eq!(a, ["-c", "-f", "out.tar", "--", "a"]);
         let (_, a) =
             compress_many_command(&["a".into()], "out.tar.zst", ArchiveKind::TarZst).unwrap();
-        assert_eq!(a, ["-c", "--zstd", "-f", "out.tar.zst", "a"]);
+        assert_eq!(a, ["-c", "--zstd", "-f", "out.tar.zst", "--", "a"]);
+        // A source named like a tar option stays a file.
+        let (_, a) =
+            compress_many_command(&["--remove-files".into()], "out.tar", ArchiveKind::Tar).unwrap();
+        assert_eq!(a, ["-c", "-f", "out.tar", "--", "--remove-files"]);
     }
 
     #[test]
@@ -503,6 +689,146 @@ mod tests {
         assert_eq!(u, dir.join("a-1"));
         let b = dir.join("b.txt");
         assert_eq!(unique_path(&b), b);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_entry_name_rejects_parent_dir() {
+        assert!(check_entry_name("a/b.txt").is_ok());
+        assert!(check_entry_name("./a.txt").is_ok());
+        // Leading slashes are stripped by the tools on extraction.
+        assert!(check_entry_name("/abs/a.txt").is_ok());
+        assert!(check_entry_name("/").is_ok());
+        assert!(check_entry_name("..").is_err());
+        assert!(check_entry_name("../a.txt").is_err());
+        assert!(check_entry_name("a/../b.txt").is_err());
+        assert!(check_entry_name("/../a.txt").is_err());
+    }
+
+    #[test]
+    fn parse_7z_listing_skips_container_and_reads_entries() {
+        let out = "\
+7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06
+
+Scanning the drive for archives:
+1 file, 183 bytes (1 KiB)
+
+Listing archive: a.7z
+
+--
+Path = a.7z
+Type = 7z
+Size = 123
+Physical Size = 100
+
+----------
+Path = sub
+Size = 0
+Attributes = sD
+Date/Time = 2026.01.01 00:00:00
+----------
+Path = sub/x.txt
+Size = 1
+Attributes = ...
+Date/Time = 2026.01.01 00:00:00
+----------
+";
+        assert_eq!(parse_7z_listing(out), vec!["sub", "sub/x.txt"]);
+    }
+
+    /// Minimal ustar member (single file) with the given name —
+    /// enough for `tar -tf` to list it.
+    fn ustar_member(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        let n = name.len().min(100);
+        header[..n].copy_from_slice(&name.as_bytes()[..n]);
+        header[100..107].copy_from_slice(b"0000644");
+        let size_str = format!("{:011o}\0", data.len());
+        header[124..136].copy_from_slice(size_str.as_bytes());
+        header[136..147].copy_from_slice(b"0000000000\0");
+        header[148..156].copy_from_slice(b"        "); // checksum placeholder
+        header[156] = b'0'; // regular file
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let sum: u32 = header.iter().map(|&b| b as u32).sum();
+        let sum_str = format!("{sum:06o} \0");
+        header[148..156].copy_from_slice(sum_str.as_bytes());
+        let mut out = Vec::with_capacity(512 + data.len() + 512);
+        out.extend_from_slice(&header);
+        out.extend_from_slice(data);
+        let pad = (512 - (data.len() % 512)) % 512;
+        out.extend(std::iter::repeat_n(0u8, pad));
+        out.extend(std::iter::repeat_n(0u8, 1024)); // end-of-archive marker
+        out
+    }
+
+    #[test]
+    fn extract_rejects_parent_dir_entry() {
+        let dir = std::env::temp_dir().join(format!("yzg-fs-evil-tar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("evil.tar"), ustar_member("../evil.txt", b"pwned")).unwrap();
+        let err = extract(&dir.join("evil.tar"), &dir).unwrap_err();
+        assert!(
+            matches!(&err, OpError::UnsafeArchiveEntry(e) if e == "../evil.txt"),
+            "got {err:?}"
+        );
+        // Nothing escaped (or landed) in dst, no temp dir left behind.
+        assert!(!dir.join("evil.txt").exists());
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".yzg-extract"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp dirs: {leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_refuses_self_referencing_archive() {
+        let dir = std::env::temp_dir().join(format!("yzg-fs-selfgz-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("data.txt.gz"), "payload").unwrap();
+        let err = compress(&[dir.join("data.txt.gz")], &dir, &dir.join("data.txt.gz")).unwrap_err();
+        assert!(matches!(err, OpError::ArchiveIsSource(_)), "got {err:?}");
+        // The (former) source must still exist untouched.
+        assert_eq!(
+            fs::read_to_string(dir.join("data.txt.gz")).unwrap(),
+            "payload"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_refuses_dash_basenames() {
+        let dir = std::env::temp_dir().join(format!("yzg-fs-dash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("-weird"), "x").unwrap();
+        let err = compress(&[dir.join("-weird")], &dir, &dir.join("out.tar")).unwrap_err();
+        assert!(
+            matches!(&err, OpError::SourceNameStartsWithDash(n) if n == "-weird"),
+            "got {err:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_stdout_compression_removes_partial_output() {
+        let dir = std::env::temp_dir().join(format!("yzg-fs-failout-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("missing.txt.gz");
+        let err = run_with_stdout(
+            "gzip",
+            &["-c".to_string(), "missing.txt".to_string()],
+            Some(&dir),
+            &out,
+        );
+        assert!(err.is_err());
+        assert!(!out.exists(), "partial output must be removed");
         let _ = fs::remove_dir_all(&dir);
     }
 

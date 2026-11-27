@@ -107,7 +107,8 @@ pub fn percent_decode(input: &str) -> String {
 
 /// Parses a `.trashinfo` file: the decoded `Path=` value, made
 /// absolute (a relative value is resolved against the home directory,
-/// per the spec). `None` for a missing file or a missing/empty value.
+/// per the spec). `None` for a missing file, a missing/empty value, or
+/// a value containing `..` components (see [`has_parent_dir`]).
 pub fn parse_trashinfo(path: &Path) -> Option<PathBuf> {
     let content = fs::read_to_string(path).ok()?;
     let value = content
@@ -119,13 +120,29 @@ pub fn parse_trashinfo(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let path = PathBuf::from(decoded);
-    if path.is_absolute() {
-        Some(path)
+    let path = if path.is_absolute() {
+        path
     } else {
         // Relative `Path=` values are relative to the home directory.
         let home = env::var_os("HOME")?;
-        Some(PathBuf::from(home).join(path))
+        PathBuf::from(home).join(path)
+    };
+    // A crafted `.trashinfo` may carry percent-encoded `../` chains
+    // (`Path=%2Fhome%2Fx%2F..%2F..%2F..%2Fetc%2F...`); restoring such
+    // an entry would write outside the original location. Reject → the
+    // caller falls back to the fallback directory.
+    if has_parent_dir(&path) {
+        return None;
     }
+    Some(path)
+}
+
+/// `true` when any component of `path` is `..`. Legitimate trashinfo
+/// values never contain `..`; only a crafted (attacker-controlled)
+/// one would, to escape the original location on restore.
+fn has_parent_dir(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 /// The original location of the trashed entry `name` according to
@@ -308,6 +325,48 @@ mod tests {
             Some(PathBuf::from(&home).join("docs/c.txt"))
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_trashinfo_rejects_parent_dir_traversal() {
+        let tmp =
+            std::env::temp_dir().join(format!("yzg-fs-trashinfo-evil-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::create_dir_all(&tmp);
+        let info = tmp.join("evil.trashinfo");
+        // Percent-encoded absolute path with a `../` chain.
+        fs::write(
+            &info,
+            "[Trash Info]\nPath=%2Fhome%2Fuser%2F..%2F..%2F..%2Fetc%2Fcron.d%2Fevil\n",
+        )
+        .unwrap();
+        assert_eq!(parse_trashinfo(&info), None);
+        // Relative variant (resolved against HOME; without HOME the
+        // home lookup already yields None).
+        fs::write(&info, "[Trash Info]\nPath=..%2F..%2Fetc%2Fcron.d%2Fevil\n").unwrap();
+        assert_eq!(parse_trashinfo(&info), None);
+        // A literal (not encoded) `..` is rejected as well.
+        fs::write(&info, "[Trash Info]\nPath=/tmp/../../etc/evil\n").unwrap();
+        assert_eq!(parse_trashinfo(&info), None);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolve_target_crafted_trashinfo_falls_back() {
+        let (root, _) = workspace("crafted");
+        let fallback = root.parent().unwrap();
+        fs::write(
+            root.join("info").join("evil.trashinfo"),
+            "Path=/tmp/..%2F..%2F..%2Fetc%2Fcron.d%2Fevil\n",
+        )
+        .unwrap();
+        // The traversal value is rejected by the parser → the restore
+        // target must be the fallback, never the crafted location.
+        assert_eq!(
+            resolve_target_in(&root, "evil", false, fallback),
+            fallback.join("evil")
+        );
+        let _ = fs::remove_dir_all(fallback);
     }
 
     // Parallel tests get distinct fixture workspaces (same PID

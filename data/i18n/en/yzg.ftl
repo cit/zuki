@@ -594,4 +594,10 @@ y-err-tool-failed = { $program } failed ({ $detail })
 
 y-err-empty-sources = empty source list
 
+y-err-archive-is-source = the archive is one of the sources: { $name }
+
+y-err-source-name-dash = source name starting with "-" is not supported: { $name }
+
+y-err-unsafe-archive-entry = unsafe archive entry: { $entry }
+
 y-err-trash-unavailable = trash unavailable, { $error }
