@@ -279,6 +279,33 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   world the write went to; X11 (XWayland) and Wayland clipboards are
   separate, the usual cause of "status says copied, paste is empty" —
   check the launcher terminal's `WAYLAND_DISPLAY`.
+- **Syntax highlighting in the preview (`since feat/syntax-highlighting`):**
+  the preview pane is a `sourceview::View` + `sourceview::Buffer`
+  (GtkSourceView 5, system package `gtksourceview5` — CI installs it;
+  the look is unchanged: monospace, non-editable, no wrap).
+  `show_preview` resolves `Preview.language` — a **GtkSourceView
+  language id** straight from `yzg-preview::language_for` (extension
+  map covering ~60 extensions + special file names like Dockerfile,
+  Makefile, CMakeLists.txt, .bashrc, .env — the ids are validated
+  against the installed GtkSourceView database, and unit-tested) —
+  via `LanguageManager::default().language(id)`. Unknown ids or
+  `None` pass `None` and the buffer stays plain — the call is made on
+  every preview, so a language from a previous preview is always
+  reset. The resolved id (or `none`) goes into the smoke report as
+  `highlight=`. The subtitle shows the same id.
+  **Style scheme:** the buffer's background and token colors come from
+  the GtkSourceView *style scheme*, and the default scheme is light —
+  on a dark theme the preview pane would be a white box.
+  `apply_preview_style` therefore always applies the scheme matching
+  the effective libadwaita color scheme (`StyleManager::is_dark()`):
+  `Adwaita-dark`/`Adwaita` preferred, `classic-dark`/`classic` as
+  fallback (`preferred_scheme_id`, pure + unit-tested). It runs for
+  every preview and on live theme switches via
+  `StyleManager::connect_dark_notify` (weak + `try_borrow_mut`).
+  The applied scheme id is in the smoke report as `highlight_scheme=`.
+  Highlighting runs on the UI thread over the already display-truncated
+  text (≤ 512 KiB) — keep it that way; SourceView's regex highlighting
+  is fast enough for that size.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =

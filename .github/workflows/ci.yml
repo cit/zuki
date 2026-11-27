@@ -18,6 +18,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
+            gtksourceview5 \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
       - uses: actions/checkout@v4
       - name: Cache cargo
@@ -50,6 +51,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
+            gtksourceview5 \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
             xorg-server-xvfb mesa
       - uses: actions/checkout@v4
@@ -95,3 +97,14 @@ jobs:
             2>&1 | tee copy.log
           grep -q 'status="Copied 1 entry to the clipboard"' copy.log
           grep -q 'clipboard=.*smoke-data/subdir' copy.log
+      - name: Run syntax highlighting smoke test
+        run: |
+          printf 'def greet(name):\n    return "hello " + name\n' > smoke-data/highlight.py
+          # Directories sort first, so the cursor needs two steps to
+          # reach highlight.py (subdir, hello.txt, highlight.py).
+          xvfb-run -a env GDK_BACKEND=x11 \
+            cargo run -- --path "$PWD/smoke-data" --smoke-keys 'j,j' --smoke-ms 2500 \
+            2>&1 | tee highlight.log
+          grep -q 'preview="highlight.py"' highlight.log
+          grep -q 'highlight=python' highlight.log
+          grep -qE 'highlight_scheme=[A-Za-z-]+' highlight.log

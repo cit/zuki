@@ -26,6 +26,7 @@ gstreamer = "0.25.4"
 gstreamer-app = "0.25.2"
 gtk4 = { version = "0.11", features = ["v4_12"] }
 libadwaita = { version = "0.9", features = ["v1_6"] }
+sourceview5 = "0.11"
 
 yzg-config = { path = "crates/yzg-config" }
 yzg-core = { path = "crates/yzg-core" }
