@@ -593,4 +593,10 @@ y-err-tool-failed = { $program } fehlgeschlagen ({ $detail })
 
 y-err-empty-sources = leere Quellenliste
 
+y-err-archive-is-source = das Archiv ist eine der Quellen: { $name }
+
+y-err-source-name-dash = Quellennamen, die mit "-" beginnen, werden nicht unterstützt: { $name }
+
+y-err-unsafe-archive-entry = ungesicherer Archiv-Eintrag: { $entry }
+
 y-err-trash-unavailable = Papierkorb nicht verfügbar, { $error }

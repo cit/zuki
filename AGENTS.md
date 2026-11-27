@@ -134,6 +134,24 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   Both run as FileOps tasks (`run_compress`/`run_extract`); reload via
   FS watcher + `ReloadDirectory`. Keymap actions: `compress` →
   `Action::CompressPrompt`, `extract` → `Action::Extract`.
+  **Security hardening (`since fix/security-pass`):** the extraction
+  temp dir is created exclusively (`create_dir` = atomic collision
+  check for parallel FileOps tasks) and mode 0700; on failure every
+  temp dir created (including the inner ones of the wrapped-tar loop)
+  is cleaned up. Before any extraction `validate_entries` lists the
+  archive header-only (`unzip -Z1` / `tar -tf` / `7z l -slt`, parsed
+  by `parse_7z_listing`) and **rejects entries with a `..` component**
+  (path traversal; leading slashes are tolerated — the tools strip
+  them). Symlink entries are covered by the tools' own protections
+  (GNU tar refuses extraction through a symlink member; UnZip strips
+  parent components) — a symlink target pointing outside (e.g. venv
+  archives) is legitimate and kept. `compress` refuses when the
+  archive name equals one of its sources (it would delete its input
+  and then read its own growing output — an unbounded loop for
+  gzip-style formats), refuses source names starting with `-`
+  (zip/7z would parse them as options; tar is additionally guarded
+  with `--`), and `run_with_stdout` has a 10-minute backstop timeout
+  and removes the partially written output on failure.
  - **Archive preview (`yzg-preview/src/archive.rs`, ADR-0002 §5, FR-PRV-006):**
    container archives (zip/tar incl. all compression layers/7z/rar) render an
    **entry list** instead of a hex dump, via the system libarchive with an own
@@ -236,7 +254,11 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   invalid sequences kept verbatim), `DeletionDate=` ignored; the original
   parent dir is used only when it exists, is a directory, and is **not
   inside** the trash root / not the files dir itself (otherwise fallback =
-  home); same-kind name collision → `-1`, `-2`, … via `unique_path_with_kind`
+  home). Values containing `..` components are rejected as a whole
+  (crafted `.trashinfo` with percent-encoded `../` chains would let a
+  restore write outside the original location — `parse_trashinfo`
+  returns None → fallback dir; unit-tested). Same-kind name
+  collision → `-1`, `-2`, … via `unique_path_with_kind`
   (`pub(crate)` in `archive.rs`). Restore = `std::fs::rename`
   (cross-device → io error, no copy fallback in v1) + best-effort
   `.trashinfo` delete. Window title, path label and tab title show

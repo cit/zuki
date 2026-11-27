@@ -446,18 +446,34 @@ fn pdf_preview(
     }
 
     // 3) pdftoppm unfortunately only writes files, not stdout (poppler
-    //    convention). We use a per-call unique tempfile in
-    //    /tmp (atomic counter + path hash). Cleanup after reading in.
+    //    convention). We use a per-call unique temp dir in
+    //    /tmp (atomic counter + pid). The dir is created EXCLUSIVELY
+    //    (create_dir): a pre-existing dir or a symlink to a dir would
+    //    be attacker-controlled, and pdftoppm's output would then be
+    //    written wherever it points. Mode 0700 while in flight.
+    //    Cleanup after reading in.
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     static PDF_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "yzg-pdfpreview-{}-{}",
-        std::process::id(),
-        PDF_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    if std::fs::create_dir_all(&tmp_dir).is_err() {
-        return None;
+    let mut tmp_dir = None;
+    for _ in 0..100 {
+        let candidate = std::env::temp_dir().join(format!(
+            "yzg-pdfpreview-{}-{}",
+            std::process::id(),
+            PDF_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                let _ =
+                    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o700));
+                tmp_dir = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
     }
+    let tmp_dir = tmp_dir?;
     let tmp_prefix = tmp_dir.join("render");
     let tmp_prefix_str = tmp_prefix.to_str()?.to_string();
 

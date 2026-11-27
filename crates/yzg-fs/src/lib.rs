@@ -95,6 +95,9 @@ pub enum OpError {
     NotSingleFileFormat(String),
     ToolFailed { program: String, detail: String },
     EmptySources,
+    ArchiveIsSource(String),
+    SourceNameStartsWithDash(String),
+    UnsafeArchiveEntry(String),
 }
 
 impl std::fmt::Display for OpError {
@@ -128,6 +131,18 @@ impl std::fmt::Display for OpError {
                 ],
             ),
             OpError::EmptySources => t0("y-err-empty-sources"),
+            OpError::ArchiveIsSource(name) => t(
+                "y-err-archive-is-source",
+                &[("name", Value::str(name.clone()))],
+            ),
+            OpError::SourceNameStartsWithDash(name) => t(
+                "y-err-source-name-dash",
+                &[("name", Value::str(name.clone()))],
+            ),
+            OpError::UnsafeArchiveEntry(entry) => t(
+                "y-err-unsafe-archive-entry",
+                &[("entry", Value::str(entry.clone()))],
+            ),
         };
         f.write_str(&text)
     }
