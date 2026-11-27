@@ -690,6 +690,22 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info(status);
             vec![Effect::FileInfo { paths }]
         }
+        Action::Copy { ty } => {
+            // `c …`: copy the focused entries (Marks > Visual >
+            // Cursor, `focused_paths`) to the system clipboard as
+            // text — one line per entry (yazi `copy <type>` parity).
+            // The text is built here (pure, `crate::clip`); the UI
+            // performs the clipboard write.
+            let paths = state.focused_paths();
+            let text = crate::clip::clip_text(ty, &paths, &state.cwd);
+            if text.is_empty() {
+                state.status = Status::Info(t0("y-nothing-to-copy"));
+                return Vec::new();
+            }
+            let n = text.lines().count();
+            state.status = Status::Info(t("y-copied", &[("n", Value::num(n as i64))]));
+            vec![Effect::CopyText { text }]
+        }
         Action::Quit => vec![Effect::Quit],
         Action::Leave => match state.parent() {
             // On leaving (h), exactly the folder we come from should be
@@ -1308,6 +1324,7 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action::CopyType;
     use crate::entry::EntryKind;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -2952,6 +2969,111 @@ mod tests {
     fn fileinfo_action_without_entry_is_noop() {
         let mut state = AppState::new(PathBuf::from("/work"));
         assert_eq!(reduce(&mut state, Action::FileInfo), Vec::<Effect>::new());
+    }
+
+    #[test]
+    fn copy_action_copies_cursor_path() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a.txt", false), entry("dir", true)],
+        );
+        state.select(0);
+        assert_eq!(
+            reduce(&mut state, Action::Copy { ty: CopyType::Path }),
+            [Effect::CopyText {
+                text: "/work/a.txt".into(),
+            }]
+        );
+        assert!(
+            state.status.text().contains("Copied 1 entry"),
+            "status: {:?}",
+            state.status.text()
+        );
+    }
+
+    #[test]
+    fn copy_action_modes_build_the_right_text() {
+        for (ty, expected) in [
+            (CopyType::Path, "/work/a.txt"),
+            (CopyType::Url, "file:///work/a.txt"),
+            (CopyType::DirPath, "/work"),
+            (CopyType::DirUrl, "file:///work"),
+            (CopyType::Filename, "a.txt"),
+            (CopyType::NameWithoutExt, "a"),
+        ] {
+            let mut state = AppState::new(PathBuf::from("/work"));
+            loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+            state.select(0);
+            assert_eq!(
+                reduce(&mut state, Action::Copy { ty }),
+                [Effect::CopyText {
+                    text: expected.to_string(),
+                }],
+                "type {ty:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_action_copies_marked_entries_as_lines() {
+        // Marks (<space>) — like Compress/Remove/FileInfo.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b.txt", false), entry("c", false)],
+        );
+        state.select(0);
+        reduce(&mut state, Action::ToggleSelection);
+        state.select(1);
+        reduce(&mut state, Action::ToggleSelection);
+        state.select(2);
+        assert_eq!(
+            reduce(
+                &mut state,
+                Action::Copy {
+                    ty: CopyType::Filename
+                }
+            ),
+            [Effect::CopyText {
+                text: "a\nb.txt".into(),
+            }]
+        );
+        assert!(
+            state.status.text().contains("Copied 2 entries"),
+            "status: {:?}",
+            state.status.text()
+        );
+    }
+
+    #[test]
+    fn copy_action_dirpath_falls_back_to_cwd_without_focus() {
+        // Empty directory: yazi copies the CWD path for dir types.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(
+            reduce(
+                &mut state,
+                Action::Copy {
+                    ty: CopyType::DirPath
+                }
+            ),
+            [Effect::CopyText {
+                text: "/work".into(),
+            }]
+        );
+        // The non-dir types have nothing to copy then.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        assert_eq!(
+            reduce(&mut state, Action::Copy { ty: CopyType::Path }),
+            Vec::<Effect>::new()
+        );
+        assert!(
+            state.status.text().contains("Nothing to copy"),
+            "status: {:?}",
+            state.status.text()
+        );
     }
 
     #[test]

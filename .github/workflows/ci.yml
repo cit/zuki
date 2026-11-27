@@ -88,3 +88,10 @@ jobs:
             cargo run -- --path "$PWD/smoke-data" --smoke-keys '<Enter>' --smoke-ms 1000 \
             2>&1 | tee navigation.log
           grep -q 'cwd=.*/smoke-data/subdir' navigation.log
+      - name: Run clipboard copy smoke test
+        run: |
+          xvfb-run -a env GDK_BACKEND=x11 \
+            cargo run -- --path "$PWD/smoke-data" --smoke-keys 'c,c' --smoke-ms 1600 \
+            2>&1 | tee copy.log
+          grep -q 'status="Copied 1 entry to the clipboard"' copy.log
+          grep -q 'clipboard=.*smoke-data/subdir' copy.log

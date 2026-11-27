@@ -248,6 +248,37 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   has an mtime, the status `y-jump-newest-none` is shown (empty listing →
   no-op like `g g`). No I/O, no effect — pure reducer logic; the keymap
   action is `jump newest`.
+- **Clipboard copy (`c c`, `c C`, `c d`, `c D`, `c f`, `c n` — since
+  feat/copy-clipboard):** yazi `copy <type>` parity. The reducer builds the
+  text **purely** in `yzg_core::clip::clip_text` from `focused_paths`
+  (Marks > Visual > Cursor) — one line per entry, `\n`-separated, no
+  trailing newline. Types: `path` (absolute path), `url` (percent-encoded
+  `file://` URL — own encoder, same rule as the video preview),
+  `dirpath`/`dirname` + `dirurl` = the directory **containing** each entry
+  (yazi semantics — for a directory entry that is its parent); entries
+  without a parent (the root) are skipped and if nothing is left the cwd
+  is copied (yazi fallback for an empty selection); `filename` (name),
+  `name_without_ext` (`file_stem` — dotfiles keep their full name).
+  `Effect::CopyText` → the UI writes `gdk::Clipboard` (X11/Wayland
+  transparently) and reads the text back **asynchronously** into
+  `clipboard_text` (clipboard reads are async on both systems, so the
+  smoke report's `clipboard=` is populated one event after the `c …`
+  key; newlines are escaped in the report to keep it single-line).
+  Status `y-copied` (n = lines actually copied), `y-nothing-to-copy`
+  when empty. **Wayland gotcha:** wlroots rejects
+  `wl_data_device.set_selection` whose serial was never given to the
+  client — GDK sends the serial of the last *real* input event, and
+  smoke-key injection is in-process, so a synthetic `c c` under
+  Wayland writes nothing to the compositor's clipboard while the
+  `clipboard=` read-back (served by GDK from its local content
+  provider) still shows the text and lies. Verify Wayland delivery
+  externally: `wl-paste` while the instance is alive, with real keys
+  (e.g. `ydotool key -d 300 46:1 46:0 46:1 46:0` for `c c`). The
+  report's `backend=` field (normalized to `x11`/`wayland` — GDK
+  reports the X display string `:0` on X11) tells which clipboard
+  world the write went to; X11 (XWayland) and Wayland clipboards are
+  separate, the usual cause of "status says copied, paste is empty" —
+  check the launcher terminal's `WAYLAND_DISPLAY`.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =

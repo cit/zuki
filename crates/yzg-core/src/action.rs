@@ -5,6 +5,26 @@ use std::path::{Path, PathBuf};
 use crate::state::{SortBy, SortOrder};
 use yzg_config::Binding;
 
+/// What the `copy` action puts on the clipboard for each focused entry
+/// (yazi `copy <type>`). `DirPath`/`DirUrl` are the paths/URLs of the
+/// CONTAINING directory (yazi semantics), not the entry itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyType {
+    /// Absolute path of the entry.
+    Path,
+    /// `file://` URL of the entry.
+    Url,
+    /// Path of the directory containing the entry.
+    DirPath,
+    /// `file://` URL of the directory containing the entry.
+    DirUrl,
+    /// Name of the entry (last path component).
+    Filename,
+    /// Name of the entry without its extension (`.txt` dotfiles keep
+    /// their name — Rust's `file_stem` is `None` there).
+    NameWithoutExt,
+}
+
 /// A user intent. Produced by the keymap or the UI and translated by the
 /// reducer into [`crate::state::AppState`] changes and [`Effect`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +220,13 @@ pub enum Action {
     /// The UI collects the facts asynchronously (FileOps lane) and shows them
     /// in a modal dialog.
     FileInfo,
+    /// `c …`: copy the focused entries (Marks > Visual > Cursor,
+    /// `focused_paths`) to the system clipboard as text — one line
+    /// per entry. The text is built in the reducer (pure); the UI
+    /// performs the clipboard write.
+    Copy {
+        ty: CopyType,
+    },
     Quit,
 }
 
@@ -331,6 +358,12 @@ pub enum Effect {
     /// `adw::Dialog`.
     FileInfo {
         paths: Vec<PathBuf>,
+    },
+    /// `c …`: put `text` on the system clipboard (`gdk::Clipboard`).
+    /// The text is already built by the reducer (see
+    /// [`crate::clip::clip_text`]).
+    CopyText {
+        text: String,
     },
     Quit,
 }
@@ -546,6 +579,21 @@ pub(crate) fn map_action(
         // File info: `fileinfo` opens the inspector for the
         // cursor entry (yzg's own, yazi has only mediainfo for media).
         "fileinfo" => Some(Action::FileInfo),
+        // Clipboard copy (yazi `copy <type>`): the first argument
+        // selects what is copied per focused entry. `dirname` is a
+        // yazi alias for `dirpath`. Unknown types stay unmapped.
+        "copy" => {
+            let ty = match first {
+                Some("path") => CopyType::Path,
+                Some("url") => CopyType::Url,
+                Some("dirpath") | Some("dirname") => CopyType::DirPath,
+                Some("dirurl") => CopyType::DirUrl,
+                Some("filename") => CopyType::Filename,
+                Some("name_without_ext") => CopyType::NameWithoutExt,
+                _ => return None,
+            };
+            Some(Action::Copy { ty })
+        }
         _ => None,
     }
 }
@@ -694,6 +742,49 @@ mod tests {
             actions_from_binding(&binding(&[("fileinfo", &[])]), cwd, Some(home)),
             [Action::FileInfo]
         );
+    }
+
+    #[test]
+    fn maps_copy_actions() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/u");
+        let copy = |arg: &str| actions_from_binding(&binding(&[("copy", &[arg])]), cwd, Some(home));
+        assert_eq!(copy("path"), [Action::Copy { ty: CopyType::Path }]);
+        assert_eq!(copy("url"), [Action::Copy { ty: CopyType::Url }]);
+        assert_eq!(
+            copy("dirpath"),
+            [Action::Copy {
+                ty: CopyType::DirPath
+            }]
+        );
+        // yazi alias.
+        assert_eq!(
+            copy("dirname"),
+            [Action::Copy {
+                ty: CopyType::DirPath
+            }]
+        );
+        assert_eq!(
+            copy("dirurl"),
+            [Action::Copy {
+                ty: CopyType::DirUrl
+            }]
+        );
+        assert_eq!(
+            copy("filename"),
+            [Action::Copy {
+                ty: CopyType::Filename
+            }]
+        );
+        assert_eq!(
+            copy("name_without_ext"),
+            [Action::Copy {
+                ty: CopyType::NameWithoutExt
+            }]
+        );
+        // Unknown type (e.g. a future yazi mode) stays unmapped —
+        // the UI then reports "not implemented".
+        assert_eq!(copy("hardlink"), Vec::<Action>::new());
     }
 
     #[test]
