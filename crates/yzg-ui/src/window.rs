@@ -6025,15 +6025,8 @@ impl Controller {
     }
 
     /// Runs an external command (yazi `spawn`) detached via `sh -c`.
-    /// The `sh` environment gets:
-    /// - `PWD`/`CWD` = active cwd (additionally as working directory)
-    /// - `SELECTED` = marked paths, shell-quoted (empty if none)
-    /// - `CURRENT` = cursor path, shell-quoted (empty if a directory)
-    ///
-    /// `Command::spawn` lets the `sh` go without waiting; it is
-    /// not waited for at yzg exit. Stdout/Err/In land in
-    /// `/dev/null`, so e.g. `kitty` spawns don't create pipe blocks.
-    /// erzeugen.
+    /// Stdout/Err/In land in `/dev/null`, so e.g. `kitty` spawns don't
+    /// create pipe blocks. It is not waited for at yzg exit.
     fn run_shell_command(
         &mut self,
         command: &str,
@@ -6041,18 +6034,7 @@ impl Controller {
         selected: &[PathBuf],
         current: Option<&Path>,
     ) {
-        let selected_quoted: Vec<String> = selected
-            .iter()
-            .map(|p| shell_quote(p.to_string_lossy().as_ref()))
-            .collect();
-        let current_quoted = current.map(|p| shell_quote(p.to_string_lossy().as_ref()));
-        let child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(cwd)
-            .env("CWD", cwd.as_os_str())
-            .env("SELECTED", selected_quoted.join(" "))
-            .env("CURRENT", current_quoted.unwrap_or_default())
+        let child = spawn_shell_command(command, cwd, selected, current)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -6068,6 +6050,32 @@ impl Controller {
             }
         }
     }
+}
+
+/// Builds the `sh -c` command with the spawn environment contract:
+/// - `PWD`/`CWD` = active cwd (additionally as working directory)
+/// - `SELECTED` = marked paths, shell-quoted (empty if none)
+/// - `CURRENT` = cursor path, shell-quoted (empty if a directory)
+fn spawn_shell_command(
+    command: &str,
+    cwd: &Path,
+    selected: &[PathBuf],
+    current: Option<&Path>,
+) -> std::process::Command {
+    let selected_quoted: Vec<String> = selected
+        .iter()
+        .map(|p| shell_quote(p.to_string_lossy().as_ref()))
+        .collect();
+    let current_quoted = current.map(|p| shell_quote(p.to_string_lossy().as_ref()));
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .env("PWD", cwd.as_os_str())
+        .env("CWD", cwd.as_os_str())
+        .env("SELECTED", selected_quoted.join(" "))
+        .env("CURRENT", current_quoted.unwrap_or_default());
+    cmd
 }
 
 /// POSIX single-quote: wraps `value` in '...' and escapes embedded
@@ -6371,5 +6379,76 @@ mod highlight_tests {
     fn scheme_none_available() {
         assert_eq!(preferred_scheme_id(true, &["tango"]), None);
         assert_eq!(preferred_scheme_id(false, &["tango"]), None);
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::spawn_shell_command;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn provides_pwd_and_cwd_of_the_active_directory() {
+        let out = spawn_shell_command(
+            "printf '%s|%s' \"$PWD\" \"$CWD\"",
+            Path::new("/tmp"),
+            &[],
+            None,
+        )
+        .output()
+        .expect("sh must spawn");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "/tmp|/tmp");
+    }
+
+    #[test]
+    fn selected_and_current_env_is_shell_quoted() {
+        let out = spawn_shell_command(
+            "printf '%s|%s' \"$SELECTED\" \"$CURRENT\"",
+            Path::new("/tmp"),
+            &[PathBuf::from("/tmp/a b.txt"), PathBuf::from("/tmp/c'd.txt")],
+            Some(Path::new("/tmp/c d.txt")),
+        )
+        .output()
+        .expect("sh must spawn");
+        assert!(out.status.success());
+        // Space-joined, POSIX single-quoted (see shell_quote).
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "'/tmp/a b.txt' '/tmp/c'\\''d.txt'|'/tmp/c d.txt'"
+        );
+    }
+
+    #[test]
+    fn quoted_selection_survives_shell_reparse() {
+        // The point of the quoting: re-parsing the values as shell
+        // source (what `eval` does) must yield the original paths.
+        let out = spawn_shell_command(
+            "eval \"printf '[%s]|' $SELECTED $CURRENT\"",
+            Path::new("/tmp"),
+            &[PathBuf::from("/tmp/a b.txt"), PathBuf::from("/tmp/c'd.txt")],
+            Some(Path::new("/tmp/c d.txt")),
+        )
+        .output()
+        .expect("sh must spawn");
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "[/tmp/a b.txt]|[/tmp/c'd.txt]|[/tmp/c d.txt]|"
+        );
+    }
+
+    #[test]
+    fn empty_selection_and_directory_cursor_yield_empty_vars() {
+        let out = spawn_shell_command(
+            "printf '[%s] [%s]' \"$SELECTED\" \"$CURRENT\"",
+            Path::new("/tmp"),
+            &[],
+            None,
+        )
+        .output()
+        .expect("sh must spawn");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "[] []");
     }
 }

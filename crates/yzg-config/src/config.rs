@@ -648,8 +648,22 @@ impl KeymapConfig {
 
         let import = paths.yazi_keymap_file();
         let imported_from = if import.is_file() {
-            diagnostics.extend(keymap.apply_user_file(&import, target)?);
-            Some(import)
+            match keymap.apply_user_file(&import, target) {
+                Ok(import_diags) => {
+                    diagnostics.extend(import_diags);
+                    Some(import)
+                }
+                // The import is best-effort: a broken yazi keymap must
+                // not discard the user's own keymap and the defaults —
+                // skip it and report the problem.
+                Err(error) => {
+                    diagnostics.push(Diagnostic::error(
+                        None,
+                        format!("yazi keymap import failed: {error}; import skipped"),
+                    ));
+                    None
+                }
+            }
         } else {
             None
         };
@@ -664,5 +678,64 @@ impl KeymapConfig {
             diagnostics,
             imported_from,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Isolated config tree under the system temp dir (unique per test
+    /// and per process, since tests run in parallel).
+    fn test_paths(tag: &str) -> (std::path::PathBuf, ConfigPaths) {
+        let base =
+            std::env::temp_dir().join(format!("yzg-keymap-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("yazi-gtk")).expect("create config dir");
+        std::fs::create_dir_all(base.join("yazi")).expect("create yazi dir");
+        let paths = ConfigPaths {
+            config_dir: base.join("yazi-gtk"),
+            yazi_dir: base.join("yazi"),
+        };
+        (base, paths)
+    }
+
+    #[test]
+    fn broken_yazi_import_is_skipped_with_error() {
+        let (base, paths) = test_paths("import");
+        // Broken import: TOML parse error.
+        std::fs::write(base.join("yazi/keymap.toml"), "[manager\nkeymap = [\n").unwrap();
+        // The own keymap is valid and must survive.
+        std::fs::write(
+            base.join("yazi-gtk/keymap.toml"),
+            "[mgr]\nappend_keymap = [\n    { on = \"<F5>\", run = \"escape\" },\n]\n",
+        )
+        .unwrap();
+
+        let config = KeymapConfig::load(&paths, TargetOs::Linux)
+            .expect("a broken yazi import must not fail the whole load");
+        assert!(config.imported_from.is_none());
+        assert!(config
+            .diagnostics
+            .iter()
+            .any(|d| d.level == Level::Error && d.message.contains("yazi keymap import failed")));
+        // The own binding is present.
+        let chord = [crate::parse_key("<F5>").expect("valid key")];
+        assert!(
+            config
+                .keymap
+                .context_bindings(Context::Mgr)
+                .iter()
+                .any(|b| b.chord == chord)
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn broken_own_keymap_still_fails() {
+        let (base, paths) = test_paths("own");
+        std::fs::write(base.join("yazi-gtk/keymap.toml"), "[manager\nkeymap = [\n").unwrap();
+        assert!(KeymapConfig::load(&paths, TargetOs::Linux).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

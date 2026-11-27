@@ -378,6 +378,13 @@ impl AppState {
                     .collect();
             }
         }
+        // A shrinking visible list (reload, filter change) can leave the
+        // visual anchor beyond the last visible row: clamp it to the same
+        // invariant the cursor has (every caller clamps the cursor).
+        let max_visible = self.visible_len().saturating_sub(1);
+        if let Some(anchor) = &mut self.visual_anchor {
+            *anchor = (*anchor).min(max_visible);
+        }
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -2185,6 +2192,42 @@ mod tests {
         let paths = state.focused_paths();
         assert_eq!(paths.len(), 3);
         assert!(paths.iter().all(|p| p.to_string_lossy().contains("/a")));
+    }
+
+    #[test]
+    fn visual_anchor_clamped_when_reload_shrinks_the_list() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("aa", false),
+                entry("ab", false),
+                entry("ac", false),
+                entry("ad", false),
+                entry("ae", false),
+            ],
+        );
+        // Visual range 2..=4 (anchor 2, cursor 4).
+        state.select(2);
+        reduce(&mut state, Action::VisualToggle);
+        state.select(4);
+        assert_eq!(state.selection(), 2..=4);
+        // Reload with a shorter list (e.g. a bulk delete): the anchor must
+        // be clamped, never pointing beyond the visible end.
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("aa", false), entry("ab", false)],
+        );
+        assert!(state.visual_active());
+        assert_eq!(state.visible_len(), 2);
+        assert_eq!(state.selection(), 1..=1);
+        // Committing stays in range: only entry 1 gets marked.
+        reduce(&mut state, Action::CommitVisual);
+        assert!(!state.visual_active());
+        assert_eq!(state.selected.len(), 1);
+        assert!(state.selected.contains(&1));
     }
 
     #[test]
