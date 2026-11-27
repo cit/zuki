@@ -348,6 +348,23 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (event-storm guard against tar extraction, etc.). Filtered on Create/Delete/Move/Renamed,
   not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
   from other paths — races on fast tab/navigation changes.
+- **Incremental listing + stale-load guard (`since fix/stale-listing`):**
+  `yzg_fs::read_directory_incremental` sends **delta batches** (only the growth
+  since the previous batch, every `LISTING_BATCH` = 300 entries) and one final
+  fully sorted batch. The send callback returns `false` to stop the read
+  (cooperative cancellation, checked between chunks). The UI
+  (`load_directory` + `on_worker_message`) accumulates the growth in
+  `pending_batches` (status counter only, no store rebuild per batch) and
+  applies state + store **only** on the final batch — the 50k case is O(n),
+  not O(n²). `WorkerMsg::DirectoryBatch`/`DirectoryFailed` carry a
+  `listing_generation` (bumped in `load_directory` and in `Effect::RefreshList`,
+  which cancels without replacing the job): the check in `on_worker_message`
+  is the real staleness guard, because job cancellation is cooperative —
+  a superseded run that already sent its messages is dropped there.
+  Defense in depth: `apply_event` (core) ignores `DirectoryLoaded` /
+  `DirectoryFailed` whose path is neither the pending navigation target nor
+  (without pending) the current cwd — a stale result must not replace
+  cwd/entries, eat `pending`, or clear `loading`/flash an error.
 - **Row position without introspection:** no `widget.property("item")` on `GtkListItemWidget` —
   the item property is internal in GTK4 up to 4.20 (see crash history 18f4f96/0216006). Instead:
   in `factory.connect_bind` we anchor the position via qdata using
