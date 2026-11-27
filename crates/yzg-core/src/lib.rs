@@ -6,13 +6,15 @@
 
 pub mod action;
 pub mod archive;
+pub mod clip;
 pub mod entry;
 pub mod fileinfo;
 pub mod i18n;
 pub mod state;
 
-pub use action::{Action, Effect, actions_from_binding, expand_path};
+pub use action::{Action, CopyType, Effect, actions_from_binding, expand_path};
 pub use archive::{ArchiveKind, default_compress_name, ensure_archive_ext, trim_archive_ext};
+pub use clip::clip_text;
 pub use entry::{EntryKind, FileEntry};
 pub use state::{
     AppState, CoreEvent, NavigationKind, SortBy, SortOrder, Status, apply_event, reduce,

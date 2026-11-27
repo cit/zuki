@@ -70,6 +70,8 @@ y-jump-newest-none = No entries with a modification time
 
 y-nothing-to-compress = Nothing to compress
 
+y-nothing-to-copy = Nothing to copy
+
 y-shell-prompt = $ { $command }
 
 y-shell = shell
@@ -116,6 +118,12 @@ y-cut =
         [one] 1 item
         *[other] { $n } items
     }
+
+y-copied =
+    Copied { $n ->
+        [one] 1 entry
+        *[other] { $n } entries
+    } to the clipboard
 
 y-pasting =
     { $verb ->

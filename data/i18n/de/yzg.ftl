@@ -66,6 +66,8 @@ y-jump-newest-none = Keine Einträge mit Änderungszeit
 
 y-nothing-to-compress = Nichts zu komprimieren
 
+y-nothing-to-copy = Nichts zu kopieren
+
 y-shell-prompt = $ { $command }
 
 y-shell = shell
@@ -112,6 +114,12 @@ y-cut =
         [one] 1 Element
         *[other] { $n } Elemente
     } zum Löschen markiert
+
+y-copied =
+    { $n ->
+        [one] 1 Eintrag
+        *[other] { $n } Einträge
+    } in die Zwischenablage kopiert
 
 y-pasting =
     { $verb ->

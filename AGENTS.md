@@ -248,6 +248,24 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   has an mtime, the status `y-jump-newest-none` is shown (empty listing →
   no-op like `g g`). No I/O, no effect — pure reducer logic; the keymap
   action is `jump newest`.
+- **Clipboard copy (`c c`, `c C`, `c d`, `c D`, `c f`, `c n` — since
+  feat/copy-clipboard):** yazi `copy <type>` parity. The reducer builds the
+  text **purely** in `yzg_core::clip::clip_text` from `focused_paths`
+  (Marks > Visual > Cursor) — one line per entry, `\n`-separated, no
+  trailing newline. Types: `path` (absolute path), `url` (percent-encoded
+  `file://` URL — own encoder, same rule as the video preview),
+  `dirpath`/`dirname` + `dirurl` = the directory **containing** each entry
+  (yazi semantics — for a directory entry that is its parent); entries
+  without a parent (the root) are skipped and if nothing is left the cwd
+  is copied (yazi fallback for an empty selection); `filename` (name),
+  `name_without_ext` (`file_stem` — dotfiles keep their full name).
+  `Effect::CopyText` → the UI writes `gdk::Clipboard` (X11/Wayland
+  transparently) and reads the text back **asynchronously** into
+  `clipboard_text` (clipboard reads are async on both systems, so the
+  smoke report's `clipboard=` is populated one event after the `c …`
+  key; newlines are escaped in the report to keep it single-line).
+  Status `y-copied` (n = lines actually copied), `y-nothing-to-copy`
+  when empty.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =

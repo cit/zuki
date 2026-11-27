@@ -240,6 +240,12 @@ struct Controller {
     /// the cursor stay stable. Set on the watch event and consumed in
     /// apply_directory_batch.
     pending_reload_in_place: bool,
+    /// Last text read back from the system clipboard after `c …`.
+    /// Clipboard READS are asynchronous (X11 and Wayland alike), so
+    /// the value arrives one event later — it exists for the smoke
+    /// report only, so the test can assert on the actual clipboard
+    /// content.
+    clipboard_text: String,
 }
 
 /// Bundle for the open remove dialog: reference plus payload, so
@@ -884,6 +890,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         watch: None,
         watch_generation: 0,
         pending_reload_in_place: false,
+        clipboard_text: String::new(),
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
 
@@ -1660,7 +1667,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1712,6 +1719,9 @@ impl Controller {
             cursor_icon,
             self.path_entry.text().to_string(),
             self.location_active || self.path_entry.is_focus(),
+            // Multi-line clipboard (several marked entries) must not
+            // break the single-line report — escape the newlines.
+            self.clipboard_text.replace('\n', "\\n"),
         );
     }
 
@@ -2615,6 +2625,10 @@ impl Controller {
             // info; the facts arrive asynchronously (FileOps lane) via
             // WorkerMsg::FileInfo.
             Effect::FileInfo { paths } => self.open_fileinfo(paths),
+            // `c …`: the reducer already built the text (pure,
+            // `yzg_core::clip`) — here we only write the system
+            // clipboard (X11/Wayland via gdk).
+            Effect::CopyText { text } => self.set_clipboard(text),
             Effect::TasksOverlay => {
                 self.tasks_overlay.open();
                 self.render_tasks();
@@ -2648,6 +2662,30 @@ impl Controller {
             }
             Effect::Quit => self.window.close(),
         }
+    }
+
+    /// `c …`: writes the reducer-built text to the system clipboard
+    /// (X11 and Wayland alike, transparently via gdk). The read-back
+    /// is asynchronous and updates `clipboard_text`, so the smoke
+    /// report can assert on the actual clipboard content.
+    fn set_clipboard(&self, text: String) {
+        let display = gtk::prelude::WidgetExt::display(&self.window);
+        let clipboard = display.clipboard();
+        clipboard.set_text(&text);
+        let myself = self.myself_weak();
+        clipboard.read_text_async(None::<&gio::Cancellable>, move |result| {
+            let Some(lock) = myself.upgrade() else {
+                return;
+            };
+            let Ok(mut ctl) = lock.try_borrow_mut() else {
+                return;
+            };
+            ctl.clipboard_text = result
+                .ok()
+                .flatten()
+                .map(|g| g.to_string())
+                .unwrap_or_default();
+        });
     }
 
     /// Paste in the FileOps lane: copy or move of multiple sources.
