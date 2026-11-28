@@ -599,7 +599,15 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `connect_closed` cleanup can `try_borrow_mut`), characters type into
   `zoxide_entry`, Enter jumps to the selected/first row
   (`Action::ZoxideJump`, dispatched AFTER close) — and it is excluded
-  from the `dialog_open + Enter` alert rule above.
+  from the `dialog_open + Enter` alert rule above. The path prompt
+  (rename `r` / create `a`) is injectable the same way (since
+  fix/security-review): `PathPromptHandles` stores dialog, entry **and
+  the prompt's confirm closure** — Enter calls that closure directly
+  (with the entry text) after `dialog.close()`, because
+  `entry.activate()` is unreliable in smoke (focus/context dependency,
+  same workaround as the inline prompt's Enter path). Note: GTK
+  selects the whole prefilled text when the entry grabs focus, so the
+  first smoke character replaces the prefill (like real typing).
 
 ## Borrow Discipline (important!)
 

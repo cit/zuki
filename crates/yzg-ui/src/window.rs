@@ -243,6 +243,10 @@ struct Controller {
     jump_dialog: Option<adw::Dialog>,
     jump_entry: Option<gtk::Entry>,
     jump_list: Option<gtk::ListBox>,
+    /// Path prompt (rename `r` / create): dialog + entry of the open
+    /// dialog, so the smoke injector can drive it like the zoxide
+    /// prompt (dialog-local otherwise; `None` while closed).
+    path_prompt: Option<PathPromptHandles>,
     /// Tab-strip container in the header bar: one pill per tab (title
     /// = cwd basename + index). Rebuilt by `sync_tab_bar` only when the
     /// tab state (count, active tab, titles) changed since the last
@@ -322,6 +326,25 @@ struct FileInfoDialogHandles {
     dialog: adw::Dialog,
     rows_box: gtk::Box,
     paths: Vec<PathBuf>,
+}
+
+/// The path prompt's confirm closure — stored in `PathPromptHandles`
+/// so the smoke injector can run the prompt's real Enter path (see
+/// the Smoke injector layout section in AGENTS.md).
+type PathPromptConfirm = std::rc::Rc<dyn Fn(&mut Controller, String) + 'static>;
+
+/// Handles of the open path prompt (rename `r` / create): dialog, entry
+/// and the prompt's confirm closure, so the smoke injector can drive it
+/// like the zoxide prompt (Esc closes, characters type, Enter = the
+/// prompt's real confirm). The injector calls `confirm` directly because
+/// `entry.activate()` is unreliable in smoke (focus/context
+/// dependency — same workaround as the inline prompt's Enter path).
+/// Set by `prompt_for_path`, cleared in the dialog's `connect_closed`.
+#[derive(Clone)]
+struct PathPromptHandles {
+    dialog: adw::Dialog,
+    entry: gtk::Entry,
+    confirm: PathPromptConfirm,
 }
 
 /// Builds the window; the returned reference belongs to the application.
@@ -947,6 +970,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         jump_dialog: None,
         jump_entry: None,
         jump_list: None,
+        path_prompt: None,
         tab_bar,
         tab_bar_signature: String::new(),
         tasks_overlay,
@@ -1429,6 +1453,13 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.jump_dialog.is_some())
                 .unwrap_or(false);
+            // Path prompt open (rename `r` / create)? Same injection
+            // treatment: characters type the new name, Enter runs the
+            // prompt's confirm closure, Esc closes.
+            let path_active = controller_lock
+                .try_borrow()
+                .map(|c| c.path_prompt.is_some())
+                .unwrap_or(false);
             // File-info dialog (`i`) open? Then Esc/Enter/w close
             // the dialog. Catch before the general "dialog_open + Enter" rule,
             // otherwise `confirm_active_take_and_choose_default`
@@ -1470,6 +1501,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                         && c.active_fileinfo.is_none()
                         && c.zoxide_dialog.is_none()
                         && c.jump_dialog.is_none()
+                        && c.path_prompt.is_none()
                 })
                 .unwrap_or(false);
             if dialog_open
@@ -1721,6 +1753,83 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     }
                     _ => {
                         if let Some(entry) = jentry
+                            && let Some(c) = keyval.to_unicode()
+                            && !c.is_control()
+                        {
+                            if entry.selection_bounds().is_some() {
+                                entry.delete_selection();
+                            }
+                            let pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos.clone());
+                            entry.set_position(-1);
+                        }
+                        return;
+                    }
+                }
+            }
+            // Path prompt open (rename `r` / create)? Inject like the
+            // zoxide prompt: Esc closes, Enter runs the prompt's
+            // confirm closure (its real Enter path), characters type
+            // the new name.
+            if path_active {
+                let (ppdialog, pentry) = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.path_prompt.clone())
+                    .map(|h| (Some(h.dialog), Some(h.entry)))
+                    .unwrap_or((None, None));
+                let Some(ppdialog) = ppdialog else {
+                    return;
+                };
+                match keyval {
+                    gdk::Key::Escape => {
+                        glib::idle_add_local_once(move || {
+                            ppdialog.close();
+                        });
+                        return;
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                        // The prompt's real confirm closure (the one the
+                        // entry's activate handler calls) — `entry.activate()`
+                        // is unreliable in smoke (focus/context dependency).
+                        if let Some(h) = controller_lock
+                            .try_borrow()
+                            .ok()
+                            .and_then(|c| c.path_prompt.clone())
+                        {
+                            let text = h.entry.text().to_string();
+                            let confirm = h.confirm;
+                            glib::idle_add_local_once(move || {
+                                ppdialog.close();
+                                // Dispatch AFTER close — the closed
+                                // callback must release the controller
+                                // first.
+                                if let Some(lock) = controller.upgrade()
+                                    && let Ok(mut this) = lock.try_borrow_mut()
+                                {
+                                    confirm(&mut this, text);
+                                }
+                            });
+                        }
+                        return;
+                    }
+                    gdk::Key::BackSpace => {
+                        let Some(entry) = pentry else {
+                            return;
+                        };
+                        if entry.selection_bounds().is_some() {
+                            entry.delete_selection();
+                        } else {
+                            let pos = entry.position();
+                            if pos > 0 {
+                                entry.delete_text(pos - 1, pos);
+                                entry.set_position(pos - 1);
+                            }
+                        }
+                        return;
+                    }
+                    _ => {
+                        if let Some(entry) = pentry
                             && let Some(c) = keyval.to_unicode()
                             && !c.is_control()
                         {
@@ -2501,6 +2610,14 @@ impl Controller {
         // Track open/close for the keyboard guard (global keys must
         // not kick in while the dialog is open).
         self.open_dialogs += 1;
+        // The confirm closure is stored so the smoke injector can run
+        // the prompt's real Enter path (see `PathPromptHandles`).
+        let confirm: PathPromptConfirm = std::rc::Rc::new(on_ok.clone());
+        self.path_prompt = Some(PathPromptHandles {
+            dialog: dialog.clone(),
+            entry: entry.clone(),
+            confirm,
+        });
         {
             let myself = self.myself_weak();
             dialog.connect_closed(move |_| {
@@ -2508,6 +2625,7 @@ impl Controller {
                     && let Ok(mut this) = lock.try_borrow_mut()
                 {
                     this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                    this.path_prompt = None;
                 }
             });
         }
