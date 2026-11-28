@@ -9,7 +9,7 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~332 tests are the gate
+cargo test --workspace   # ~362 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/yzg --path /some/directory
@@ -152,6 +152,12 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   and every one of them is filtered by `is_modifier_keyval` — including
   Shift_Lock (`0xffe6`), which an earlier range ending at `0xffe7`
   silently mapped to an F key.
+- **Rename (`r`):** the reducer validates the new name — empty, `/`
+  separators and the literal names `.`/`..` are rejected
+  (`y-invalid-name`): `.`/`..` resolve OUTSIDE the entry's parent
+  directory (a force overwrite would have deleted the target directory).
+  Unit-tested in `yzg_core::state` (since fix/security-review, see
+  `docs/SECURITY-REVIEW.md` SR-1).
 - **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
   archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
   via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
@@ -177,13 +183,18 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   archive header-only (`unzip -Z1` / `tar -tf` / `7z l -slt`, parsed
   by `parse_7z_listing`) and **rejects entries with a `..` component**
   (path traversal; leading slashes are tolerated — the tools strip
-  them). Symlink entries are covered by the tools' own protections
-  (GNU tar refuses extraction through a symlink member; UnZip strips
-  parent components) — a symlink target pointing outside (e.g. venv
-  archives) is legitimate and kept. `compress` refuses when the
-  archive name equals one of its sources (it would delete its input
-  and then read its own growing output — an unbounded loop for
-  gzip-style formats), refuses source names starting with `-`
+  them). Symlink entries: a full symlink-escape review (2026-11-28,
+  see `docs/SECURITY-REVIEW.md`) **empirically verified** GNU tar and
+  UnZip refuse extraction of a member path that goes through an
+  extracted symlink member (the payload is built with Python
+  tarfile/zipfile and reproduced the check in both tools); 7-Zip
+  26.06 follows links on ADD (cannot create such members locally),
+  extraction-side behavior for foreign archives is a documented
+  residual risk (SR-4). A symlink target that merely points outside
+  is legitimate (e.g. venv archives) and kept. `compress` refuses
+  when the archive name equals one of its sources (it would delete
+  its input and then read its own growing output — an unbounded loop
+  for gzip-style formats), refuses source names starting with `-`
   (zip/7z would parse them as options; tar is additionally guarded
   with `--`), and `run_with_stdout` has a 10-minute backstop timeout
   and removes the partially written output on failure.
@@ -593,7 +604,15 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `connect_closed` cleanup can `try_borrow_mut`), characters type into
   `zoxide_entry`, Enter jumps to the selected/first row
   (`Action::ZoxideJump`, dispatched AFTER close) — and it is excluded
-  from the `dialog_open + Enter` alert rule above.
+  from the `dialog_open + Enter` alert rule above. The path prompt
+  (rename `r` / create `a`) is injectable the same way (since
+  fix/security-review): `PathPromptHandles` stores dialog, entry **and
+  the prompt's confirm closure** — Enter calls that closure directly
+  (with the entry text) after `dialog.close()`, because
+  `entry.activate()` is unreliable in smoke (focus/context dependency,
+  same workaround as the inline prompt's Enter path). Note: GTK
+  selects the whole prefilled text when the entry grabs focus, so the
+  first smoke character replaces the prefill (like real typing).
 
 ## Borrow Discipline (important!)
 
@@ -683,4 +702,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 332).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 362).
