@@ -569,6 +569,11 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   The themed icons for Documents/Pictures/Music are not used for directories because they look
   like file icons. Only dangling links are `EntryKind::Symlink`; other links take the icon of their name.
   The smoke report prints the preference list of the cursor entry as `icon=`.
+- **Version in the status bar (`since feat/version-status`):** static,
+  dimmed `v{CARGO_PKG_VERSION}` label at the RIGHT end of the status bar
+  (the status label gets `hexpand` to push it right). Locale-independent
+  (no i18n key — same rule as the window title). Also in the smoke
+  report as `version=`.
 - **Smoke report**: `yzg-smoke: cwd=…` at the end of the run on stderr. All keys that
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline

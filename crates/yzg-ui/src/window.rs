@@ -847,13 +847,21 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let status_label = gtk::Label::builder()
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
+        // Expand into the free space so the version label stays right-aligned.
+        .hexpand(true)
         .build();
-    let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    // Static, dimmed version readout at the right end of the status bar
+    // (locale-independent: no i18n key, same rule as the window title).
+    let version_label = gtk::Label::builder().xalign(1.0).build();
+    version_label.add_css_class("dim-label");
+    version_label.set_text(&format!("v{}", env!("CARGO_PKG_VERSION")));
+    let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     status_bar.set_margin_top(4);
     status_bar.set_margin_bottom(4);
     status_bar.set_margin_start(12);
     status_bar.set_margin_end(12);
     status_bar.append(&status_label);
+    status_bar.append(&version_label);
 
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&paned));
@@ -1906,7 +1914,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} noop_reloads={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1982,6 +1990,8 @@ impl Controller {
                     name
                 }
             },
+            // Package version, shown right-aligned in the status bar.
+            env!("CARGO_PKG_VERSION"),
             // Multi-line clipboard (several marked entries) must not
             // break the single-line report — escape the newlines.
             self.clipboard_text.replace('\n', "\\n"),
