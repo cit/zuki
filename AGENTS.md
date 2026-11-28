@@ -183,13 +183,18 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   archive header-only (`unzip -Z1` / `tar -tf` / `7z l -slt`, parsed
   by `parse_7z_listing`) and **rejects entries with a `..` component**
   (path traversal; leading slashes are tolerated — the tools strip
-  them). Symlink entries are covered by the tools' own protections
-  (GNU tar refuses extraction through a symlink member; UnZip strips
-  parent components) — a symlink target pointing outside (e.g. venv
-  archives) is legitimate and kept. `compress` refuses when the
-  archive name equals one of its sources (it would delete its input
-  and then read its own growing output — an unbounded loop for
-  gzip-style formats), refuses source names starting with `-`
+  them). Symlink entries: a full symlink-escape review (2026-11-28,
+  see `docs/SECURITY-REVIEW.md`) **empirically verified** GNU tar and
+  UnZip refuse extraction of a member path that goes through an
+  extracted symlink member (the payload is built with Python
+  tarfile/zipfile and reproduced the check in both tools); 7-Zip
+  26.06 follows links on ADD (cannot create such members locally),
+  extraction-side behavior for foreign archives is a documented
+  residual risk (SR-4). A symlink target that merely points outside
+  is legitimate (e.g. venv archives) and kept. `compress` refuses
+  when the archive name equals one of its sources (it would delete
+  its input and then read its own growing output — an unbounded loop
+  for gzip-style formats), refuses source names starting with `-`
   (zip/7z would parse them as options; tar is additionally guarded
   with `--`), and `run_with_stdout` has a 10-minute backstop timeout
   and removes the partially written output on failure.
