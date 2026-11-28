@@ -562,6 +562,8 @@ y-preview-binary = binary · { $size }
 
 y-preview-pdf = pdf · page 1 · { $width }×{ $height } · { $size }
 
+y-preview-pdf-paged = pdf · page 1 of { $pages } · { $width }×{ $height } · { $size }
+
 y-preview-image = { $format } · { $width }×{ $height } · { $size }
 
 y-preview-video = { $format } · { $duration } · { $width }×{ $height } · { $size }
