@@ -5140,7 +5140,12 @@ impl Controller {
                 // live typing perceptibly snappier.
                 const MAX_ROWS: usize = 100;
                 let total = entries.len();
-                results.borrow_mut().extend(entries.iter().cloned());
+                // Store exactly what is rendered below: the row-index →
+                // results mapping (Enter/click) never looks past the last
+                // rendered row, so an uncapped vec would only grow.
+                results
+                    .borrow_mut()
+                    .extend(entries.iter().take(MAX_ROWS).cloned());
                 for e in entries.into_iter().take(MAX_ROWS) {
                     let label_text = e.display_label();
                     let label = gtk::Label::builder()

@@ -323,3 +323,60 @@ fn pick(queue: &[QueuedJob], prioritize: bool) -> Option<usize> {
         })
         .map(|(index, _)| index)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// Waits for the `Finished` event of `job` and returns its outcome.
+    fn wait_finished(rx: &mpsc::Receiver<Event>, job: JobId) -> Outcome {
+        loop {
+            match rx.recv_timeout(TIMEOUT) {
+                Ok(Event::Finished {
+                    job: id, outcome, ..
+                }) if id == job => return outcome,
+                Ok(_) => {}
+                Err(_) => panic!("timeout waiting for Finished({job:?})"),
+            }
+        }
+    }
+
+    // Priority/FIFO/cancel/panic/drop behavior is covered by the
+    // integration tests in tests/scheduler.rs; the unit tests below pin
+    // what those do not reach.
+
+    #[test]
+    fn job_ids_are_sequential_from_one() {
+        let (sched, _rx) = Scheduler::new(&LaneConfig::uniform(1), true);
+        let a = sched.submit(Lane::Plugin, Priority::User, |_t| true);
+        let b = sched.submit(Lane::Process, Priority::User, |_t| true);
+        assert_eq!(a.id(), JobId(1));
+        assert_eq!(b.id(), JobId(2));
+    }
+
+    #[test]
+    fn cancelling_a_finished_job_reports_finished() {
+        let (sched, rx) = Scheduler::new(&LaneConfig::uniform(1), true);
+        let job = sched.submit(Lane::Plugin, Priority::User, |_t| true);
+        assert_eq!(wait_finished(&rx, job.id()), Outcome::Completed);
+        assert_eq!(job.cancel(), CancelKind::Finished);
+    }
+
+    #[test]
+    #[should_panic(expected = "every lane needs at least one worker")]
+    fn lane_config_rejects_zero_workers() {
+        LaneConfig::new(0, 1, 1, 1, 1, 1);
+    }
+
+    #[test]
+    fn lane_config_for_cores_clamps_to_bounds() {
+        // cores < 4 clamps to the minimums, > 32 to the maximums.
+        let small = LaneConfig::for_cores(0);
+        assert_eq!(small.sizes(), &[2, 1, 2, 1, 1, 1]);
+        let big = LaneConfig::for_cores(128);
+        assert_eq!(big.sizes(), &[8, 4, 4, 2, 4, 2]);
+    }
+}
