@@ -247,29 +247,70 @@ mod tests {
         assert!(err.contains("cancelled"), "got: {err}");
     }
 
-    /// Writes an executable fake-zoxide script (fixture) and returns
-    /// its path. Same temp-dir pattern as the other crates: no
-    /// tempfile dependency.
-    fn write_fixture_zoxide(name: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("zuki-zoxide-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&path).unwrap().permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&path, perm).unwrap();
-        path
+    /// The three fake-zoxide scripts shared by the fixture tests.
+    ///
+    /// Written ONCE per test process, before any fixture test spawns:
+    /// a `fs::write` (open O_TRUNC) of one tmpfs file concurrent with
+    /// the execve of ANOTHER tmpfs script intermittently fails the
+    /// execve with ETXTBSY ("Text file busy") — reproduced at ~2 %
+    /// with three concurrent write+exec workers on kernel
+    /// 7.3.6-arch1 / tmpfs /tmp (2026-11-28, the race spans the
+    /// whole mount, not just one directory). The old pattern
+    /// (each test writing its script right before its spawn) is
+    /// exactly that overlap, and it flaked the suite.
+    static FIXTURES: std::sync::OnceLock<[std::path::PathBuf; 3]> = std::sync::OnceLock::new();
+
+    fn fixture_zoxides() -> &'static [std::path::PathBuf; 3] {
+        FIXTURES.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("zuki-zoxide-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let write = |name: &str, body: &str| -> std::path::PathBuf {
+                let path = dir.join(name);
+                std::fs::write(&path, body).unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                let mut perm = std::fs::metadata(&path).unwrap().permissions();
+                perm.set_mode(0o755);
+                std::fs::set_permissions(&path, perm).unwrap();
+                path
+            };
+            [
+                write(
+                    "fake-zoxide-ok",
+                    "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho '3.2 /tmp/fake-b'\n",
+                ),
+                write(
+                    "fake-zoxide-fail",
+                    "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho 'db corrupt' >&2\nexit 3\n",
+                ),
+                write("fake-zoxide-crash", "#!/bin/sh\nexit 139\n"),
+            ]
+        })
+    }
+
+    /// `query_list_program` with one retry for ETXTBSY: the fixture
+    /// exec can still hit "Text file busy" when an UNRELATED process
+    /// writes to the same tmpfs mount while the child is exec'ing
+    /// (the in-process write phase is serialised by `FIXTURES`;
+    /// external writers are not). One retry after a short pause.
+    fn query_fixture(
+        program: &Path,
+        keywords: &[&str],
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Vec<ZoxideEntry>, String> {
+        match query_list_program(program, keywords, cancel) {
+            Err(err) if err.contains("Text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                query_list_program(program, keywords, cancel)
+            }
+            other => other,
+        }
     }
 
     #[test]
     fn query_list_fixture_success_parses_entries() {
-        let program = write_fixture_zoxide(
-            "fake-zoxide-ok",
-            "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho '3.2 /tmp/fake-b'\n",
-        );
+        let program = &fixture_zoxides()[0];
         let cancel = Arc::new(AtomicBool::new(false));
-        let entries = query_list_program(&program, &["kw"], &cancel).unwrap();
+        let entries = query_fixture(program, &["kw"], &cancel).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].score, Some(12.5));
         assert_eq!(entries[0].path, "/tmp/fake-a");
@@ -282,12 +323,9 @@ mod tests {
         // zoxide exits 0 on no match and on an empty database (checked
         // on 0.10.0) — a non-zero exit is a real failure and must not
         // surface as a silent "no matches".
-        let program = write_fixture_zoxide(
-            "fake-zoxide-fail",
-            "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho 'db corrupt' >&2\nexit 3\n",
-        );
+        let program = &fixture_zoxides()[1];
         let cancel = Arc::new(AtomicBool::new(false));
-        let err = query_list_program(&program, &[], &cancel).unwrap_err();
+        let err = query_fixture(program, &[], &cancel).unwrap_err();
         assert!(err.contains("exited"), "got: {err}");
         assert!(err.contains("db corrupt"), "got: {err}");
     }
@@ -296,9 +334,9 @@ mod tests {
     fn query_list_fixture_nonzero_exit_without_stderr_is_error() {
         // The old tolerance (non-zero + empty stderr = Ok) would have
         // hidden crashes; it is now an error like in the fd/rg wrappers.
-        let program = write_fixture_zoxide("fake-zoxide-crash", "#!/bin/sh\nexit 139\n");
+        let program = &fixture_zoxides()[2];
         let cancel = Arc::new(AtomicBool::new(false));
-        let err = query_list_program(&program, &[], &cancel).unwrap_err();
+        let err = query_fixture(program, &[], &cancel).unwrap_err();
         assert!(err.contains("exited"), "got: {err}");
     }
 }
