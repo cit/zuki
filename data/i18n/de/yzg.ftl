@@ -547,6 +547,8 @@ y-preview-directory =
         *[other] { $n } Einträge
     }
 
+y-preview-directory-capped = Verzeichnis · { $n }+ Einträge
+
 y-preview-archive =
     Archiv · { $n ->
         [one] 1 Eintrag

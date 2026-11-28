@@ -12,7 +12,7 @@ use std::path::Path;
 use gdk_pixbuf::prelude::*;
 use yzg_core::ArchiveKind;
 use yzg_core::i18n::{Value, t, t0};
-use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory};
+use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory_capped};
 
 mod archive;
 mod font;
@@ -264,11 +264,15 @@ fn directory_preview(
         show_hidden,
         ..Default::default()
     };
-    match read_directory(path, &options) {
-        Ok(entries) => {
+    // Capped read: a directory with hundreds of thousands of entries
+    // must not cost a `metadata()` syscall per entry just to preview
+    // the first names. When truncated, the total is unknown, so the
+    // subtitle shows `cap+` instead of the exact count.
+    match read_directory_capped(path, &options, limits.max_directory_entries) {
+        Ok((entries, truncated)) => {
             let total = entries.len();
             let mut body = String::new();
-            for entry in entries.iter().take(limits.max_directory_entries) {
+            for entry in &entries {
                 let marker = if entry.kind.is_dir() { "/" } else { "" };
                 let detail = match entry.kind {
                     EntryKind::Directory => String::new(),
@@ -276,19 +280,25 @@ fn directory_preview(
                 };
                 body.push_str(&format!("{}{marker}{detail}\n", entry.name));
             }
-            let truncated = total > limits.max_directory_entries;
             if truncated {
-                let more = total - limits.max_directory_entries;
                 body.push_str(&t(
-                    "y-preview-more-entries",
-                    &[("n", Value::num(more as i64))],
+                    "y-preview-archive-capped",
+                    &[("n", Value::num(limits.max_directory_entries as i64))],
                 ));
                 body.push('\n');
             }
+            let subtitle = if truncated {
+                t(
+                    "y-preview-directory-capped",
+                    &[("n", Value::num(total as i64))],
+                )
+            } else {
+                t("y-preview-directory", &[("n", Value::num(total as i64))])
+            };
             Preview {
                 mode: PreviewMode::Directory,
                 title,
-                subtitle: t("y-preview-directory", &[("n", Value::num(total as i64))]),
+                subtitle,
                 body,
                 image: None,
                 truncated,
@@ -1393,6 +1403,45 @@ mod tests {
 
         let preview = preview_path(&dir.0, true, &PreviewLimits::default(), false);
         assert!(preview.body.contains(".secret"));
+    }
+
+    #[test]
+    fn directory_preview_capped_read_flags_truncation() {
+        let dir = TempDir::new("dircap");
+        for i in 0..10 {
+            dir.write(&format!("f{i:02}.txt"), b"x");
+        }
+        let limits = PreviewLimits {
+            max_directory_entries: 3,
+            ..PreviewLimits::default()
+        };
+        let preview = preview_path(&dir.0, false, &limits, false);
+        assert_eq!(preview.mode, PreviewMode::Directory);
+        assert!(preview.truncated);
+        // After the capped read the exact total is unknown: the
+        // subtitle shows `cap+`, and the body gets the capped note.
+        assert_eq!(
+            preview.subtitle,
+            t("y-preview-directory-capped", &[("n", Value::num(3))])
+        );
+        let lines: Vec<&str> = preview.body.lines().collect();
+        assert_eq!(lines.len(), 4); // 3 entries + capped note
+        assert!(lines[3].contains("capped"));
+    }
+
+    #[test]
+    fn directory_preview_below_cap_keeps_exact_count() {
+        let dir = TempDir::new("dirsmall");
+        dir.write("a.txt", b"x");
+        dir.write("b.txt", b"x");
+
+        let preview = preview_path(&dir.0, false, &PreviewLimits::default(), false);
+        assert_eq!(preview.mode, PreviewMode::Directory);
+        assert!(!preview.truncated);
+        assert_eq!(
+            preview.subtitle,
+            t("y-preview-directory", &[("n", Value::num(2))])
+        );
     }
 
     #[test]

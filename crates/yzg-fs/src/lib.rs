@@ -313,24 +313,43 @@ fn sort_entries(entries: &mut [FsEntry], options: &ListingOptions) {
 }
 
 fn name_cmp(a: &FsEntry, b: &FsEntry) -> std::cmp::Ordering {
-    let lower = a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    if lower != std::cmp::Ordering::Equal {
-        lower
-    } else {
-        a.name.cmp(&b.name)
-    }
+    cmp_ignore_case(&a.name, &b.name).then_with(|| a.name.cmp(&b.name))
 }
 
 fn ext_cmp(a: &FsEntry, b: &FsEntry) -> std::cmp::Ordering {
     let a_ext = Path::new(&a.name)
         .extension()
-        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .map(|ext| ext.to_string_lossy())
         .unwrap_or_default();
     let b_ext = Path::new(&b.name)
         .extension()
-        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .map(|ext| ext.to_string_lossy())
         .unwrap_or_default();
-    a_ext.cmp(&b_ext).then_with(|| name_cmp(a, b))
+    cmp_ignore_case(&a_ext, &b_ext).then_with(|| name_cmp(a, b))
+}
+
+/// Case-insensitive lexicographic compare without materializing a
+/// lowercased copy of either string (sorting compares O(N log N)
+/// pairs; two `to_lowercase` allocations per pair showed up in
+/// profiles). `char::to_lowercase` is allocation-free per char, so
+/// this walks both lowercased sequences in lockstep. The ordering is
+/// identical to comparing the fully lowercased strings.
+fn cmp_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut ia = a.chars().flat_map(char::to_lowercase);
+    let mut ib = b.chars().flat_map(char::to_lowercase);
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(ca), Some(cb)) => {
+                if ca != cb {
+                    return ca.cmp(&cb);
+                }
+            }
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => return Ordering::Equal,
+        }
+    }
 }
 
 fn mtime_cmp(a: &FsEntry, b: &FsEntry) -> std::cmp::Ordering {
@@ -358,6 +377,46 @@ pub fn read_directory(path: &Path, options: &ListingOptions) -> Result<Vec<FsEnt
     }
     sort_entries(&mut entries, options);
     Ok(entries)
+}
+
+/// Reads at most `cap` entries from a directory (the first `cap` in
+/// readdir order) and returns them sorted among themselves. The second
+/// result says whether the directory holds more entries than were read
+/// (`truncated`) — when truncated, the true total is unknown by design.
+///
+/// For previews: a directory with hundreds of thousands of entries
+/// would otherwise force a `metadata()` syscall per entry (see
+/// `build_entry`) to display the first few names. Note the trade-off:
+/// the capped set is NOT the top-`cap` of a fully sorted listing
+/// (that would require the full read), but a sorted sample — fine for
+/// a preview, stable across runs on unchanged directories.
+pub fn read_directory_capped(
+    path: &Path,
+    options: &ListingOptions,
+    cap: usize,
+) -> Result<(Vec<FsEntry>, bool), FsError> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_dir() {
+        return Err(FsError::NotADirectory(path.to_path_buf()));
+    }
+
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entries.len() >= cap {
+            // Cap reached and the directory holds more: truncated.
+            // Checked before building the entry so a cap of 0
+            // returns zero entries.
+            truncated = true;
+            break;
+        }
+        if let Some(entry) = build_entry(&entry, options.show_hidden) {
+            entries.push(entry);
+        }
+    }
+    sort_entries(&mut entries, options);
+    Ok((entries, truncated))
 }
 
 /// Formats a byte size compactly (e.g. `1.4 MiB`).
@@ -664,6 +723,68 @@ mod tests {
             read_directory(&file, &Default::default()),
             Err(FsError::NotADirectory(_))
         ));
+    }
+
+    #[test]
+    fn cmp_ignore_case_matches_lowercase_string_order() {
+        // The char walk must agree with comparing the fully lowercased
+        // strings (prefix cases, multi-byte, ß is not equal to ss).
+        for (a, b) in [
+            ("Apple", "apple"),
+            ("Apple", "app"),
+            ("app", "Apple2"),
+            ("Äpfel", "Aepfel"),
+            ("straße", "STRASSE"),
+            ("x", ""),
+            ("", "x"),
+        ] {
+            assert_eq!(
+                cmp_ignore_case(a, b),
+                a.to_lowercase().cmp(&b.to_lowercase()),
+                "{a:?} vs {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sorts_alphabetically_case_insensitively() {
+        let dir = TempDir::new("case");
+        for name in ["b.txt", "A.txt", "c.txt", "a.txt"] {
+            File::create(dir.0.join(name)).unwrap();
+        }
+        let entries = read_directory(&dir.0, &Default::default()).unwrap();
+        let names = entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["A.txt", "a.txt", "b.txt", "c.txt"]);
+    }
+
+    #[test]
+    fn read_directory_capped_stops_at_cap_and_flags_truncation() {
+        let dir = TempDir::new("cap");
+        for i in 0..12 {
+            File::create(dir.0.join(format!("f{i:02}.txt"))).unwrap();
+        }
+        // Below the cap: everything, not truncated.
+        let (entries, truncated) = read_directory_capped(&dir.0, &Default::default(), 20).unwrap();
+        assert_eq!(entries.len(), 12);
+        assert!(!truncated);
+        // Above the cap: exactly the cap, truncated.
+        let (entries, truncated) = read_directory_capped(&dir.0, &Default::default(), 5).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert!(truncated);
+        // The capped set is the first `cap` in READDIR order, which is
+        // not guaranteed to be creation order — so only invariants can
+        // be checked: sorted among themselves, and a subset of the
+        // directory.
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        let mut sorted_names = names.clone();
+        sorted_names.sort_unstable();
+        assert_eq!(names, sorted_names);
+        for name in &names {
+            assert!(name.starts_with("f") && name.ends_with(".txt"));
+        }
     }
 
     #[test]

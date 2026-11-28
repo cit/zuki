@@ -9,7 +9,7 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~215 tests are the gate
+cargo test --workspace   # ~320 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/yzg --path /some/directory
@@ -536,6 +536,44 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
   a shared flag (`Rc<Cell<bool>>` `debounce_fired`) that the closure itself sets; only call
   `src.remove()` if it has not fired yet.
 
+## Performance (since fix/perf-polish)
+
+- **Sorting (`yzg-fs`):** `name_cmp`/`ext_cmp` compare case-insensitively
+  WITHOUT allocating lowercased copies — `cmp_ignore_case` walks both
+  lowercased char sequences in lockstep (`char::to_lowercase` is
+  allocation-free per char). Sorting compares O(N log N) pairs; two
+  `to_lowercase` allocations per pair was the old hot path.
+- **Filter/find (`yzg-core`):** `matches` uses `contains_ignore_case` —
+  a sliding lowercase window over the haystack, only the short needle
+  is materialized. The filter re-runs for every entry on every
+  keystroke, so the old `haystack.to_lowercase()` copy per entry
+  added up. Semantics are identical to the old
+  `to_lowercase().contains(...)` (char-by-char expansion, incl.
+  multi-char folds like `İ` → `i` + U+0307).
+- **Directory preview (`yzg-preview`):** `read_directory_capped`
+  (yzg-fs) reads at most `max_directory_entries` entries (readdir
+  order, sorted among themselves) instead of stat-ing every entry of a
+  100k-entry directory to show the first names. When truncated the
+  true total is unknown by design: subtitle switches to
+  `y-preview-directory-capped` (`… N+ entries`) and the body gets the
+  existing capped note. The capped set is a sorted SAMPLE, not the
+  top-N of the fully sorted listing (that would need the full read).
+- **Tab strip:** `sync_ui` runs on every keystroke; the strip is
+  rebuilt by `sync_tab_bar` only when the signature
+  (tab titles + active index) changed.
+- **Task history:** finished tasks are capped at 100
+  (`prune_finished_tasks`, oldest finished first; running tasks always
+  stay).
+- **Jump prompt (`z`):** display labels are cached once per entry when
+  the walker delivers it (`jump_labels`, (display, lower) pairs
+  parallel to `all_entries`) — the filter re-runs on every keystroke
+  AND every walker tick and no longer recomputes
+  `display_label` + `to_lowercase` per entry. The dialog is
+  smoke-injectable via the controller fields `jump_dialog`/`jump_entry`/
+  `jump_list` (set on open, cleared on close) — the injector routes
+  Esc/Enter/chars like the zoxide prompt (Enter via `row.activate()`,
+  i.e. the prompt's real row-activated path).
+
 ## Git Conventions
 
 - One branch per feature (`feat/<slug>`); merge into `main` **with `--no-ff`** and only after
@@ -551,4 +589,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 314).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 320).
