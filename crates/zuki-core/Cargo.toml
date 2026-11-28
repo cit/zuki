@@ -1,0 +1,14 @@
+[package]
+name = "zuki-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "State, actions and reducer without GTK"
+
+[dependencies]
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+time.workspace = true
+unic-langid = "0.9.6"
+zuki-config.workspace = true

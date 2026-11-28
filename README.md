@@ -1,4 +1,4 @@
-# Yazi GTK (`yzg`)
+# Zuki
 
 A native **GTK4/libadwaita file manager** for Linux that replicates the
 functional scope of [Yazi](https://yazi-rs.github.io/) — without any
@@ -53,15 +53,15 @@ terminal dependency and without painting a TUI into a GTK window.
 
 ```
 crates/
-  yzg-config/    Keymap parser, merge rules, XDG paths, default keymap
-  yzg-scheduler/ Six reserved lanes, priorities, cooperative cancellation
-  yzg-core/      GTK-free state, actions, reducer, history, tab state
-  yzg-fs/        Directory listing, sorting, size formatting, ops, file info
-  yzg-preview/   Text/JSON/directory/binary/image + PDF via pdftoppm + archive entries via libarchive + video first frame via GStreamer
-  yzg-jump/      Recursive cwd walker with substring filter (z)
-  yzg-search/    fd/rg subprocess wrappers (s / S)
-  yzg-zoxide/    zoxide query wrapper (Z)
-  yzg-ui/        GTK4/libadwaita window, Miller Columns, tabs, dialogs, smoke
+  zuki-config/    Keymap parser, merge rules, XDG paths, default keymap
+  zuki-scheduler/ Six reserved lanes, priorities, cooperative cancellation
+  zuki-core/      GTK-free state, actions, reducer, history, tab state
+  zuki-fs/        Directory listing, sorting, size formatting, ops, file info
+  zuki-preview/   Text/JSON/directory/binary/image + PDF via pdftoppm + archive entries via libarchive + video first frame via GStreamer
+  zuki-jump/      Recursive cwd walker with substring filter (z)
+  zuki-search/    fd/rg subprocess wrappers (s / S)
+  zuki-zoxide/    zoxide query wrapper (Z)
+  zuki-ui/        GTK4/libadwaita window, Miller Columns, tabs, dialogs, smoke
 src/main.rs      GApplication, arguments, configuration, window setup
 data/            Embedded Yazi default keymap (MIT, attributed)
 ```
@@ -85,8 +85,8 @@ cargo build
 cargo run -- --path ~/Documents
 ```
 
-Configuration lives in `$XDG_CONFIG_HOME/yazi-gtk/` (fallback
-`~/.config/yazi-gtk/`). An existing `keymap.toml` from
+Configuration lives in `$XDG_CONFIG_HOME/zuki/` (fallback
+`~/.config/zuki/`). An existing `keymap.toml` from
 `$XDG_CONFIG_HOME/yazi/` is imported; your own keymap wins.
 
 ### Language
@@ -101,17 +101,17 @@ language = "de"   # "system" (default) | "en" | "de"
 ```
 
 The translations are [Fluent](https://projectfluent.org) catalogs in
-`data/i18n/<locale>/yzg.ftl`, embedded into the binary at build time.
+`data/i18n/<locale>/zuki.ftl`, embedded into the binary at build time.
 
 ### UI smoke test
 
 The smoke mode exits the application after a fixed time and prints a
 compact state summary to `stderr`. With `--smoke-keys` you can send key
-sequences automatically (example directory: `/tmp/yzg-smoke`):
+sequences automatically (example directory: `/tmp/zuki-smoke`):
 
 ```sh
 xvfb-run -a --server-args='-screen 0 1400x900x24' env GDK_BACKEND=x11 LC_ALL=C.UTF-8 \
-  cargo run -- --path /tmp/yzg-smoke --smoke-keys 'j,j,y,j,j,j' --smoke-ms 2200
+  cargo run -- --path /tmp/zuki-smoke --smoke-keys 'j,j,y,j,j,j' --smoke-ms 2200
 ```
 
 `LC_ALL=C.UTF-8` pins the English strings the examples below show;
@@ -120,7 +120,7 @@ without it the status texts follow your locale.
 Example output (parent column, middle column, preview, and Which-Key status):
 
 ```
-yzg-smoke: cwd=/tmp/yzg-smoke parent_entries=47 parent_cursor=yzg-smoke columns=220/560/380 entries=7 cursor=5 selected=sample.png hidden=false status="Yanked 1 item" which_key=false which_key_entries=8 preview="sample.png" (PNG · 640×360 · 3.2 KiB) page=Some("image") chars=0
+zuki-smoke: cwd=/tmp/zuki-smoke parent_entries=47 parent_cursor=zuki-smoke columns=220/560/380 entries=7 cursor=5 selected=sample.png hidden=false status="Yanked 1 item" which_key=false which_key_entries=8 preview="sample.png" (PNG · 640×360 · 3.2 KiB) page=Some("image") chars=0
 ```
 
 The Which-Key menu can be checked separately; `g` shows the
@@ -128,7 +128,7 @@ continuations, `g,h` jumps to the home directory, `<Esc>` cancels:
 
 ```sh
 xvfb-run -a --server-args='-screen 0 1400x900x24' env GDK_BACKEND=x11 \
-  cargo run -- --path /tmp/yzg-smoke --smoke-keys 'g' --smoke-ms 800
+  cargo run -- --path /tmp/zuki-smoke --smoke-keys 'g' --smoke-ms 800
 # expected: status="… …" which_key=true which_key_entries=8
 ```
 

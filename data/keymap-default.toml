@@ -93,10 +93,10 @@ keymap = [
 	{ on = "s",         run = "search --via=fd",             desc = "Search files by name via fd" },
 	{ on = "S",         run = "search --via=rg",             desc = "Search files by content via ripgrep" },
 	{ on = "<C-s>",     run = "escape --search",             desc = "Cancel the ongoing search" },
-	# yazi's z is "plugin fzf"; yzg has it built in as a native dialog
+	# yazi's z is "plugin fzf"; zuki has it built in as a native dialog
 	# that scans the subtree via ignore::Walk and filters client-side.
 	{ on = "z",         run = "plugin fzf",                  desc = "Jump to a file/directory via fzf" },
-	# yazi's Z is zoxide; built into yzg directly (no plugin needed).
+	# yazi's Z is zoxide; built into zuki directly (no plugin needed).
 	{ on = "Z",         run = "zoxide",                      desc = "Jump to a directory via zoxide" },
 
 	# Linemode

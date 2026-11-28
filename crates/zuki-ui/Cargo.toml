@@ -1,0 +1,23 @@
+[package]
+name = "zuki-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "GTK4/libadwaita user interface for Zuki"
+
+[dependencies]
+gdk4.workspace = true
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+sourceview5.workspace = true
+zuki-config.workspace = true
+zuki-core.workspace = true
+zuki-fs.workspace = true
+zuki-jump.workspace = true
+zuki-preview.workspace = true
+zuki-scheduler.workspace = true
+zuki-search.workspace = true
+zuki-zoxide.workspace = true

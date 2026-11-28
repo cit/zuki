@@ -1,0 +1,9 @@
+[package]
+name = "zuki-zoxide"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "zoxide integration for zuki: query/parsing/auto-add"
+
+[dependencies]

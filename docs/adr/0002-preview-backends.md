@@ -92,7 +92,7 @@ in Flatpak. ffmpeg is not linked.
 
 ## Consequences
 
-- `yzg-preview` gets the ports `PdfRenderer`, `ArchiveReader` and
+- `zuki-preview` gets the ports `PdfRenderer`, `ArchiveReader` and
   `ImageDecoder`; the backends are swappable and individually testable.
 - CI checks the preview budgets (text limit, pixel budget, archive cap)
   as regression tests.

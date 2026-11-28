@@ -6,9 +6,9 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use libadwaita as adw;
 
-use yzg_config::{AppConfig, ConfigPaths, KeyEvent, Keymap, KeymapConfig, TargetOs, parse_key};
-use yzg_core::AppState;
-use yzg_ui::UiOptions;
+use zuki_config::{AppConfig, ConfigPaths, KeyEvent, Keymap, KeymapConfig, TargetOs, parse_key};
+use zuki_core::AppState;
+use zuki_ui::UiOptions;
 
 #[derive(Clone, Debug, Default)]
 struct Options {
@@ -26,7 +26,7 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::SUCCESS;
         }
         Err(error) => {
-            eprintln!("yzg: {error}\n");
+            eprintln!("zuki: {error}\n");
             usage(&argv[0]);
             return glib::ExitCode::FAILURE;
         }
@@ -63,7 +63,7 @@ fn main() -> glib::ExitCode {
         // consistent (otherwise, e.g., "." would have no meaningful parent directory).
         let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
 
-        let window = yzg_ui::build(
+        let window = zuki_ui::build(
             app,
             UiOptions {
                 state: AppState::new(cwd),
@@ -85,12 +85,12 @@ fn load_keymap() -> KeymapConfig {
     match KeymapConfig::load(&paths, TargetOs::current()) {
         Ok(config) => {
             for diagnostic in &config.diagnostics {
-                eprintln!("yzg: {diagnostic}");
+                eprintln!("zuki: {diagnostic}");
             }
             config
         }
         Err(error) => {
-            eprintln!("yzg: cannot load keymap: {error}; using built-in default");
+            eprintln!("zuki: cannot load keymap: {error}; using built-in default");
             let keymap =
                 Keymap::load_default(TargetOs::current()).expect("built-in keymap must parse");
             KeymapConfig {
@@ -107,17 +107,17 @@ fn load_keymap() -> KeymapConfig {
 /// setting from `config.toml` wins over the locale environment.
 fn init_locale() {
     let config = AppConfig::load(&ConfigPaths::discover()).unwrap_or_else(|error| {
-        eprintln!("yzg: cannot load config.toml: {error}; using defaults");
+        eprintln!("zuki: cannot load config.toml: {error}; using defaults");
         AppConfig::default()
     });
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let locale = yzg_core::i18n::resolve_locale(
+    let locale = zuki_core::i18n::resolve_locale(
         config.language.as_deref(),
         env("LC_ALL").as_deref(),
         env("LC_MESSAGES").as_deref(),
         env("LANG").as_deref(),
     );
-    yzg_core::i18n::init(locale);
+    zuki_core::i18n::init(locale);
 }
 
 fn gtk_args(argv: &[String]) -> Vec<String> {
@@ -197,7 +197,7 @@ fn usage(program: &str) {
         concat!(
             "{program} [OPTIONS] [DIRECTORY]\n",
             "\n",
-            "Yazi GTK – native file manager\n",
+            "Zuki – native GTK file manager (yazi workflow)\n",
             "\n",
             "Options:\n",
             "  --path DIR       start directory\n",

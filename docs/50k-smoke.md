@@ -5,7 +5,7 @@ Date: 2026-11-05 · Environment: Xvfb (`DISPLAY=:99`, 1400×900×24), `GDK_BACKE
 ## Fixture
 
 ```
-/tmp/yzg-stress/
+/tmp/zuki-stress/
 ├── 50k/                       50,000 regular files  file_00000.dat .. file_49999.dat
 ├── 5k/                        5,000 mixed entries
 │   ├── subdir_alpha/ subdir_zulu/       (2 directories)
@@ -22,8 +22,8 @@ Fixtures created with `touch` loops + `dd seek=… count=0` (sparse). Creation o
 
 Two levels (levels separated, because a pure app measurement window cannot distinguish the FS part):
 
-1. **FS level:** `crates/yzg-fs/examples/prof.rs` (temporary, removed afterwards) invokes `read_directory_incremental` directly and measures time & order of the final batch. In addition, the `--ui-sim` mode exactly simulates the behavior of the UI handler (`ListStore::remove_all` + `n` appends per batch), but **without a running GTK event loop** – thereby isolating the pure store cost function.
-2. **App level:** `yzg --path … --smoke-ms N` under Xvfb. As a diagnostic point, `eprintln!` at the end of `Controller::on_worker_message` (`done == true`) served. For the evaluation, the process CPU time (`/proc/<pid>/stat`) was also tracked.
+1. **FS level:** `crates/zuki-fs/examples/prof.rs` (temporary, removed afterwards) invokes `read_directory_incremental` directly and measures time & order of the final batch. In addition, the `--ui-sim` mode exactly simulates the behavior of the UI handler (`ListStore::remove_all` + `n` appends per batch), but **without a running GTK event loop** – thereby isolating the pure store cost function.
+2. **App level:** `zuki --path … --smoke-ms N` under Xvfb. As a diagnostic point, `eprintln!` at the end of `Controller::on_worker_message` (`done == true`) served. For the evaluation, the process CPU time (`/proc/<pid>/stat`) was also tracked.
 
 ## Results
 
@@ -42,7 +42,7 @@ Two levels (levels separated, because a pure app measurement window cannot disti
 |---|---|
 | **5k, Release, `--smoke-ms 3000`** | Smoke exit after **13,6 s** wall-clock (of which **2,81 s** alone in `refresh_list` of the final batch). Status line: `5000 entries` ✓, preview + parent column correct, window size under Xvfb `columns=0/0/0` (not mapped), otherwise everything plausible. |
 | **50k, Debug, `--smoke-ms 8000`** | After >120 s no smoke report, no exit (exit 143 via timeout). CPU persistently at 1 core, ~770 MB RSS, 59 threads. |
-| **50k, Release, `--smoke-ms 8000`** | After >200 s **no** `yzg-smoke` report, no app quit (exit 124 via timeout). Status line `"50000 entries"` **not** reached, `apply_event` probably not yet completed or the main loop is stuck in `refresh_list`. |
+| **50k, Release, `--smoke-ms 8000`** | After >200 s **no** `zuki-smoke` report, no app quit (exit 124 via timeout). Status line `"50000 entries"` **not** reached, `apply_event` probably not yet completed or the main loop is stuck in `refresh_list`. |
 
 ## Assessment
 
@@ -60,10 +60,10 @@ Two levels (levels separated, because a pure app measurement window cannot disti
 
 ```sh
 # Fixtures (shell loop, or faster via python3/bash+xargs):
-mkdir -p /tmp/yzg-stress/{50k,5k}
-cd /tmp/yzg-stress/50k && for i in $(seq 0 49999); do : > file_$(printf %05d $i).dat; done
+mkdir -p /tmp/zuki-stress/{50k,5k}
+cd /tmp/zuki-stress/50k && for i in $(seq 0 49999); do : > file_$(printf %05d $i).dat; done
 
 # App smoke under Xvfb:
 Xvfb :99 -screen 0 1400x900x24 &
-DISPLAY=:99 GDK_BACKEND=x11 ./target/release/yzg --path /tmp/yzg-stress/50k --smoke-ms 8000
+DISPLAY=:99 GDK_BACKEND=x11 ./target/release/zuki --path /tmp/zuki-stress/50k --smoke-ms 8000
 ```

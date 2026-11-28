@@ -161,7 +161,7 @@ Covered:
 ## 9. Recommendation
 
 The model from `config.rs` is adopted into the workspace as the
-`yzg-config` crate, augmented by an action registry and configuration
-diagnostics. The keyval mapping moves to the UI layer (`yzg-ui`) so that the
+`zuki-config` crate, augmented by an action registry and configuration
+diagnostics. The keyval mapping moves to the UI layer (`zuki-ui`) so that the
 core stays GTK-free. The fixture is kept as a regression test; with every
 Yazi version jump it is updated and the counts in the test are adjusted.

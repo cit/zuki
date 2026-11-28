@@ -152,7 +152,7 @@ shows that the architecture is not saved by priorities alone.
 
 ## 5. Decisions for the product
 
-1. **Reserved lanes are mandatory.** `yzg-scheduler` gets fixed pools for
+1. **Reserved lanes are mandatory.** `zuki-scheduler` gets fixed pools for
    FileOps, Listing, Preview, Search, Plugin and Process. A single
    Tokio blocking pool or a `spawn_blocking` pool without lane semantics
    does not fulfill the isolation guarantee.

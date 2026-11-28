@@ -1,6 +1,6 @@
 # AGENTS.md — Agent-Relevant Project Conventions
 
-`yzg` (yazi-gtk) is a GTK4/libadwaita file manager as a port of the Rust TUI file manager
+`zuki` is a GTK4/libadwaita file manager as a port of the Rust TUI file manager
 [yazi](https://github.com/sxyazi/yazi). Goal: behavior parity with yazi, but a native
 GNOME look. This document collects the conventions that agents should know before
 making changes.
@@ -12,10 +12,10 @@ cargo build              # dev binary
 cargo test --workspace   # ~362 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
-./target/debug/yzg --path /some/directory
+./target/debug/zuki --path /some/directory
 
 # UI smoke test (xvfb-run; LC_ALL pins the English strings):
-LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes yzg-smoke: … to stderr
+LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes zuki-smoke: … to stderr
 # Screenshot under Xvfb: GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 (amdgpu-GPP blocks the default renderer)
 ```
 
@@ -32,14 +32,14 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 ## Architecture (short table of contents)
 
 - **`src/main.rs`** — CLI parsing, `UiOptions`, keymap loading, app run.
-- **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
-- **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
-- **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
-- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** + **compressed text** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
-- **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously;
+- **`crates/zuki-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
+- **`crates/zuki-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
+- **`crates/zuki-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
+- **`crates/zuki-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** + **compressed text** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
+- **`crates/zuki-search/`** — fd/rg wrappers, callable synchronously;
   streaming stdout with a hit cap (`max`) and a shared
   `&Arc<AtomicBool>` cancel flag (see Invasive Async section).
-- **`crates/yzg-scheduler/`** — async job lanes & cancellation semantics.
+- **`crates/zuki-scheduler/`** — async job lanes & cancellation semantics.
   Since fix/stability: the worker wraps every job in `catch_unwind`
   (a panicking job degrades to `Outcome::Cancelled` + a `Finished`
   event, the worker keeps serving — a panic in a worker thread would
@@ -48,9 +48,9 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
   via the `running: HashMap<JobId, CancelToken>` registry) before
   joining the workers, so app exit is prompt. Jobs observe cancellation
   only via `token.is_cancelled()` between chunks.
-- **`crates/yzg-jump/`** — cwd walk; used by the jump prompt (`z`).
-- **`crates/yzg-zoxide/`** — `zoxide query` wrapper.
-- **`crates/yzg-config/`** — keymap loading (`data/keymap-default.toml`), optional
+- **`crates/zuki-jump/`** — cwd walk; used by the jump prompt (`z`).
+- **`crates/zuki-zoxide/`** — `zoxide query` wrapper.
+- **`crates/zuki-config/`** — keymap loading (`data/keymap-default.toml`), optional
   yazi keymap import (best-effort: a broken import is skipped with an error
   diagnostic, since fix/keymap-config), key parsing, `config.toml` (`AppConfig`).
 
@@ -68,11 +68,11 @@ resets the automatic title. The smoke report's `tab_title=` prints this computed
 
 ## Internationalization (`since feat/i18n`)
 
-All user-visible strings go through `yzg_core::i18n` (Fluent): `t0("y-key")`
+All user-visible strings go through `zuki_core::i18n` (Fluent): `t0("y-key")`
 or `t("y-key", &[("name", Value::str(..)), ("n", Value::num(..))])`. The
-catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
+catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
 
-- **New string = new key in BOTH catalogs.** Tests in `yzg_core::i18n` fail
+- **New string = new key in BOTH catalogs.** Tests in `zuki_core::i18n` fail
   if the key sets or the `$placeholders` of a message differ.
 - **`en` is byte-identical to the historical strings** — unit tests and the
   smoke report assert on them. Tests never call `i18n::init`; without it the
@@ -96,9 +96,9 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
 - **Smoke tests assert English strings:** run them with `LC_ALL=C.UTF-8`
   (a `de` environment or `config.toml` would otherwise change `status=`).
   German check: a temporary `XDG_CONFIG_HOME` with
-  `yazi-gtk/config.toml` → `language = "de"`.
+  `zuki-gtk/config.toml` → `language = "de"`.
 - Not translated on purpose: CLI help, the window title, the
-  `yzg-smoke:` report, and low-level error details passed through as
+  `zuki-smoke:` report, and low-level error details passed through as
   `{ $error }` (OS errors, `fd`/`rg`/`zoxide` diagnostics, keymap parser).
 
 ## UI Conventions
@@ -118,7 +118,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   yank/paste: `copy_tree` so directory drops work, the main loop never
   blocks, skips/errors surface as toast + task record). Kept from the
   parked `fix/drop-in-segv` WIP: an `eprintln!` trace with the
-  `yzg-dbg-drop:` prefix on every drop for the SwayFX drop-in SIGSEGV
+  `zuki-dbg-drop:` prefix on every drop for the SwayFX drop-in SIGSEGV
   investigation (remove once the crash is understood).
 - **Zoxide prompt (`Z`, async since fix/ui-freezes):** `zoxide query
   --list --score` runs on a worker thread (120 ms input debounce, 20 ms
@@ -132,7 +132,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   within ~20 ms. Exit status is tolerated as before (error only with a
   stderr message), cancelled = `Err("zoxide query cancelled")`.
 - **External commands (`spawn`/`shell`):** keymap actions `spawn <cmd>` and
-  `shell [flags] <cmd>` run through the **RAW run string** (`yzg_config::Action.raw`),
+  `shell [flags] <cmd>` run through the **RAW run string** (`zuki_config::Action.raw`),
   because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw
   string (4-argument signature, 9 tests) — `spawn`/`shell` are handled separately in
   `actions_from_binding`. The reducer resolves placeholders (CWD/PWD, SELECTED, CURRENT);
@@ -141,7 +141,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` are filtered; v1: everything
   detached; bare `shell`/`--interactive` → `$` inline prompt
   (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
-- **Key input (`yzg_config::key::from_keyval`):** the single translation
+- **Key input (`zuki_config::key::from_keyval`):** the single translation
   point from GDK keyvals to yazi keys, used by the main `handle_key`.
   Modifier-only keyvals (Shift/Ctrl/Alt/Super/lock/level-shift keys)
   yield `None` and are ignored: on X11 a modifier arrives as a key press
@@ -156,11 +156,11 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   separators and the literal names `.`/`..` are rejected
   (`y-invalid-name`): `.`/`..` resolve OUTSIDE the entry's parent
   directory (a force overwrite would have deleted the target directory).
-  Unit-tested in `yzg_core::state` (since fix/security-review, see
+  Unit-tested in `zuki_core::state` (since fix/security-review, see
   `docs/SECURITY-REVIEW.md` SR-1).
 - **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
   archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
-  via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
+  via `zuki_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
   (Open Table behavior of yazi 26.x). `cx` triggers the same action explicitly;
   `ca` opens the compress name prompt (`PromptKind::Compress`, prefix
   `C`, default = cursor file name **without** extension via
@@ -169,7 +169,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   extension; without extension, `.zip` is appended (`ensure_archive_ext`).
   Pure file compression (`gz`/`xz`/`zst`/`bz2`) only with exactly one file;
   directories are rejected. Extraction per yazi-`tidy`: first into the temp
-  directory `.yzg-extract-<pid>`; a single entry → rename (collision → `-1`, `-2`, …
+  directory `.zuki-extract-<pid>`; a single entry → rename (collision → `-1`, `-2`, …
   with extension); multiple → directory `trim_archive_ext(archivname)`,
   doubly wrapped tar compression (`a.tar.gz` → `a.tar`) recursively (max 8).
   Both run as FileOps tasks (`run_compress`/`run_extract`); reload via
@@ -198,7 +198,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (zip/7z would parse them as options; tar is additionally guarded
   with `--`), and `run_with_stdout` has a 10-minute backstop timeout
   and removes the partially written output on failure.
- - **Archive preview (`yzg-preview/src/archive.rs`, ADR-0002 §5, FR-PRV-006):**
+ - **Archive preview (`zuki-preview/src/archive.rs`, ADR-0002 §5, FR-PRV-006):**
    container archives (zip/tar incl. all compression layers/7z/rar) render an
    **entry list** instead of a hex dump, via the system libarchive with an own
    thin FFI over the stable `archive_read_*` API (`libarchive2` rejected:
@@ -215,7 +215,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
    breaks (the 7z reader runs first). Unit-test fixtures are hand-rolled
    (ustar byte stream, stored-deflate gzip member, stored zip), no external
    tools.
-- **Video preview (`yzg-preview/src/video.rs`, ADR-0002 §6, FR-PRV-007):**
+- **Video preview (`zuki-preview/src/video.rs`, ADR-0002 §6, FR-PRV-007):**
   video containers (mp4/mkv/webm/avi/…, detection by extension in
   `has_video_extension`; **`.ts` deliberately excluded** — TypeScript
   collision; audio extensions out of scope) render the **first frame** as
@@ -273,7 +273,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   in the full app process the GType interface check
   `g_type_is_a(GstPlayBin, GstURIHandler)` returns false even though both
   types are registered, which would break every dynamic interface cast.
- - **Audio preview (`yzg-preview/src/audio.rs`, `since feat/audio-preview`):**
+ - **Audio preview (`zuki-preview/src/audio.rs`, `since feat/audio-preview`):**
    audio containers (mp3/wav/wave/flac/ogg/oga/opus/m4a/m4b/aac/mka —
    detection by extension in `has_audio_extension`; **`.ts` deliberately
    excluded** — TypeScript collision, same rule as video; MIDI stays out
@@ -306,7 +306,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
    `y-preview-audio` (`{ $format } · { $duration } · { $size }`) /
    `y-preview-audio-noduration` (both catalogs). Cap
    `max_audio_bytes` = 16 GiB.
- - **Font preview (`yzg-preview/src/font.rs`, `since feat/font-preview`):**
+ - **Font preview (`zuki-preview/src/font.rs`, `since feat/font-preview`):**
    TrueType/OpenType files (`.ttf`/`.otf`/`.ttc` by extension) render a
    **specimen sheet** instead of a hex dump: family name large, then
    alphabet, digit/symbol and pangram lines, each auto-shrunk to fit the
@@ -359,7 +359,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
    float vertically centered with large empty margins (the font
    specimen was only half-readable); top-left matches the text
    preview's reading direction.
-  - **Compressed text preview (`yzg-preview/src/archive.rs`, `since feat/compressed-text`):**
+  - **Compressed text preview (`zuki-preview/src/archive.rs`, `since feat/compressed-text`):**
     compressed single-file streams (`.gz`, `.zst`/`.zstd`, `.xz`,
     `.bz2`, `.lz4`, `.lzma`, `.z` — extension gate, codec labels
     gzip/zstd/xz/bzip2/lz4/lzma/compress) render the **decompressed
@@ -397,7 +397,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
     helper, header + block + CRC32 table) in both test modules; the
     zstd test soft-skips without the `zstd` CLI (same pattern as
     poppler/GStreamer). 13 tests total (6 `archive.rs`, 7 `lib.rs`).
- - **File info (`i`):** yzg's own (yazi 26.x has no fileinfo feature, only
+ - **File info (`i`):** zuki's own (yazi 26.x has no fileinfo feature, only
   `mediainfo` as an Open action for media). `Effect::FileInfo { paths }` with
   `focused_paths` (Marks > Visual > Cursor, like Compress/Remove): **1 entry**
   → detail dialog (Type, MIME via gio, Mode rwx+octal incl. suid/sgid/sticky,
@@ -411,9 +411,9 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   race guard on the whole path vector (dialog gone/replaced → discarded).
   Pure formatting (`format_mode`, `format_unix_time(_at)` via the `time` crate —
   `format_description!` only knows component names, no %-codes) lives in
-  `yzg_core::fileinfo`.
+  `zuki_core::fileinfo`.
 - **Trash bin (`g t`, `E` — v1):** flat, non-navigable view of the freesktop
-  trash `files` dir (`yzg_fs::trash`: root read from `XDG_DATA_HOME` (absolute
+  trash `files` dir (`zuki_fs::trash`: root read from `XDG_DATA_HOME` (absolute
   only) / `HOME` **at call time** → smoke overrides work via env; the `*_in`
   variants take an explicit root and carry the testable logic).
   `Action::TrashBin` (keymap `plugin trash`) → the UI resolves the path
@@ -449,7 +449,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   action is `jump newest`.
 - **Clipboard copy (`c c`, `c C`, `c d`, `c D`, `c f`, `c n` — since
   feat/copy-clipboard):** yazi `copy <type>` parity. The reducer builds the
-  text **purely** in `yzg_core::clip::clip_text` from `focused_paths`
+  text **purely** in `zuki_core::clip::clip_text` from `focused_paths`
   (Marks > Visual > Cursor) — one line per entry, `\n`-separated, no
   trailing newline. Types: `path` (absolute path), `url` (percent-encoded
   `file://` URL — own encoder, same rule as the video preview),
@@ -483,7 +483,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (GtkSourceView 5, system package `gtksourceview5` — CI installs it;
   the look is unchanged: monospace, non-editable, no wrap).
   `show_preview` resolves `Preview.language` — a **GtkSourceView
-  language id** straight from `yzg-preview::language_for` (extension
+  language id** straight from `zuki-preview::language_for` (extension
   map covering ~60 extensions + special file names like Dockerfile,
   Makefile, CMakeLists.txt, .bashrc, .env — the ids are validated
   against the installed GtkSourceView database, and unit-tested) —
@@ -526,7 +526,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
   from other paths — races on fast tab/navigation changes.
   **No-op skip (`since fix/watch-noop-reload`):** the final batch of a watch-triggered
-  IN-PLACE reload is compared with `state.entries` via `yzg_core::entries_unchanged`
+  IN-PLACE reload is compared with `state.entries` via `zuki_core::entries_unchanged`
   (name/kind/size/mtime/symlink target per position; the `selected` UI flag is NOT
   compared — it is set at store-build time). If identical AND `path == cwd`, the whole
   batch is skipped (no store rebuild, no scroll restore, no preview re-request, no
@@ -537,7 +537,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   rebuilding the identical list. Navigation batches are never skipped (for them `path`
   is the target, not the current cwd); a real content change still rebuilds as before.
 - **Incremental listing + stale-load guard (`since fix/stale-listing`):**
-  `yzg_fs::read_directory_incremental` sends **delta batches** (only the growth
+  `zuki_fs::read_directory_incremental` sends **delta batches** (only the growth
   since the previous batch, every `LISTING_BATCH` = 300 entries) and one final
   fully sorted batch. The send callback returns `false` to stop the read
   (cooperative cancellation, checked between chunks). The UI
@@ -569,7 +569,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   `unsafe { row.set_data(KEY, position) }`, and click/gesture handlers read it via
   `unsafe { row.data::<u32>(KEY) }`. For the active-vs-background page, an additional
   qdata tag store is set on the `gtk::ListView` (PAGE_TAG_KEY "0"/"1").
-- **File type icons (`crates/yzg-ui/src/icons.rs`):** FR-CFG-008 "GTK symbolic" mode, used by
+- **File type icons (`crates/zuki-ui/src/icons.rs`):** FR-CFG-008 "GTK symbolic" mode, used by
   the list and the parent column. The type is guessed from the **file name only** via
   GIO/shared-mime-info (no I/O in `connect_bind`); GIO's `-symbolic` names are kept in order and
   `text-x-generic-symbolic` is appended, so file icons stay monochrome and never show the
@@ -585,7 +585,7 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (the status label gets `hexpand` to push it right). Locale-independent
   (no i18n key — same rule as the window title). Also in the smoke
   report as `version=`.
-- **Smoke report**: `yzg-smoke: cwd=…` at the end of the run on stderr. All keys that
+- **Smoke report**: `zuki-smoke: cwd=…` at the end of the run on stderr. All keys that
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline
   prompts `prompt=` (kind) + `prompt_text=` (content).
@@ -638,7 +638,7 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 - **Cancel flag (`Arc<AtomicBool>`, since fix/stability):** one per query generation,
   held in an `Rc<RefCell<Option<…>>>` slot; a superseding query or the
   dialog's `connect_closed` sets the old flag. Subprocess wrappers
-  (`yzg_search`, `yzg_zoxide`) stream stdout on a side thread polled
+  (`zuki_search`, `zuki_zoxide`) stream stdout on a side thread polled
   with 20 ms timeouts — so the flag is observed even when the child is
   silent — then `child.kill()` + `child.wait()` (no zombies). `max`
   works the same way: the reader stops after `max` hits and kills the
@@ -651,20 +651,20 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 
 ## Performance (since fix/perf-polish)
 
-- **Sorting (`yzg-fs`):** `name_cmp`/`ext_cmp` compare case-insensitively
+- **Sorting (`zuki-fs`):** `name_cmp`/`ext_cmp` compare case-insensitively
   WITHOUT allocating lowercased copies — `cmp_ignore_case` walks both
   lowercased char sequences in lockstep (`char::to_lowercase` is
   allocation-free per char). Sorting compares O(N log N) pairs; two
   `to_lowercase` allocations per pair was the old hot path.
-- **Filter/find (`yzg-core`):** `matches` uses `contains_ignore_case` —
+- **Filter/find (`zuki-core`):** `matches` uses `contains_ignore_case` —
   a sliding lowercase window over the haystack, only the short needle
   is materialized. The filter re-runs for every entry on every
   keystroke, so the old `haystack.to_lowercase()` copy per entry
   added up. Semantics are identical to the old
   `to_lowercase().contains(...)` (char-by-char expansion, incl.
   multi-char folds like `İ` → `i` + U+0307).
-- **Directory preview (`yzg-preview`):** `read_directory_capped`
-  (yzg-fs) reads at most `max_directory_entries` entries (readdir
+- **Directory preview (`zuki-preview`):** `read_directory_capped`
+  (zuki-fs) reads at most `max_directory_entries` entries (readdir
   order, sorted among themselves) instead of stat-ing every entry of a
   100k-entry directory to show the first names. When truncated the
   true total is unknown by design: subtitle switches to
@@ -691,7 +691,7 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 
 - One branch per feature (`feat/<slug>`); merge into `main` **with `--no-ff`** and only after
   explicit user approval. Delete the branch afterwards.
-- Commits with the identity flag: `git -c user.name="yzg-dev" -c user.email="dev@localhost" commit …`
+- Commits with the identity flag: `git -c user.name="zuki-dev" -c user.email="dev@localhost" commit …`
   (the real identity comes later).
 - No `git push`, `git reset --hard`, `git rebase` without an explicit user request.
 - Commit messages in English, format: `type: short summary\n\nBody`.
@@ -699,7 +699,7 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
 ## Tests
 
 Every change WITH unit tests. UI behavior is **always** additionally verified by a smoke test
-on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
-unrelated yzg processes.
+on stderr (the `zuki-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
+unrelated zuki processes.
 
 Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 362).

@@ -1,7 +1,7 @@
-# Yazi GTK – Requirements
+# Zuki – Requirements
 
 **As of:** 2026-11-05  
-**Working title:** Yazi GTK (`yzg`)  
+**Name:** Zuki (repository `zuki-gtk`)  
 **Reference:** Yazi 26.9.1 · [`PLAN.md`](./PLAN.md)  
 **Status:** M1 – first vertical slice implemented; requirements are being checked off incrementally.
 
@@ -194,9 +194,9 @@ compatibility for Ratatui-drawing UI plugins.
 
 | ID | Prio | Ms | Requirement | Acceptance |
 |---|---|---|---|---|
-| FR-CFG-001 | MUST | M1 | Reads `yazi.toml`, `keymap.toml`, `theme.toml`, `vfs.toml` from `$XDG_CONFIG_HOME/yazi-gtk/`; `YAZI_CONFIG_HOME` is respected. | Missing files → defaults without error. |
+| FR-CFG-001 | MUST | M1 | Reads `yazi.toml`, `keymap.toml`, `theme.toml`, `vfs.toml` from `$XDG_CONFIG_HOME/zuki/`; `YAZI_CONFIG_HOME` is respected. | Missing files → defaults without error. |
 | FR-CFG-002 | MUST | M1 | Import assistant for existing `~/.config/yazi/` configs with preview. | Import is optional, idempotent and overrides nothing without asking. |
-| FR-CFG-003 | MUST | M1 | App options in `yazi-gtk.toml` (`[gtk]`, `[window]`, `[cache]`, `[preview]`, `[keys]`). | Yazi files remain unmodified. |
+| FR-CFG-003 | MUST | M1 | App options in `zuki.toml` (`[gtk]`, `[window]`, `[cache]`, `[preview]`, `[keys]`). | Yazi files remain unmodified. |
 | FR-CFG-004 | MUST | M1 | Hot reload for keymap/theme/preview rules; last valid config remains active on errors. | Errors show line/column; app remains operable. |
 | FR-CFG-005 | MUST | M1 | Unknown/TUI-only fields produce warnings, no abort. | Diagnostics dialog collects them. |
 | FR-CFG-006 | MUST | M1 | `theme.toml`/`flavor.toml` are turned into GTK CSS variables; dark/light and system dark mode. | Theme change without restart. |
@@ -245,14 +245,14 @@ compatibility for Ratatui-drawing UI plugins.
 | ID | Prio | Ms | Requirement | Acceptance |
 |---|---|---|---|---|
 | FR-DDS-001 | MUST | M1 | Single instance via GApplication; CLI opens path/tab in the running instance. | Second invocation does not create a second window (except `--new-window`). |
-| FR-DDS-002 | SHOULD | M2 | DDS server in the app process, Unix socket `$XDG_RUNTIME_DIR/yazi-gtk/`, permissions `0600`, versioned handshake. | Foreign users cannot connect. |
+| FR-DDS-002 | SHOULD | M2 | DDS server in the app process, Unix socket `$XDG_RUNTIME_DIR/zuki/`, permissions `0600`, versioned handshake. | Foreign users cannot connect. |
 | FR-DDS-003 | SHOULD | M2 | Publish/subscribe, persistent `@` topics, `yz pub`/`yz pub-to`, `yz emit`/`yz emit-to`. | Messages only reach authorized instances. |
 | FR-DDS-004 | SHOULD | M2 | Built-in events: `cd`, `hover`, `rename`, `bulk-rename`, `@yank`, `move`, `trash`, `delete`, `theme`. | Events are documented and stable. |
 | FR-CLI-001 | MUST | M1 | `yz [PATH]` opens the app; `--cwd-file`, `--chooser-file` are written. | Files contain the expected path. |
 | FR-CLI-002 | SHOULD | M2 | `yz cache clear\|size`, `yz doctor` (versions, backends, config errors). | `doctor` provides a usable diagnostic without a GUI. |
 | FR-CLI-003 | SHOULD | M2 | `--client-id`, `--local-events`, `--remote-events`, `--new-window`, `--debug`. | Options are documented and tested. |
 | FR-SYS-001 | MUST | M1 | `.desktop` file, app icon, AppStream metainfo; opens directories via `inode/directory`. | App appears in the GNOME app grid. |
-| FR-SYS-002 | SHOULD | M2 | Context menu entry "Open in Yazi GTK" in other file managers. | – |
+| FR-SYS-002 | SHOULD | M2 | Context menu entry "Open in Zuki" in other file managers. | – |
 | FR-SYS-003 | COULD | M3 | XDG portal backend for `org.freedesktop.portal.FileChooser`. | – |
 | FR-SYS-004 | SHOULD | M2 | Git integration via the `git` CLI: status markers, stage/unstage, diff preview. | No libgit2 needed; missing Git → feature off. |
 | FR-SYS-005 | COULD | M3 | Desktop notification for long tasks in the background. | – |
@@ -330,7 +330,7 @@ compatibility for Ratatui-drawing UI plugins.
 | NFR-PORT-003 | SHOULD | Arch PKGBUILD and Flatpak manifest in M3; `.deb` optional. | Installable and startable. |
 | NFR-PORT-004 | SHOULD | Reproducible builds; documented build dependencies. | – |
 | NFR-MAINT-001 | MUST | `cargo fmt --check`, `clippy -D warnings`, tests, docs green in CI. | CI. |
-| NFR-MAINT-002 | MUST | Core logic (`yzg-core`) testable without GTK; UI is a projection of the state. | Unit tests without a display. |
+| NFR-MAINT-002 | MUST | Core logic (`zuki-core`) testable without GTK; UI is a projection of the state. | Unit tests without a display. |
 | NFR-MAINT-003 | MUST | Public APIs documented; ADRs for architectural decisions. | `cargo doc` without warnings. |
 | NFR-MAINT-004 | SHOULD | Yazi version pinned; compatibility boundaries documented. | `COMPATIBILITY.md`. |
 
@@ -338,13 +338,13 @@ compatibility for Ratatui-drawing UI plugins.
 
 | ID | Prio | Requirement | Acceptance |
 |---|---|---|---|
-| NFR-I18N-001 | MUST | No hardcoded user-visible strings; Fluent catalogs (`data/i18n/<locale>/yzg.ftl`) embedded at compile time, `en` as reference and fallback. | Catalog tests in `yzg_core::i18n` (both catalogs parse, same keys and placeholders). |
+| NFR-I18N-001 | MUST | No hardcoded user-visible strings; Fluent catalogs (`data/i18n/<locale>/zuki.ftl`) embedded at compile time, `en` as reference and fallback. | Catalog tests in `zuki_core::i18n` (both catalogs parse, same keys and placeholders). |
 | NFR-I18N-002 | MUST | Unicode incl. NFC/NFD, emoji, RTL file names displayed correctly and operated on unmodified. | Fixture tests. |
 | NFR-I18N-003 | SHOULD | Date/size format per locale; sizes binary/decimal configurable. | – |
 
 ---
 
-## 4. Parity Matrix (Yazi → Yazi GTK)
+## 4. Parity Matrix (Yazi → Zuki)
 
 Status: **planned** for all rows; checked mechanically by the Parity Harness
 from M1 onward. "Replacement" = deliberately different, native implementation (P3).
@@ -445,7 +445,7 @@ Requirement-relevant items in particular:
 | # | Question | Decision |
 |---|---|---|
 | 1 | Stack | Rust + gtk4-rs 0.11 + libadwaita |
-| 2 | Name | Working title "Yazi GTK" (`yzg`), trademark check before M3 |
+| 2 | Name | **Zuki** (2026-11-28, ADR-0006) |
 | 3 | Config | Own directory + import from `~/.config/yazi/` |
 | 4 | Plugin parity | Functionally compatible + new declarative GTK UI API |
 | 5 | Platforms | Linux first (Wayland/X11) |

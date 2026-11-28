@@ -1,0 +1,10 @@
+[package]
+name = "zuki-jump"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "fzf-like file search in the cwd subtree (Yazi 'z' equivalent)"
+
+[dependencies]
+ignore.workspace = true
