@@ -680,7 +680,15 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     preview_picture.set_content_fit(gtk::ContentFit::Contain);
     preview_picture.set_can_shrink(true);
     preview_picture.set_hexpand(true);
-    preview_picture.set_vexpand(true);
+    // Anchor the image to the TOP-LEFT instead of centering it in the
+    // (tall) preview pane. The font specimen is a wide, short canvas
+    // (1024×600): with vexpand the pane is much taller than the
+    // scaled canvas, so `Contain` vertically centered it and the
+    // specimen floated in the middle with large empty margins — only
+    // a few letters were recognizable. Top-anchoring matches the text
+    // preview (which reads top-to-bottom from the top-left).
+    preview_picture.set_vexpand(false);
+    preview_picture.set_valign(gtk::Align::Start);
     preview_picture.set_margin_top(6);
     preview_picture.set_margin_bottom(12);
     preview_picture.set_margin_start(12);
