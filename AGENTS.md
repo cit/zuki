@@ -9,7 +9,7 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~320 tests are the gate
+cargo test --workspace   # ~332 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/yzg --path /some/directory
@@ -589,4 +589,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 320).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 332).

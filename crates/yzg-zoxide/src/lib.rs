@@ -81,10 +81,20 @@ pub fn parse_query_output(text: &str) -> Vec<ZoxideEntry> {
 /// Errors are delivered as `Err(String)` — e.g. when zoxide is not
 /// installed or the call fails.
 pub fn query_list(keywords: &[&str], cancel: &Arc<AtomicBool>) -> Result<Vec<ZoxideEntry>, String> {
+    query_list_program(Path::new("zoxide"), keywords, cancel)
+}
+
+/// `query_list` with an explicit zoxide binary — the public wrapper
+/// passes the plain name (PATH lookup), tests pass a fixture script.
+fn query_list_program(
+    program: &Path,
+    keywords: &[&str],
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<ZoxideEntry>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("zoxide query cancelled".to_string());
     }
-    let mut cmd = Command::new("zoxide");
+    let mut cmd = Command::new(program);
     cmd.arg("query").arg("--list").arg("--score");
     for kw in keywords {
         cmd.arg(kw);
@@ -138,10 +148,19 @@ pub fn query_list(keywords: &[&str], cancel: &Arc<AtomicBool>) -> Result<Vec<Zox
     if cancelled {
         return Err("zoxide query cancelled".to_string());
     }
-    // The old call ignored the exit status; keep that tolerance for
-    // status-only edge cases and only report errors with a message.
-    if !status.success() && !stderr.trim().is_empty() {
-        return Err(format!("zoxide query exited {status}: {}", stderr.trim()));
+    // Consistent with the fd/rg wrappers: a non-zero exit is an error
+    // (fd: any non-zero; rg: non-zero except 1 = "no hits"). zoxide
+    // exits 0 on no match and on an empty database (verified on
+    // 0.10.0), so there is no "no hits" code to tolerate here — a
+    // non-zero exit is a real failure (crash, bad DB, …) and must not
+    // surface as a silent "no matches".
+    if !status.success() {
+        let detail = if stderr.trim().is_empty() {
+            String::new()
+        } else {
+            format!(": {}", stderr.trim())
+        };
+        return Err(format!("zoxide query exited {status}{detail}"));
     }
     Ok(parse_query_output(&text))
 }
@@ -226,5 +245,60 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let err = query_list(&[], &cancel).unwrap_err();
         assert!(err.contains("cancelled"), "got: {err}");
+    }
+
+    /// Writes an executable fake-zoxide script (fixture) and returns
+    /// its path. Same temp-dir pattern as the other crates: no
+    /// tempfile dependency.
+    fn write_fixture_zoxide(name: &str, body: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("yzg-zoxide-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mut perm = std::fs::metadata(&path).unwrap().permissions();
+        perm.set_mode(0o755);
+        std::fs::set_permissions(&path, perm).unwrap();
+        path
+    }
+
+    #[test]
+    fn query_list_fixture_success_parses_entries() {
+        let program = write_fixture_zoxide(
+            "fake-zoxide-ok",
+            "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho '3.2 /tmp/fake-b'\n",
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let entries = query_list_program(&program, &["kw"], &cancel).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].score, Some(12.5));
+        assert_eq!(entries[0].path, "/tmp/fake-a");
+        assert_eq!(entries[1].score, Some(3.2));
+        assert_eq!(entries[1].path, "/tmp/fake-b");
+    }
+
+    #[test]
+    fn query_list_fixture_nonzero_exit_is_error() {
+        // zoxide exits 0 on no match and on an empty database (checked
+        // on 0.10.0) — a non-zero exit is a real failure and must not
+        // surface as a silent "no matches".
+        let program = write_fixture_zoxide(
+            "fake-zoxide-fail",
+            "#!/bin/sh\necho '12.5 /tmp/fake-a'\necho 'db corrupt' >&2\nexit 3\n",
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let err = query_list_program(&program, &[], &cancel).unwrap_err();
+        assert!(err.contains("exited"), "got: {err}");
+        assert!(err.contains("db corrupt"), "got: {err}");
+    }
+
+    #[test]
+    fn query_list_fixture_nonzero_exit_without_stderr_is_error() {
+        // The old tolerance (non-zero + empty stderr = Ok) would have
+        // hidden crashes; it is now an error like in the fd/rg wrappers.
+        let program = write_fixture_zoxide("fake-zoxide-crash", "#!/bin/sh\nexit 139\n");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let err = query_list_program(&program, &[], &cancel).unwrap_err();
+        assert!(err.contains("exited"), "got: {err}");
     }
 }

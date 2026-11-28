@@ -557,8 +557,6 @@ y-preview-archive =
 
 y-preview-archive-capped = … weitere Einträge (begrenzt auf { $n})
 
-y-preview-more-entries = … { $n } Einträge mehr
-
 y-preview-binary = Binärdatei · { $size }
 
 y-preview-pdf = PDF · Seite 1 · { $width }×{ $height } · { $size }

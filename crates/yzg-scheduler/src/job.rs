@@ -112,3 +112,44 @@ pub enum Event {
     /// A still-waiting job was removed from the queue. It never runs.
     QueuedCancelled { job: JobId, at: Instant },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn priority_order_matches_plan() {
+        // Lower value = higher priority: User > Listing > Preview >
+        // Search > Preload (PLAN §3.4).
+        assert!(Priority::User < Priority::Listing);
+        assert!(Priority::Listing < Priority::Preview);
+        assert!(Priority::Preview < Priority::Search);
+        assert!(Priority::Search < Priority::Preload);
+        assert_eq!(Priority::User.to_string(), "user");
+        assert_eq!(Priority::Preload.to_string(), "preload");
+    }
+
+    #[test]
+    fn lane_all_matches_repr() {
+        assert_eq!(Lane::ALL.len(), 6);
+        for lane in Lane::ALL {
+            assert_eq!(Lane::ALL[lane.index()], lane);
+        }
+    }
+
+    #[test]
+    fn cancel_token_is_shared_across_clones() {
+        let token = CancelToken::new();
+        let clone = token.clone();
+        assert!(!token.is_cancelled());
+        clone.cancel();
+        assert!(token.is_cancelled());
+        assert!(clone.is_cancelled());
+    }
+
+    #[test]
+    fn outcome_display() {
+        assert_eq!(Outcome::Completed.to_string(), "completed");
+        assert_eq!(Outcome::Cancelled.to_string(), "cancelled");
+    }
+}

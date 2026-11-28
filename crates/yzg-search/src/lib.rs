@@ -86,12 +86,17 @@ pub fn search_files_by_name(
     cmd.current_dir(cwd);
     // --color=never keeps the parsing simple. --follow: symlink expedition.
     // --max-results instead of computing the limit ourselves.
+    // --type l: symlinks show up in the results (fd classifies them as
+    // their own type, not as their target — without it they would be
+    // invisible to the name search).
     cmd.arg("--color=never")
         .arg("--max-results")
         .arg(max.to_string())
         .arg("--absolute-path")
         .arg("--type")
         .arg("f")
+        .arg("--type")
+        .arg("l")
         .arg("--type")
         .arg("d");
     if hidden {
@@ -338,6 +343,26 @@ mod tests {
         let hits = search_files_by_name(dir, "alpha", false, 100, &idle_cancel()).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].path.ends_with("alpha.txt"));
+    }
+
+    #[test]
+    fn fd_includes_symlinks_via_type_l() {
+        // Own dir (not test_env): the shared env asserts exact hit
+        // counts that a symlink would break.
+        let dir = std::env::temp_dir().join(format!("yzg-search-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("alpha.txt"), "hello\n").unwrap();
+        std::os::unix::fs::symlink(dir.join("alpha.txt"), dir.join("alpha-link.txt")).unwrap();
+        let hits = search_files_by_name(&dir, "alpha", false, 100, &idle_cancel()).unwrap();
+        let names: Vec<&str> = hits
+            .iter()
+            .map(|hit| hit.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        // Regular file AND the symlink to it: fd classifies symlinks as
+        // their own type (--type l), the target stays --type f.
+        assert_eq!(names.len(), 2, "hits: {names:?}");
+        assert!(names.contains(&"alpha-link.txt"));
     }
 
     #[test]
