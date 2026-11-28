@@ -15,6 +15,7 @@ use yzg_core::i18n::{Value, t, t0};
 use yzg_fs::{EntryKind, ListingOptions, format_size, read_directory_capped};
 
 mod archive;
+mod audio;
 mod font;
 mod video;
 
@@ -35,6 +36,10 @@ pub struct PreviewLimits {
     /// binary preview. Decoding is streamed, so this is only a size
     /// sanity cap, not a memory bound.
     pub max_video_bytes: u64,
+    /// Audio files larger than this are not probed and fall back to
+    /// the binary preview. Decoding is streamed (only the first 5 s of
+    /// the track), so this is only a size sanity cap.
+    pub max_audio_bytes: u64,
     /// Fonts larger than this are not rendered and fall back to the
     /// binary preview (a giant variable font would slow the parse).
     pub max_font_bytes: u64,
@@ -55,6 +60,7 @@ impl Default for PreviewLimits {
             max_archive_entries: 500,
             max_archive_bytes: 4 * 1024 * 1024 * 1024,
             max_video_bytes: 16 * 1024 * 1024 * 1024,
+            max_audio_bytes: 16 * 1024 * 1024 * 1024,
             max_font_bytes: 32 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_image_dimension: 2560,
@@ -72,6 +78,7 @@ pub enum PreviewMode {
     Binary,
     Image,
     Video,
+    Audio,
     Font,
     Empty,
     Error,
@@ -178,6 +185,14 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
     // otherwise just be an opaque hex dump. Any probe failure (missing
     // decoder, timeout, corrupt file) falls back to the binary preview.
     if let Some(preview) = video::video_preview(path, &title, &metadata, limits) {
+        return preview;
+    }
+    // Audio waveform (GStreamer playbin + appsink, same probe machinery
+    // as video). Must come before the text/binary branch — compressed
+    // audio is binary and would otherwise be a hex dump. Any probe
+    // failure (missing decoder, corrupt file, no audio track) falls
+    // back to the binary preview.
+    if let Some(preview) = audio::audio_preview(path, &title, &metadata, limits, dark) {
         return preview;
     }
     // Font specimen (ttf/otf/ttc): glyph outlines rendered with cairo.
