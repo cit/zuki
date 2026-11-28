@@ -444,6 +444,61 @@ fn binary_preview(
     }
 }
 
+/// Parses the `Pages:` line of `pdfinfo` output (poppler convention:
+/// `key:  value`). Anything missing or unparseable is `None` — the
+/// page count is a subtitle bonus, never a failure condition.
+fn parse_pdfinfo_pages(output: &str) -> Option<u64> {
+    for line in output.lines() {
+        if let Some(rest) = line.trim_start().strip_prefix("Pages:") {
+            return rest.trim().parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+/// Page count via `pdfinfo` (poppler-utils — the same package that
+/// provides pdftoppm). The output is tiny (a few dozen lines), so it is
+/// read after the process exits; a 2 s timeout backstops pathological
+/// PDFs. Returns `None` on any failure (missing tool, error,
+/// unparseable output) — the caller keeps the plain subtitle.
+fn pdf_page_count(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("pdfinfo")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(2);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                break None;
+            }
+        }
+    };
+    if !matches!(status, Some(s) if s.success()) {
+        return None;
+    }
+    let mut stdout = String::new();
+    child.stdout.as_mut()?.read_to_string(&mut stdout).ok()?;
+    parse_pdfinfo_pages(&stdout)
+}
+
 /// Attempts to decode `path` as an image. Returns `None` if the file
 /// is not an image or not within the budget; then the text/binary logic kicks in.
 /// PDF preview: render the first page via `pdftoppm` (the tool that yazi's
@@ -601,17 +656,34 @@ fn pdf_preview(
     let has_alpha = pixbuf.has_alpha();
     let rowstride = pixbuf.rowstride() as usize;
     let pixels = pixbuf.read_pixel_bytes().as_ref().to_vec();
+
+    // Page count for the subtitle (pdfinfo, same poppler package as
+    // pdftoppm). A failure must never break the already-rendered
+    // preview — the plain subtitle is the fallback.
+    let pages = pdf_page_count(path);
+
     Some(Preview {
         mode: PreviewMode::Image,
         title: title.to_string(),
-        subtitle: t(
-            "y-preview-pdf",
-            &[
-                ("width", Value::num(width as i64)),
-                ("height", Value::num(height as i64)),
-                ("size", Value::str(format_size(metadata.len()).to_string())),
-            ],
-        ),
+        subtitle: match pages {
+            Some(pages) => t(
+                "y-preview-pdf-paged",
+                &[
+                    ("pages", Value::num(pages as i64)),
+                    ("width", Value::num(width as i64)),
+                    ("height", Value::num(height as i64)),
+                    ("size", Value::str(format_size(metadata.len()).to_string())),
+                ],
+            ),
+            None => t(
+                "y-preview-pdf",
+                &[
+                    ("width", Value::num(width as i64)),
+                    ("height", Value::num(height as i64)),
+                    ("size", Value::str(format_size(metadata.len()).to_string())),
+                ],
+            ),
+        },
         body: String::new(),
         image: Some(PreviewImage {
             width,
@@ -1137,6 +1209,70 @@ mod tests {
         assert!(!image.pixels.is_empty());
         assert!(preview.subtitle.contains("pdf"));
         assert!(preview.subtitle.contains("page 1"));
+        // pdfinfo ships with pdftoppm (poppler-utils); when present the
+        // subtitle carries the page count — the minimal PDF has 1 page.
+        if std::process::Command::new("pdfinfo")
+            .arg("-v")
+            .output()
+            .is_ok()
+        {
+            assert!(
+                preview.subtitle.contains("page 1 of 1"),
+                "subtitle: {}",
+                preview.subtitle
+            );
+        }
+    }
+
+    #[test]
+    fn pdfinfo_output_parses_pages() {
+        // The stable poppler format, embedded among other lines.
+        let out = "Title:\t\t\tuntitled\nPage size:\t\t595.276 x 841.89 pts (A4)\nPages:\t\t\t120\nProducer:\t\tReportLab\n";
+        assert_eq!(parse_pdfinfo_pages(out), Some(120));
+        // No Pages line (unparseable document).
+        assert_eq!(parse_pdfinfo_pages("Title:\t\t\tnone\n"), None);
+        // Unparseable value.
+        assert_eq!(parse_pdfinfo_pages("Pages:\t\t\tlots\n"), None);
+        // Empty output.
+        assert_eq!(parse_pdfinfo_pages(""), None);
+        // Zero is a parseable value (degenerate document).
+        assert_eq!(parse_pdfinfo_pages("Pages:\t\t\t0\n"), Some(0));
+    }
+
+    #[test]
+    fn previews_pdf_with_page_count_from_fixture() {
+        // Both poppler tools are needed (pdftoppm renders, pdfinfo
+        // counts) — soft-skip when the package is missing.
+        if std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .output()
+            .is_err()
+            || std::process::Command::new("pdfinfo")
+                .arg("-v")
+                .output()
+                .is_err()
+        {
+            eprintln!("poppler-utils missing — skipping PDF page-count test");
+            return;
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../spikes/preview-backend/fixtures/generated/document-120p.pdf");
+        if !path.exists() {
+            eprintln!("fixture missing — skipping PDF page-count test");
+            return;
+        }
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Image,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(
+            preview.subtitle.contains("page 1 of 120"),
+            "subtitle: {}",
+            preview.subtitle
+        );
     }
 
     #[test]
