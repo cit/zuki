@@ -30,7 +30,9 @@ as the carrying-on of yazi's workflow in GTK.
 
 ## Decisions
 
-1. **Project / binary name: `zuki`** (repo: `zuki-gtk`).
+1. **Project / binary / repository name: `zuki`** (no `-gtk`
+   suffix — the name stands on its own; `zuki-gtk` was
+   checked and free on crates.io, but not needed).
 2. Crates: `zuki-core`, `zuki-config`, `zuki-fs`, `zuki-jump`,
    `zuki-preview`, `zuki-scheduler`, `zuki-search`, `zuki-ui`,
    `zuki-zoxide` (workspace prefix `zuki`).

@@ -1,7 +1,7 @@
 # Zuki – Architecture and Implementation Plan
 
 **Status as of:** 2026-11-05  
-**Name:** Zuki (repository `zuki-gtk`)  
+**Name:** Zuki (repository `zuki`)  
 **Reference:** Yazi 26.9.1 (terminal file manager, MIT license)  
 **Status:** M1 – first vertical slice implemented (workspace, core crates, GTK window); rest of M1 in progress.
 
@@ -190,7 +190,7 @@ core logic testable without a display.
 ### 3.2 Workspace structure
 
 ```
-zuki-gtk/
+zuki/
 ├── Cargo.toml                 # Workspace
 ├── crates/
 │   ├── zuki-core/              # state, actions, reducer, keymap model
@@ -326,7 +326,7 @@ File names remain `OsString`; display is lossy, operations never.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  [Tab 1 ×] [Tab 2 ×] [+]     ← → ↑    ~/projects/zuki-gtk     [🔍] [☰]  │
+│  [Tab 1 ×] [Tab 2 ×] [+]     ← → ↑    ~/projects/zuki         [🔍] [☰]  │
 ├───────────────────┬────────────────────────────────┬─────────────────────┤
 │ PARENT DIRECTORY  │ CURRENT                        │ PREVIEW             │
 │  ..               │  📁 src/                       │  <Code / Image /    │
@@ -882,7 +882,7 @@ documented as [ADR-0001](./adr/0001-fundamental-decisions.md).
 | # | Question | Decision | Rationale |
 |---|---|---|---|
 | 1 | **Stack** | Rust + gtk4-rs 0.11 + libadwaita | performance, tokio-based I/O, `mlua` plugin host, good packaging |
-| 2 | **Name** | **Zuki** (2026-11-28, ADR-0006) | yazi lineage via "z"; `zuki` + `zuki-gtk` free on crates.io, GitHub checked |
+| 2 | **Name** | **Zuki** (2026-11-28, ADR-0006) | yazi lineage via "z"; `zuki` free on crates.io, GitHub checked; repo and binary share the name |
 | 3 | **Config** | own `$XDG_CONFIG_HOME/zuki/` + import from `$XDG_CONFIG_HOME/yazi/` | no write conflicts with Yazi; import assistant preserves compatibility |
 | 4 | **Plugin parity** | functional/previewer/preloader plugins largely compatible; UI plugins via new declarative GTK API | large intersection without Ratatui dependency |
 | 5 | **Platforms** | Linux first (Wayland + X11); Windows/macOS after 1.0 | focus on GTK/GNOME integration and testable quality |

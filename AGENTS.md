@@ -96,7 +96,7 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
 - **Smoke tests assert English strings:** run them with `LC_ALL=C.UTF-8`
   (a `de` environment or `config.toml` would otherwise change `status=`).
   German check: a temporary `XDG_CONFIG_HOME` with
-  `zuki-gtk/config.toml` → `language = "de"`.
+  `zuki/config.toml` → `language = "de"`.
 - Not translated on purpose: CLI help, the window title, the
   `zuki-smoke:` report, and low-level error details passed through as
   `{ $error }` (OS errors, `fd`/`rg`/`zoxide` diagnostics, keymap parser).

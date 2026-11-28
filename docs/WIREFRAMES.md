@@ -29,7 +29,7 @@
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ A  Tabs: [zuki-gtk ×] [Downloads ×] [+]           B  Path / Search C  ⋮  │
+│ A  Tabs: [zuki ×] [Downloads ×] [+]               B  Path / Search C  ⋮  │
 ├──────────────────┬──────────────────────────────────┬──────────────────────┤
 │ D  Parent         │ E  Current directory             │ F  Preview           │
 │                   │                                  │                      │
@@ -66,13 +66,13 @@ panel actions.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ [zuki-gtk ×] [Downloads ×] [+]                    ~/Projekte/zuki-gtk  🔍 ⋮ │
+│ [zuki ×] [Downloads ×] [+]                    ~/Projekte/zuki          🔍 ⋮ │
 ├──────────────────┬──────────────────────────────────┬──────────────────────┤
-│ ~/Projekte       │ ~/Projekte/zuki-gtk              │ README.md            │
+│ ~/Projekte       │ ~/Projekte/zuki                  │ README.md            │
 │                  │                                  │ ──────────────────── │
 │  📁 Standard…    │  📁 .github/                     │ # Zuki           │
 │  📁 docs/        │  📁 docs/                        │                      │
-│  📁 zuki-gtk   ▸ │  📁 spikes/                      │ A native GTK4-       │
+│  📁 zuki       ▸ │  📁 spikes/                      │ A native GTK4-       │
 │  📁 zola         │  📄 .gitignore                   │ file manager …       │
 │                  │▸ 📄 Cargo.toml                   │                      │
 │                  │  📄 README.md                    │ ──────────────────── │
@@ -106,7 +106,7 @@ parent path. `H`/`L` still switches logically, the animation is omitted.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ [zuki-gtk ×] [+]                        ~/Projekte/…     🔍 ⋮ │
+│ [zuki ×] [+]                            ~/Projekte/…     🔍 ⋮ │
 ├──────────────────────────────┬───────────────────────────────┤
 │ CURRENT                      │ PREVIEW                       │
 │  📁 .github/                 │  README.md                    │
@@ -176,7 +176,7 @@ and tabs; it does not replace Yazi actions, but makes them discoverable.
 │  ⇥ Open task manager                             Ctrl+Shift+T │
 │  Places                                                      │
 │  ⇥ ~/Downloads                                               │
-│  ⇥ ~/Projekte/zuki-gtk                                       │
+│  ⇥ ~/Projekte/zuki                                           │
 └──────────────────────────────────────────────────────────────┘
 ```
 

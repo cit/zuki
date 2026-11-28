@@ -1,7 +1,7 @@
 # Zuki – Requirements
 
 **As of:** 2026-11-05  
-**Name:** Zuki (repository `zuki-gtk`)  
+**Name:** Zuki (repository `zuki`)  
 **Reference:** Yazi 26.9.1 · [`PLAN.md`](./PLAN.md)  
 **Status:** M1 – first vertical slice implemented; requirements are being checked off incrementally.
 
