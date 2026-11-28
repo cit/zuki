@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates ``test-font.ttf`` — the minimal TrueType font used by the
-font-preview unit tests in ``crates/yzg-preview``.
+font-preview unit tests in ``crates/zuki-preview``.
 
 The glyph shapes are deliberately crude (filled rectangles); the tests
 only need a parseable font with a name table, advances and ink. Family

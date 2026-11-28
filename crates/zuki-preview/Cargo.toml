@@ -1,0 +1,19 @@
+[package]
+name = "zuki-preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Preview providers for text, JSON, directories and binary files"
+
+[dependencies]
+cairo-rs.workspace = true
+gdk-pixbuf.workspace = true
+glib.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ttf-parser.workspace = true
+zuki-core.workspace = true
+zuki-fs.workspace = true

@@ -1300,106 +1300,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yzg"
-version = "0.1.1"
-dependencies = [
- "gio",
- "glib",
- "gtk4",
- "libadwaita",
- "yzg-config",
- "yzg-core",
- "yzg-ui",
- "yzg-zoxide",
-]
-
-[[package]]
-name = "yzg-config"
-version = "0.1.1"
-dependencies = [
- "bitflags",
- "serde",
- "thiserror",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "yzg-core"
-version = "0.1.1"
-dependencies = [
- "fluent-bundle",
- "fluent-syntax",
- "time",
- "unic-langid",
- "yzg-config",
-]
-
-[[package]]
-name = "yzg-fs"
-version = "0.1.1"
-dependencies = [
- "yzg-core",
-]
-
-[[package]]
-name = "yzg-jump"
-version = "0.1.1"
-dependencies = [
- "ignore",
-]
-
-[[package]]
-name = "yzg-preview"
-version = "0.1.1"
-dependencies = [
- "cairo-rs",
- "gdk-pixbuf",
- "glib",
- "gstreamer",
- "gstreamer-app",
- "serde_json",
- "thiserror",
- "ttf-parser",
- "yzg-core",
- "yzg-fs",
-]
-
-[[package]]
-name = "yzg-scheduler"
-version = "0.1.1"
-
-[[package]]
-name = "yzg-search"
-version = "0.1.1"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "yzg-ui"
-version = "0.1.1"
-dependencies = [
- "gdk4",
- "gio",
- "glib",
- "gtk4",
- "libadwaita",
- "sourceview5",
- "yzg-config",
- "yzg-core",
- "yzg-fs",
- "yzg-jump",
- "yzg-preview",
- "yzg-scheduler",
- "yzg-search",
- "yzg-zoxide",
-]
-
-[[package]]
-name = "yzg-zoxide"
-version = "0.1.1"
-
-[[package]]
 name = "zerofrom"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1420,3 +1320,103 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zuki"
+version = "0.1.1"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "zuki-config",
+ "zuki-core",
+ "zuki-ui",
+ "zuki-zoxide",
+]
+
+[[package]]
+name = "zuki-config"
+version = "0.1.1"
+dependencies = [
+ "bitflags",
+ "serde",
+ "thiserror",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "zuki-core"
+version = "0.1.1"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "time",
+ "unic-langid",
+ "zuki-config",
+]
+
+[[package]]
+name = "zuki-fs"
+version = "0.1.1"
+dependencies = [
+ "zuki-core",
+]
+
+[[package]]
+name = "zuki-jump"
+version = "0.1.1"
+dependencies = [
+ "ignore",
+]
+
+[[package]]
+name = "zuki-preview"
+version = "0.1.1"
+dependencies = [
+ "cairo-rs",
+ "gdk-pixbuf",
+ "glib",
+ "gstreamer",
+ "gstreamer-app",
+ "serde_json",
+ "thiserror",
+ "ttf-parser",
+ "zuki-core",
+ "zuki-fs",
+]
+
+[[package]]
+name = "zuki-scheduler"
+version = "0.1.1"
+
+[[package]]
+name = "zuki-search"
+version = "0.1.1"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "zuki-ui"
+version = "0.1.1"
+dependencies = [
+ "gdk4",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "sourceview5",
+ "zuki-config",
+ "zuki-core",
+ "zuki-fs",
+ "zuki-jump",
+ "zuki-preview",
+ "zuki-scheduler",
+ "zuki-search",
+ "zuki-zoxide",
+]
+
+[[package]]
+name = "zuki-zoxide"
+version = "0.1.1"

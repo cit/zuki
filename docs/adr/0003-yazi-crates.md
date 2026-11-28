@@ -36,7 +36,7 @@ Further points:
 
 ## Decision
 
-`yzg` implements **its own ports** (`yzg-fs`, `yzg-vfs`, `yzg-dds`) and
+`zuki` implements **its own ports** (`zuki-fs`, `zuki-vfs`, `zuki-dds`) and
 adopts from yazi only:
 
 1. **Data and formats:** default keymap, theme, icon/opener/VFS rules,

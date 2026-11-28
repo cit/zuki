@@ -1,7 +1,7 @@
-# Yazi GTK – Architecture and Implementation Plan
+# Zuki – Architecture and Implementation Plan
 
 **Status as of:** 2026-11-05  
-**Working title:** Yazi GTK (`yzg`)  
+**Name:** Zuki (repository `zuki`)  
 **Reference:** Yazi 26.9.1 (terminal file manager, MIT license)  
 **Status:** M1 – first vertical slice implemented (workspace, core crates, GTK window); rest of M1 in progress.
 
@@ -150,7 +150,7 @@ is not realistic. So parity is defined in a measurable way:
 - `yazi-shared` (event/URL types)
 
 If these crates can be cleanly used as libraries, they can be placed behind
-our ports (`yzg-fs`, `yzg-vfs`, `yzg-dds`). The
+our ports (`zuki-fs`, `zuki-vfs`, `zuki-dds`). The
 public surface of our API remains independent of that.
 
 **Safe to adopt (MIT):**
@@ -167,43 +167,43 @@ public surface of our API remains independent of that.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ yzg-ui (GTK4/libadwaita)                                     │
+│ zuki-ui (GTK4/libadwaita)                                     │
 │ Widgets, ViewModels, Keymap-Controller, Dialogs, CSS         │
 ├──────────────────────────────────────────────────────────────┤
-│ yzg-core (pure Rust, no GTK)                                 │
+│ zuki-core (pure Rust, no GTK)                                 │
 │ AppState, Actions, Reducer, Tabs, Selection, Yank, History   │
 │ Sort/Filter/Find/Search-State, Task-View, Keymap model       │
 ├──────────────────────────────────────────────────────────────┤
 │ Services                                                     │
-│ yzg-scheduler · yzg-preview · yzg-search · yzg-plugin        │
-│ yzg-config · yzg-dds                                         │
+│ zuki-scheduler · zuki-preview · zuki-search · zuki-plugin        │
+│ zuki-config · zuki-dds                                         │
 ├──────────────────────────────────────────────────────────────┤
 │ Infrastructure                                               │
-│ yzg-fs · yzg-vfs · GIO/GVfs · SFTP · OS-Integration          │
+│ zuki-fs · zuki-vfs · GIO/GVfs · SFTP · OS-Integration          │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Rule:** `yzg-core` and all service crates know nothing about GTK. The UI is a
+**Rule:** `zuki-core` and all service crates know nothing about GTK. The UI is a
 projection of the state and exclusively sends `Action`s. This makes the
 core logic testable without a display.
 
 ### 3.2 Workspace structure
 
 ```
-yazi-gtk/
+zuki/
 ├── Cargo.toml                 # Workspace
 ├── crates/
-│   ├── yzg-core/              # state, actions, reducer, keymap model
-│   ├── yzg-fs/                # filesystem, metadata, MIME, trash, watcher
-│   ├── yzg-vfs/               # VFS trait, Local, GIO, SFTP, rclone
-│   ├── yzg-config/            # yazi.toml/keymap/theme/vfs + app config
-│   ├── yzg-scheduler/         # tasks, priorities, workers, progress
-│   ├── yzg-preview/           # provider registry, cache, preloader
-│   ├── yzg-search/            # fd/rg/rga + internal walker
-│   ├── yzg-plugin/            # Lua host, API, package manager
-│   ├── yzg-dds/               # Pub/Sub, IPC, persistence
-│   ├── yzg-cli/               # `yz` command line
-│   └── yzg-ui/                # GTK widgets and view models
+│   ├── zuki-core/              # state, actions, reducer, keymap model
+│   ├── zuki-fs/                # filesystem, metadata, MIME, trash, watcher
+│   ├── zuki-vfs/               # VFS trait, Local, GIO, SFTP, rclone
+│   ├── zuki-config/            # yazi.toml/keymap/theme/vfs + app config
+│   ├── zuki-scheduler/         # tasks, priorities, workers, progress
+│   ├── zuki-preview/           # provider registry, cache, preloader
+│   ├── zuki-search/            # fd/rg/rga + internal walker
+│   ├── zuki-plugin/            # Lua host, API, package manager
+│   ├── zuki-dds/               # Pub/Sub, IPC, persistence
+│   ├── zuki-cli/               # `yz` command line
+│   └── zuki-ui/                # GTK widgets and view models
 ├── src/main.rs                # GApplication, wiring
 ├── data/                      # .desktop, icons, metainfo, CSS, GSchema
 ├── docs/                      # PLAN.md, REQUIREMENTS.md, ADRs
@@ -222,7 +222,7 @@ makes the reducer deterministically testable.
 GTK input (Key/Click/DnD)
         │
         ▼
-   Action (yzg-core)
+   Action (zuki-core)
         │
         ▼
   Reducer / AppController  ──►  AppState (main thread, cheap)
@@ -326,7 +326,7 @@ File names remain `OsString`; display is lossy, operations never.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  [Tab 1 ×] [Tab 2 ×] [+]     ← → ↑    ~/projects/yazi-gtk     [🔍] [☰]  │
+│  [Tab 1 ×] [Tab 2 ×] [+]     ← → ↑    ~/projects/zuki         [🔍] [☰]  │
 ├───────────────────┬────────────────────────────────┬─────────────────────┤
 │ PARENT DIRECTORY  │ CURRENT                        │ PREVIEW             │
 │  ..               │  📁 src/                       │  <Code / Image /    │
@@ -428,7 +428,7 @@ GTK widget in the preview stack; cancel discards stale results
 
 - Hard limits for file size, pixels, archive entries and time; configurable.
 - Preload of the next/previous N files, low priority, cancelable.
-- Persistent thumbnail cache under `$XDG_CACHE_HOME/yazi-gtk/`, LRU with
+- Persistent thumbnail cache under `$XDG_CACHE_HOME/zuki/`, LRU with
   quota (default 1 GB), `yz cache clear`.
 - Cache key: URL + mtime + size + relevant config.
 - Images are downscaled to widget size and device scale; filters
@@ -462,11 +462,11 @@ GTK widget in the preview stack; cancel discards stale results
 
 **Config directory**
 
-- Primary: `$XDG_CONFIG_HOME/yazi-gtk/`
+- Primary: `$XDG_CONFIG_HOME/zuki/`
 - Compatibility mode: additionally reads `yazi.toml`, `keymap.toml`,
   `theme.toml`, `vfs.toml` and `init.lua` from `$XDG_CONFIG_HOME/yazi/`.
 - `YAZI_CONFIG_HOME` is respected.
-- App-specific options live in `yazi-gtk.toml` (e.g. `[gtk]`,
+- App-specific options live in `zuki.toml` (e.g. `[gtk]`,
   `[window]`, `[cache]`) so that the Yazi configs remain unmodified.
 - On first start: import assistant with a preview of the adopted
   keybindings/opening rules.
@@ -551,7 +551,7 @@ Yazi-compatible; enable UI plugins via a new, declarative GTK API.
 - GApplication with a unique ID; CLI invocations open a path/tab in the
   running instance (single-instance), optionally a new window.
 - DDS server in the app process (no separate daemon), Unix socket under
-  `$XDG_RUNTIME_DIR/yazi-gtk/`, permissions `0600`.
+  `$XDG_RUNTIME_DIR/zuki/`, permissions `0600`.
 - Messages: JSON, versioned handshake, publish/subscribe,
   persistent `@` topics.
 - Built-in events: `cd`, `hover`, `rename`, `bulk-rename`, `@yank`, `move`,
@@ -576,7 +576,7 @@ Yazi-compatible; enable UI plugins via a new, declarative GTK API.
   `inode/directory` (optionally as default file manager).
 - "Open with" dialog via GAppInfo + Yazi opener rules; "Always open with"
   writes a user rule.
-- Context menu in other apps' file managers: "Open in Yazi GTK".
+- Context menu in other apps' file managers: "Open in Zuki".
 - Long-term: XDG desktop portal backend for `org.freedesktop.portal.FileChooser`
   (COULD, M3). Short-term: `--chooser-file` mode.
 - Git integration (SHOULD, M2/M3): status markers, stage/unstage, diff preview
@@ -633,7 +633,7 @@ Yazi-compatible; enable UI plugins via a new, declarative GTK API.
 - ~~Decision: reuse Yazi crates or clean-room.~~
   **decided:** clean-room ports, see [ADR-0003](./adr/0003-yazi-crates.md)
 - ~~Decision: name, license, minimum GTK versions, config path.~~
-  **decided** (ADR-0001); working title `yzg`, trademark check before M3 open.
+  **decided** (ADR-0001); working title `zuki`, trademark check before M3 open.
 - **Exit:** spike report with measurements, updated plan, clickable
   prototype (optional).
 
@@ -657,8 +657,8 @@ Yazi-compatible; enable UI plugins via a new, declarative GTK API.
 
 **Progress (2026-11-05):** First vertical slice in place.
 
-- Cargo workspace with `yzg-config`, `yzg-scheduler`, `yzg-core`, `yzg-fs`,
-  `yzg-preview`, `yzg-ui` and root binary `yzg`; Edition 2024, MSRV 1.92.
+- Cargo workspace with `zuki-config`, `zuki-scheduler`, `zuki-core`, `zuki-fs`,
+  `zuki-preview`, `zuki-ui` and root binary `zuki`; Edition 2024, MSRV 1.92.
 - Keymap parser from the spike ported (17 tests), including the embedded
   Yazi default keymap and import from `~/.config/yazi/keymap.toml`.
 - Scheduler with six lanes, priorities, FIFO and cooperative cancellation
@@ -709,7 +709,7 @@ Yazi-compatible; enable UI plugins via a new, declarative GTK API.
   committed to the persistent set via `CommitVisual`. `Esc` runs the
   cascade visual exit → selection clear → filter clear. Ops (`y`, `d`,
   `D`, `r`) use `focused_paths()`: persistent > visual > cursor. The UI
-  highlights selected rows with `.yzg-selected` (accent background,
+  highlights selected rows with `.zuki-selected` (accent background,
   3 px accent border, bolder font) and additionally prefixes "●" in the
   name; the status line shows `[SELECTED n]`. Reload/directory change
   clears the selection, filter change does not. 8 unit tests cover
@@ -882,8 +882,8 @@ documented as [ADR-0001](./adr/0001-fundamental-decisions.md).
 | # | Question | Decision | Rationale |
 |---|---|---|---|
 | 1 | **Stack** | Rust + gtk4-rs 0.11 + libadwaita | performance, tokio-based I/O, `mlua` plugin host, good packaging |
-| 2 | **Name** | working title "Yazi GTK" (`yzg`); trademark check before M3 | recognizability; renaming remains possible until 1.0 |
-| 3 | **Config** | own `$XDG_CONFIG_HOME/yazi-gtk/` + import from `$XDG_CONFIG_HOME/yazi/` | no write conflicts with Yazi; import assistant preserves compatibility |
+| 2 | **Name** | **Zuki** (2026-11-28, ADR-0006) | yazi lineage via "z"; `zuki` free on crates.io, GitHub checked; repo and binary share the name |
+| 3 | **Config** | own `$XDG_CONFIG_HOME/zuki/` + import from `$XDG_CONFIG_HOME/yazi/` | no write conflicts with Yazi; import assistant preserves compatibility |
 | 4 | **Plugin parity** | functional/previewer/preloader plugins largely compatible; UI plugins via new declarative GTK API | large intersection without Ratatui dependency |
 | 5 | **Platforms** | Linux first (Wayland + X11); Windows/macOS after 1.0 | focus on GTK/GNOME integration and testable quality |
 | 6 | **Yazi crates** | M0 spike examines `yazi-fs`, `yazi-vfs`, `yazi-dds` behind own ports | reuse possible without coupling to TUI internals |

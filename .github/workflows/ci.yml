@@ -73,7 +73,7 @@ jobs:
           xvfb-run -a env GDK_BACKEND=x11 \
             cargo run -- --path "$PWD/smoke-data" --smoke-keys 'j,j,y' --smoke-ms 1600 \
             2>&1 | tee smoke.log
-          grep -q 'yzg-smoke:' smoke.log
+          grep -q 'zuki-smoke:' smoke.log
           grep -q 'status="Yanked 1 item"' smoke.log
           grep -q 'columns=' smoke.log
           grep -q 'parent_cursor=smoke-data' smoke.log

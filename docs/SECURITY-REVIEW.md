@@ -1,4 +1,4 @@
-# Security Review — yzg (yazi-gtk)
+# Security Review — zuki
 
 Date: 2026-11-28 · Basis: `main` @ `94315e2` · Scope: v1 codebase
 Method: code review of all untrusted-input paths + **empirical extraction tests**
@@ -9,7 +9,7 @@ Mapped against `REQUIREMENTS.md` §3.3 (SEC-001…SEC-008) and `PLAN.md` §5.1
 
 ## Threat model
 
-yzg is a local, single-user file manager without network access in v1.
+zuki is a local, single-user file manager without network access in v1.
 Untrusted inputs:
 
 1. **Untrusted archive content** (zip slip, symlink escape, bombs).
@@ -28,7 +28,7 @@ inline `;` shell prompt (explicit user typing).
 - The only `sh -c` in the codebase executes **user keymap commands**
   (`spawn`/`shell`, yazi parity). Filesystem values reaching that shell are
   environment variables: `SELECTED`/`CURRENT` are POSIX single-quote escaped
-  (`yzg_ui::window::shell_quote`, `'` → `'\''`), `PWD`/`CWD` are env values
+  (`zuki_ui::window::shell_quote`, `'` → `'\''`), `PWD`/`CWD` are env values
   (never shell-interpreted).
 - Every other subprocess — `fd`, `rg`, `tar`, `unzip`, `7z`, `gzip`/`xz`/
   `zstd`/`bzip2`, `pdftoppm`, `pdfinfo`, `zoxide` — is spawned with separate
@@ -38,13 +38,13 @@ inline `;` shell prompt (explicit user typing).
 
 ### Archive extraction (SEC-002) — OK, one residual (SR-4)
 
-- **Pre-extraction entry validation** (`yzg_fs::archive::validate_entries`):
+- **Pre-extraction entry validation** (`zuki_fs::archive::validate_entries`):
   every entry name is checked for `..` components before any write —
   zip via `unzip -Z1`, 7z/rar via parsed `7z l -slt` (`Path = ` lines),
   tar wrappers via `tar -tf`. Leading slashes are tolerated (the tools
   strip them); a single `..` component rejects the whole archive.
 - Extraction target is an **exclusively created, 0700 temp dir**
-  (`.yzg-extract-<pid>`, atomic `create_dir`); all created temp dirs are
+  (`.zuki-extract-<pid>`, atomic `create_dir`); all created temp dirs are
   cleaned up on failure.
 - **Symlink escape, empirically verified 2026-11-28** (this machine):
   payload = symlink member `evil → <victim dir>` + member `evil/pwned.txt`.
@@ -112,7 +112,7 @@ inline `;` shell prompt (explicit user typing).
 | SEC-001 shell injection | **met** (see above) |
 | SEC-002 zip slip / symlink escape | **met** for tar + UnZip (empirical); 7z extraction-side = SR-4 residual |
 | SEC-003 quoting-safe expansion | **met** (single-quote env contract, yazi parity) |
-| SEC-004 DDS socket | **n/a** in v1 — yzg has no IPC/sockets |
+| SEC-004 DDS socket | **n/a** in v1 — zuki has no IPC/sockets |
 | SEC-005 secrets in logs | **met** — log surface is `eprintln!` diagnostics (keymap parse errors, tool stderr with file names, smoke report); no secrets exist in v1 (no network, no credentials) |
 | SEC-006 parsers with limits/timeouts/isolation | **met** (caps, deadlines, worker isolation, catch_unwind) |
 | SEC-007 plugin privileges | n/a in v1 (no plugin system yet; M3 item) |
@@ -126,7 +126,7 @@ inline `;` shell prompt (explicit user typing).
 | SR-2 | low | Container extraction has no size cap, no timeout, and cancellation is only observed between entries (the tool call blocks) — a huge/corrupt archive keeps the task running until the tool exits (self-DoS, explicit user action) | accepted for v1; candidate for a cap in a later pass |
 | SR-3 | info | TOCTOU: the archive file could be swapped between `validate_entries` and the tool run | accepted (a local attacker with write access to the file is a higher threat class than the archive content) |
 | SR-4 | info | 7z: extracting *foreign* archives that contain symlink members is untested locally (the local 7-Zip 26.06 follows links on add, so the payload cannot be produced here) | residual; 7-Zip is on a current release with upstream symlink protections — re-test if the tool changes |
-| SR-5 | info | A malicious local app can drop a URI list onto yzg; GDK decodes it and yzg would **copy** that file into the cwd | accepted (copy only, local threat class) |
+| SR-5 | info | A malicious local app can drop a URI list onto zuki; GDK decodes it and zuki would **copy** that file into the cwd | accepted (copy only, local threat class) |
 | SR-6 | info | GStreamer C plugins processing malicious media | accepted (caps + deadlines; inherent to the backend choice) |
 | SR-7 | info | `cargo audit` run: 0 vulnerabilities; `ttf-parser` unmaintained warning (no fixed upgrade — accepted); `cargo deny` + CI wiring outstanding | **done** for audit; CI wiring open |
 

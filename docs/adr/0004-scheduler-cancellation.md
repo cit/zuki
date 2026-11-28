@@ -27,7 +27,7 @@ Key findings:
 
 ### 1. Fixed lanes instead of a shared blocking pool
 
-`yzg-scheduler` runs separate pools with their own threads:
+`zuki-scheduler` runs separate pools with their own threads:
 
 | Lane | Default workers | Contents |
 |---|---:|---|
@@ -100,7 +100,7 @@ the next pop costs milliseconds to seconds.
 
 ## Consequences
 
-- `yzg-scheduler` becomes its own crate with lane configuration,
+- `zuki-scheduler` becomes its own crate with lane configuration,
   `JobHandle`, `CancelToken` and an event stream to the main context.
 - The UI layer knows no threads: it sends jobs and receives finished
   snapshots via `glib::MainContext::spawn_local`.

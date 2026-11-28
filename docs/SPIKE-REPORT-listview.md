@@ -118,7 +118,7 @@ The spike code has been removed from the repository; the commands below
 apply to the version preserved in the git history.
 
 ```bash
-cd yazi-gtk/spikes/listview-perf
+cd zuki/spikes/listview-perf
 cargo build --release
 
 # Wayland (echte Session)

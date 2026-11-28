@@ -29,7 +29,7 @@
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ A  Tabs: [yazi-gtk ×] [Downloads ×] [+]           B  Path / Search C  ⋮  │
+│ A  Tabs: [zuki ×] [Downloads ×] [+]               B  Path / Search C  ⋮  │
 ├──────────────────┬──────────────────────────────────┬──────────────────────┤
 │ D  Parent         │ E  Current directory             │ F  Preview           │
 │                   │                                  │                      │
@@ -66,13 +66,13 @@ panel actions.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ [yazi-gtk ×] [Downloads ×] [+]                    ~/Projekte/yazi-gtk  🔍 ⋮ │
+│ [zuki ×] [Downloads ×] [+]                    ~/Projekte/zuki          🔍 ⋮ │
 ├──────────────────┬──────────────────────────────────┬──────────────────────┤
-│ ~/Projekte       │ ~/Projekte/yazi-gtk              │ README.md            │
+│ ~/Projekte       │ ~/Projekte/zuki                  │ README.md            │
 │                  │                                  │ ──────────────────── │
-│  📁 Standard…    │  📁 .github/                     │ # Yazi GTK           │
+│  📁 Standard…    │  📁 .github/                     │ # Zuki           │
 │  📁 docs/        │  📁 docs/                        │                      │
-│  📁 yazi-gtk   ▸ │  📁 spikes/                      │ A native GTK4-       │
+│  📁 zuki       ▸ │  📁 spikes/                      │ A native GTK4-       │
 │  📁 zola         │  📄 .gitignore                   │ file manager …       │
 │                  │▸ 📄 Cargo.toml                   │                      │
 │                  │  📄 README.md                    │ ──────────────────── │
@@ -106,11 +106,11 @@ parent path. `H`/`L` still switches logically, the animation is omitted.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ [yazi-gtk ×] [+]                        ~/Projekte/…     🔍 ⋮ │
+│ [zuki ×] [+]                            ~/Projekte/…     🔍 ⋮ │
 ├──────────────────────────────┬───────────────────────────────┤
 │ CURRENT                      │ PREVIEW                       │
 │  📁 .github/                 │  README.md                    │
-│  📁 docs/                    │  # Yazi GTK                   │
+│  📁 docs/                    │  # Zuki                   │
 │▸ 📁 spikes/                  │  A native GTK4-…              │
 │  📄 Cargo.toml               │                               │
 ├──────────────────────────────┴───────────────────────────────┤
@@ -176,7 +176,7 @@ and tabs; it does not replace Yazi actions, but makes them discoverable.
 │  ⇥ Open task manager                             Ctrl+Shift+T │
 │  Places                                                      │
 │  ⇥ ~/Downloads                                               │
-│  ⇥ ~/Projekte/yazi-gtk                                       │
+│  ⇥ ~/Projekte/zuki                                           │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -475,7 +475,7 @@ The order is context-dependent and is shown in the status line as a hint
 
 ### Keyboard Additions to the Yazi Keymap
 
-Only where Yazi has no equivalent; all are overridable in `yazi-gtk.toml`
+Only where Yazi has no equivalent; all are overridable in `zuki.toml`
 and do not collide with the Yazi defaults (`<C-f>`, `<C-b>`, `<C-u>`,
 `<C-d>`, `<C-a>`, `<C-r>`, `<C-s>`, `<C-c>`, `<C-z>` are occupied):
 
