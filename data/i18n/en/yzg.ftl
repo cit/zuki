@@ -568,6 +568,10 @@ y-preview-video = { $format } · { $duration } · { $width }×{ $height } · { $
 
 y-preview-video-noduration = { $format } · { $width }×{ $height } · { $size }
 
+y-preview-audio = { $format } · { $duration } · { $size }
+
+y-preview-audio-noduration = { $format } · { $size }
+
 y-preview-font = font · { $family } · { $size }
 
 # ---------------------------------------------------------------------------

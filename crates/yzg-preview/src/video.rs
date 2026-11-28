@@ -111,8 +111,8 @@ pub fn format_duration(seconds: u64) -> String {
 }
 
 /// Builds a `file://` URI with percent-encoding for non-ASCII and
-/// special characters.
-fn file_uri(path: &Path) -> Option<String> {
+/// special characters. `pub(crate)` — the audio probe shares it.
+pub(crate) fn file_uri(path: &Path) -> Option<String> {
     let path = path.to_str()?;
     let mut uri = String::with_capacity(path.len() + 8);
     uri.push_str("file://");

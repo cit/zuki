@@ -25,8 +25,9 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - `rg` (search via `S`)
 - `pdftoppm` (PDF preview; yazi uses the same via `pdf.lua`)
 - `libarchive` (archive preview; header-only entry listing)
-- `gstreamer` (video preview: first frame + duration; plugins
-  `gst-plugins-base/good/bad` provide playbin, isomp4, openh264)
+- `gstreamer` (video preview: first frame + duration; audio preview:
+  waveform + duration; plugins `gst-plugins-base/good/bad` provide
+  playbin, isomp4, openh264)
 
 ## Architecture (short table of contents)
 
@@ -34,7 +35,7 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
-- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
+- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
 - **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously;
   streaming stdout with a hit cap (`max`) and a shared
   `&Arc<AtomicBool>` cancel flag (see Invasive Async section).
@@ -261,6 +262,39 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   in the full app process the GType interface check
   `g_type_is_a(GstPlayBin, GstURIHandler)` returns false even though both
   types are registered, which would break every dynamic interface cast.
+ - **Audio preview (`yzg-preview/src/audio.rs`, `since feat/audio-preview`):**
+   audio containers (mp3/wav/wave/flac/ogg/oga/opus/m4a/m4b/aac/mka —
+   detection by extension in `has_audio_extension`; **`.ts` deliberately
+   excluded** — TypeScript collision, same rule as video; MIDI stays out
+   — it carries no samples) render a **waveform** image plus duration in
+   the subtitle instead of a hex dump. Same GStreamer machinery as the
+   video probe: `playbin` with the `audio-sink` property set to an
+   `appsink` whose caps force `audio/x-raw,format=S16LE,channels=(int)1,
+   rate=(int)[1,192000]` (playbin's converter resamples/converts;
+   little-endian makes the sample read endianness-independent), worker
+   thread with its own `glib::MainContext` + deadline source + bus watch
+   (Error/EOS quit). Only the **first 5 s of stream time** are captured
+   (`WAVE_WINDOW_MS`, `sync(false)` → faster than real time). The peak
+   buckets are **pre-sized to the full window BEFORE playback starts**:
+   a short file is decoded during the 500 ms state-transition wait, and
+   the streaming-thread callback must never see an empty vec — samples
+   arriving before a later resize are dropped (flat-line race found via
+   screenshot review). Inside a buffer the time must **advance sample by
+   sample** (a buffer covers a span of stream time; mapping the whole
+   buffer to its start pts spikes one bucket and leaves the rest silent;
+   no-pts streams fall back to the running sample count). The duration is
+   queried after the state wait; a track shorter than 5 s is folded back
+   to its real duration in `audio_preview` (`downsample_peaks`, max over
+   overlapping time ranges). `ProbeResult.received` is the
+   "did we get audio" sentinel — buckets alone cannot signal it
+   (pre-sized): zero samples (no decoder, bus error, no audio track,
+   corrupt file) → `None` → binary fallback. Rendering: centered bar
+   waveform on a transparent 1024×360 `ARgb32` cairo canvas (ink follows
+   the color scheme via `dark: bool`, `Antialias::Good` grayscale, same
+   unpremultiply + top-anchored Picture as the font specimen). Subtitle:
+   `y-preview-audio` (`{ $format } · { $duration } · { $size }`) /
+   `y-preview-audio-noduration` (both catalogs). Cap
+   `max_audio_bytes` = 16 GiB.
  - **Font preview (`yzg-preview/src/font.rs`, `since feat/font-preview`):**
    TrueType/OpenType files (`.ttf`/`.otf`/`.ttc` by extension) render a
    **specimen sheet** instead of a hex dump: family name large, then
