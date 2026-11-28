@@ -23,8 +23,8 @@ use yzg_config::{
 use yzg_core::ensure_archive_ext;
 use yzg_core::i18n::{Value, t, t0};
 use yzg_core::{
-    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event, expand_path,
-    reduce,
+    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event,
+    entries_unchanged, expand_path, reduce,
 };
 use yzg_fs::archive::{compress, extract};
 use yzg_fs::{
@@ -274,6 +274,12 @@ struct Controller {
     /// the cursor stay stable. Set on the watch event and consumed in
     /// apply_directory_batch.
     pending_reload_in_place: bool,
+    /// Count of watch reloads that were no-ops (entry set unchanged —
+    /// e.g. transient files created and deleted within the 150 ms
+    /// debounce window) and therefore skipped the store rebuild.
+    /// Printed in the smoke report as `noop_reloads=` so file churn
+    /// can be smoke tested.
+    noop_reloads: u64,
     /// Last text read back from the system clipboard after `c …`.
     /// Clipboard READS are asynchronous (X11 and Wayland alike), so
     /// the value arrives one event later — it exists for the smoke
@@ -941,6 +947,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         watch: None,
         watch_generation: 0,
         pending_reload_in_place: false,
+        noop_reloads: 0,
         clipboard_text: String::new(),
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
@@ -1899,7 +1906,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
+            "yzg-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} noop_reloads={} icon={} location={:?} location_focus={} backend={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -1956,6 +1963,7 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            self.noop_reloads,
             cursor_icon,
             self.path_entry.text().to_string(),
             self.location_active || self.path_entry.is_focus(),
@@ -5492,12 +5500,25 @@ impl Controller {
     fn apply_directory_batch(&mut self, path: PathBuf, entries: Vec<FsEntry>, done: bool) {
         debug_assert!(done, "intermediate batch reached apply_directory_batch");
         let converted = entries.into_iter().map(file_entry).collect::<Vec<_>>();
+        let in_place = self.pending_reload_in_place;
+        self.pending_reload_in_place = false;
+        // No-op guard for watch-triggered in-place reloads: transient
+        // files (tool sockets, lock files, temp files) are created and
+        // deleted within the 150 ms debounce window, so the re-read
+        // usually yields exactly the old listing. Rebuilding the store
+        // for unchanged content collapses and re-expands the list on
+        // every external churn — visible as whole-app jitter plus a
+        // busy main thread. A navigation batch never reaches the skip:
+        // for it `path` is the target, not the current cwd.
+        if in_place && path == self.state.cwd && entries_unchanged(&self.state.entries, &converted)
+        {
+            self.noop_reloads += 1;
+            return;
+        }
         let event = CoreEvent::DirectoryLoaded {
             path,
             entries: converted,
         };
-        let in_place = self.pending_reload_in_place;
-        self.pending_reload_in_place = false;
         let effects = apply_event(&mut self.state, event);
         // Trash-view flag: the tab/window titles show the trash label
         // while the cwd is the trash `files` directory.

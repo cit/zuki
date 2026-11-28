@@ -514,6 +514,17 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   (event-storm guard against tar extraction, etc.). Filtered on Create/Delete/Move/Renamed,
   not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
   from other paths — races on fast tab/navigation changes.
+  **No-op skip (`since fix/watch-noop-reload`):** the final batch of a watch-triggered
+  IN-PLACE reload is compared with `state.entries` via `yzg_core::entries_unchanged`
+  (name/kind/size/mtime/symlink target per position; the `selected` UI flag is NOT
+  compared — it is set at store-build time). If identical AND `path == cwd`, the whole
+  batch is skipped (no store rebuild, no scroll restore, no preview re-request, no
+  status overwrite) and counted in `noop_reloads=` (smoke report). This makes external
+  file churn (daemons creating/deleting temp files, builds, downloads) invisible:
+  found via a real-world jitter report — a `libinput-gestures`/`ydotool` daemon churning
+  `/tmp/kdotool-*` sockets while the app browsed `/tmp` kept the main thread at ~40 % CPU
+  rebuilding the identical list. Navigation batches are never skipped (for them `path`
+  is the target, not the current cwd); a real content change still rebuilds as before.
 - **Incremental listing + stale-load guard (`since fix/stale-listing`):**
   `yzg_fs::read_directory_incremental` sends **delta batches** (only the growth
   since the previous batch, every `LISTING_BATCH` = 300 entries) and one final

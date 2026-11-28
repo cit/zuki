@@ -88,6 +88,28 @@ impl fmt::Display for FileEntry {
     }
 }
 
+/// Whether two listings of the same directory are content-identical:
+/// equal length and, position by position, equal name, kind, size,
+/// mtime and symlink target. The UI projection flag `selected` is
+/// deliberately NOT compared — it is set when the store is built, not
+/// when the directory is read.
+///
+/// Used by the UI to skip no-op FS-watch reloads: transient files
+/// (tool sockets, lock files, temp files) are created and deleted
+/// within the debounce window, so the re-read usually yields exactly
+/// the old listing — rebuilding the store for that would only cause
+/// a visible list flicker and a busy main thread.
+pub fn entries_unchanged(old: &[FileEntry], new: &[FileEntry]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new.iter()).all(|(a, b)| {
+            a.name == b.name
+                && a.kind == b.kind
+                && a.size == b.size
+                && a.modified == b.modified
+                && a.symlink_target == b.symlink_target
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +132,53 @@ mod tests {
             "makefile -> ../Makefile"
         );
         assert_eq!(entry("plain", None).display_name(), "plain");
+    }
+
+    #[test]
+    fn entries_unchanged_accepts_identical_listings() {
+        let a = vec![entry("a.txt", None), entry("b.txt", Some("/target"))];
+        let b = vec![entry("a.txt", None), entry("b.txt", Some("/target"))];
+        assert!(entries_unchanged(&a, &b));
+        assert!(entries_unchanged(&[], &[]));
+    }
+
+    #[test]
+    fn entries_unchanged_detects_content_changes() {
+        let old = vec![entry("a.txt", None), entry("b.txt", Some("/target"))];
+        let mut new = old.clone();
+
+        new[0].name = "a2.txt".to_string();
+        assert!(!entries_unchanged(&old, &new));
+        new[0].name = "a.txt".to_string();
+
+        new[0].size = 42;
+        assert!(!entries_unchanged(&old, &new));
+        new[0].size = 0;
+
+        new[1].modified = Some(SystemTime::now());
+        assert!(!entries_unchanged(&old, &new));
+        new[1].modified = None;
+
+        new[1].kind = EntryKind::Directory;
+        assert!(!entries_unchanged(&old, &new));
+        new[1].kind = EntryKind::File;
+
+        new[1].symlink_target = Some("/other".to_string());
+        assert!(!entries_unchanged(&old, &new));
+    }
+
+    #[test]
+    fn entries_unchanged_rejects_different_lengths() {
+        let one = vec![entry("a", None)];
+        assert!(!entries_unchanged(&one, &[]));
+        assert!(!entries_unchanged(&[], &one));
+    }
+
+    #[test]
+    fn entries_unchanged_ignores_selected_flag() {
+        let old = vec![entry("a", None)];
+        let mut new = old.clone();
+        new[0].selected = true;
+        assert!(entries_unchanged(&old, &new));
     }
 }
