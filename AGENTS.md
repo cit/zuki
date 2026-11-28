@@ -35,7 +35,7 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/yzg --path /tmp/foo --smoke-ms 4000 --smo
 - **`crates/yzg-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/yzg-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
 - **`crates/yzg-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
-- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
+- **`crates/yzg-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** + **compressed text** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
 - **`crates/yzg-search/`** — fd/rg wrappers, callable synchronously;
   streaming stdout with a hit cap (`max`) and a shared
   `&Arc<AtomicBool>` cancel flag (see Invasive Async section).
@@ -348,6 +348,44 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
    float vertically centered with large empty margins (the font
    specimen was only half-readable); top-left matches the text
    preview's reading direction.
+  - **Compressed text preview (`yzg-preview/src/archive.rs`, `since feat/compressed-text`):**
+    compressed single-file streams (`.gz`, `.zst`/`.zstd`, `.xz`,
+    `.bz2`, `.lz4`, `.lzma`, `.z` — extension gate, codec labels
+    gzip/zstd/xz/bzip2/lz4/lzma/compress) render the **decompressed
+    payload as highlighted text** instead of a hex dump of the
+    compressed bytes. The language comes from the inner name
+    (`language_for(&path.with_extension(""))`: `notes.log.gz` → `log`,
+    `README.md.zst` → markdown); always `PreviewMode::Text` (no JSON
+    pretty-print), dispatch after the font preview and **before** the
+    JSON/text-binary branch (real containers like `.tar.gz`/`.zip`
+    are caught by `archive_preview` even earlier). Decompression
+    reuses the same libarchive FFI but opens via `open_raw_stream`:
+    `archive_read_support_format_raw` +
+    `archive_read_support_filter_all` — libarchive is a pure
+    decompression pipeline, the payload comes back as one entry.
+    **`archive_read_support_format_all` must NOT be used for this
+    path:** it does not register RAW, and its mtree format reader
+    bids on the *decompressed* stream — `detect_form` accepts any
+    short, mostly-printable line-oriented text (one line + EOF is
+    enough) and then FATALs on the parse ("Missing type keyword in
+    mtree specification"); observed on libarchive 3.7 with one-line
+    gzip payloads. Consequences: a container compressed inside these
+    streams (a tar named `foo.gz`) is NOT recognized as a container
+    here — the RAW reader hands back the decompressed tar bytes and
+    the **NUL-byte check** in `compressed_text_preview` rejects it
+    (→ hex dump); same for compressed binaries. Corrupt/unreadable
+    streams and empty payloads → `None` → hex dump. Cap
+    `max_compressed_bytes` (default 4 GiB); truncation is capped read
+    + one probe byte (`truncated` flag →
+    `y-preview-compressed-truncated`, en "truncated" / de
+    "abgeschnitten"). Subtitle `y-preview-compressed`
+    (`{ $lang } · { $codec } · { $size }`). The gzip filter
+    transparently concatenates members, so multi-member gzip is one
+    continuous stream (documented, tested). Test fixtures are
+    hermetic: hand-rolled stored-deflate gzip members (`gzip_store`
+    helper, header + block + CRC32 table) in both test modules; the
+    zstd test soft-skips without the `zstd` CLI (same pattern as
+    poppler/GStreamer). 13 tests total (6 `archive.rs`, 7 `lib.rs`).
  - **File info (`i`):** yzg's own (yazi 26.x has no fileinfo feature, only
   `mediainfo` as an Open action for media). `Effect::FileInfo { paths }` with
   `focused_paths` (Marks > Visual > Cursor, like Compress/Remove): **1 entry**
