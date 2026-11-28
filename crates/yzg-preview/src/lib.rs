@@ -43,6 +43,11 @@ pub struct PreviewLimits {
     /// Fonts larger than this are not rendered and fall back to the
     /// binary preview (a giant variable font would slow the parse).
     pub max_font_bytes: u64,
+    /// Compressed single-file streams (`.gz`, `.zst`, …) larger than
+    /// this are not decompressed and fall back to the binary preview.
+    /// Decompression is streamed and capped at `max_text_bytes`, so
+    /// this is only a size sanity cap like the archive one.
+    pub max_compressed_bytes: u64,
     pub max_image_bytes: usize,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
@@ -62,6 +67,7 @@ impl Default for PreviewLimits {
             max_video_bytes: 16 * 1024 * 1024 * 1024,
             max_audio_bytes: 16 * 1024 * 1024 * 1024,
             max_font_bytes: 32 * 1024 * 1024,
+            max_compressed_bytes: 4 * 1024 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
@@ -200,6 +206,15 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
     // binary and would otherwise just be a hex dump. Any parse failure
     // falls back to the binary preview.
     if let Some(preview) = font::font_preview(path, &title, &metadata, limits, dark) {
+        return preview;
+    }
+    // Compressed text (.log.gz, README.md.zst, …): single-entry
+    // compressed streams are decompressed via libarchive and
+    // highlighted like plain text. Containers (.tar.gz, zip, …) were
+    // already taken by the archive listing above; any decode failure
+    // or binary payload falls through to the text/binary branch
+    // (NUL check → hex dump).
+    if let Some(preview) = compressed_text_preview(path, &title, &metadata, limits) {
         return preview;
     }
 
@@ -398,6 +413,77 @@ fn archive_preview(
         image: None,
         truncated,
         language: None,
+    })
+}
+
+/// Compressed text (`.log.gz`, `README.md.zst`, …): decompresses a
+/// compressed single-file stream via libarchive (ADR-0002 §5) and
+/// previews the payload as highlighted text. The language comes from
+/// the name with the compression extension stripped
+/// (`notes.log.gz` → `log`, `README.md.zst` → markdown). Returns
+/// `None` — falling through to the text/binary branch — when the
+/// extension is not a known compression one, the file exceeds the
+/// size cap, libarchive cannot decode the stream (corrupt data) or
+/// the payload contains NUL bytes (a compressed binary or container,
+/// for which the hex dump is the honest preview).
+fn compressed_text_preview(
+    path: &Path,
+    title: &str,
+    metadata: &fs::Metadata,
+    limits: &PreviewLimits,
+) -> Option<Preview> {
+    // Extension gate: only well-known single-file compression
+    // extensions pay for the libarchive open.
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let codec = match ext.as_str() {
+        "gz" => "gzip",
+        "zst" | "zstd" => "zstd",
+        "xz" => "xz",
+        "bz2" => "bzip2",
+        "lz4" => "lz4",
+        "lzma" => "lzma",
+        "z" => "compress",
+        _ => return None,
+    };
+    if metadata.len() > limits.max_compressed_bytes {
+        return None;
+    }
+    let entry = archive::read_single_compressed(path, limits.max_text_bytes)?;
+    // A compressed binary (image, pdf, …) or container (tar/zip
+    // inside a `.gz`) would render as U+FFFD garbage or raw bytes —
+    // the hex dump is more honest.
+    if entry.data.contains(&0) {
+        return None;
+    }
+    let language = language_for(&path.with_extension(""));
+    let lang = language.as_deref().unwrap_or("text").to_string();
+    let size = format_size(metadata.len()).to_string();
+    Some(Preview {
+        mode: PreviewMode::Text,
+        title: title.to_string(),
+        subtitle: if entry.truncated {
+            t(
+                "y-preview-compressed-truncated",
+                &[
+                    ("lang", Value::str(lang)),
+                    ("codec", Value::str(codec.to_string())),
+                    ("size", Value::str(size)),
+                ],
+            )
+        } else {
+            t(
+                "y-preview-compressed",
+                &[
+                    ("lang", Value::str(lang)),
+                    ("codec", Value::str(codec.to_string())),
+                    ("size", Value::str(size)),
+                ],
+            )
+        },
+        body: String::from_utf8_lossy(&entry.data).into_owned(),
+        image: None,
+        truncated: entry.truncated,
+        language,
     })
 }
 
@@ -1688,5 +1774,190 @@ mod tests {
         };
         let preview = preview_path(&path, false, &limits, false);
         assert_ne!(preview.mode, PreviewMode::Image);
+    }
+
+    /// Hermetic gzip stream (stored deflate block) — the same
+    /// construction the `gzip_store` helper in `archive.rs` uses,
+    /// verified against `gzip -t`/`gzip -dc`.
+    fn gzip_store(data: &[u8]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut table = [0u32; 256];
+            for (i, slot) in table.iter_mut().enumerate() {
+                let mut c = i as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+                *slot = c;
+            }
+            let mut c = u32::MAX;
+            for &byte in data {
+                c = table[((c ^ byte as u32) & 0xFF) as usize] ^ (c >> 8);
+            }
+            c ^ u32::MAX
+        }
+        let mut out = vec![0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0x03];
+        out.push(1); // BFINAL=1, BTYPE=00 (stored)
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(!(data.len() as u16)).to_le_bytes());
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc32(data).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn previews_gzipped_text_as_text() {
+        let dir = TempDir::new("gztext");
+        let path = dir.write("notes.log.gz", &gzip_store(b"2026-11-28 ERROR boom\n"));
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Text,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(preview.body.contains("2026-11-28 ERROR boom"));
+        // `log` has no language mapping, like the plain text branch:
+        // language stays None, the subtitle says "text".
+        assert!(preview.language.is_none());
+        assert!(!preview.truncated);
+        assert!(
+            preview.subtitle.contains("text") && preview.subtitle.contains("gzip"),
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn previews_gzipped_markdown_with_inner_language() {
+        let dir = TempDir::new("gzmd");
+        let path = dir.write("README.md.gz", &gzip_store(b"# Title\n\ntext\n"));
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Text,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert_eq!(
+            preview.language.as_deref(),
+            Some("markdown"),
+            "language: {:?}",
+            preview.language
+        );
+    }
+
+    #[test]
+    fn previews_gzipped_truncated_payload() {
+        let dir = TempDir::new("gztrunc");
+        let path = dir.write("big.log.gz", &gzip_store(&[b'a'; 500]));
+        let limits = PreviewLimits {
+            max_text_bytes: 100,
+            ..PreviewLimits::default()
+        };
+        let preview = preview_path(&path, false, &limits, false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Text,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(preview.truncated);
+        assert_eq!(preview.body.len(), 100);
+        assert!(
+            preview.subtitle.contains("truncated"),
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn gzipped_binary_falls_back_to_hexdump() {
+        let dir = TempDir::new("gzbinary");
+        let path = dir.write("blob.bin.gz", &gzip_store(&[0, 1, 2, 0xff, b'A']));
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Binary,
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn corrupt_gzip_falls_back_to_hexdump() {
+        let dir = TempDir::new("gzcorrupt");
+        let path = dir.write(
+            "broken.gz",
+            &[0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0x03, 0xff, 0, 0, 0],
+        );
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Binary,
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn oversized_compressed_file_falls_back_to_binary() {
+        let dir = TempDir::new("gzcapped");
+        let path = dir.write("big.gz", &gzip_store(b"whatever\n"));
+        let limits = PreviewLimits {
+            max_compressed_bytes: 5, // smaller than the compressed file
+            ..PreviewLimits::default()
+        };
+        let preview = preview_path(&path, false, &limits, false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Binary,
+            "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn previews_zst_text_when_tool_present() {
+        // The zstd fixture needs the CLI (no hermetic zstd frame is
+        // maintained here), so the test soft-skips when the tool is
+        // missing — same pattern as poppler and GStreamer.
+        if std::process::Command::new("zstd")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("zstd CLI missing — skipping zstd preview test");
+            return;
+        }
+        let dir = TempDir::new("zst");
+        let raw = dir.write("notes.log", b"zstd line one\nzstd line two\n");
+        let packed = raw.with_extension("log.zst");
+        let status = std::process::Command::new("zstd")
+            .arg("-q")
+            .arg("-f")
+            .arg("-o")
+            .arg(&packed)
+            .arg(&raw)
+            .status()
+            .expect("zstd failed to start");
+        assert!(status.success(), "zstd CLI failed");
+        let preview = preview_path(&packed, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Text,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(preview.body.contains("zstd line one"));
+        assert!(
+            preview.subtitle.contains("zst"),
+            "subtitle: {}",
+            preview.subtitle
+        );
     }
 }

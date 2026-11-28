@@ -30,12 +30,14 @@ unsafe extern "C" {
     fn archive_read_new() -> *mut c_void;
     fn archive_read_free(a: *mut c_void);
     fn archive_read_support_format_all(a: *mut c_void) -> c_int;
+    fn archive_read_support_format_raw(a: *mut c_void) -> c_int;
     fn archive_read_support_filter_all(a: *mut c_void) -> c_int;
     fn archive_read_open_fd(a: *mut c_void, fd: c_int, block_size: usize) -> c_int;
     fn archive_read_next_header(a: *mut c_void, entry: *mut *mut c_void) -> c_int;
     fn archive_entry_pathname(e: *const c_void) -> *const c_char;
     fn archive_entry_size(e: *const c_void) -> i64;
     fn archive_entry_filetype(e: *const c_void) -> c_int;
+    fn archive_read_data(a: *mut c_void, buf: *mut c_void, len: usize, offset: i64) -> isize;
 }
 
 // Public libarchive return values (see archive.h): OK = 0,
@@ -49,25 +51,51 @@ const READ_BLOCK_SIZE: usize = 10240;
 const AE_IFMT: c_int = 0o170000;
 const AE_IFDIR: c_int = 0o040000;
 
-/// Opens `path` for a header-only listing. The `File` stays alive for the
-/// lifetime of the reader so the fd passed to libarchive remains valid.
+/// An open libarchive read handle over a file. The `File` stays alive
+/// for the lifetime of the reader so the fd passed to libarchive
+/// remains valid. Use `open` for container listings and
+/// `open_raw_stream` for single compressed streams.
 struct ArchiveReader {
     handle: *mut c_void,
     _file: File,
 }
 
 impl ArchiveReader {
+    /// Opens `path` for a header-only container listing (tar, zip, 7z,
+    /// …). The `File` stays alive for the lifetime of the reader so the
+    /// fd passed to libarchive remains valid.
     fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, true)
+    }
+
+    /// Opens `path` for reading a **single compressed stream**
+    /// (`.log.gz`, `README.md.zst`, …). Registers only the RAW format
+    /// reader — `archive_read_support_format_all` deliberately excludes
+    /// it — so libarchive acts as a pure decompression pipeline
+    /// (`filter_all` does the actual work). This matters because the
+    /// container readers would hijack plain streams: with
+    /// `format_all`, the mtree reader's bid heuristic accepts any
+    /// short, mostly-printable line-oriented text as mtree and then
+    /// FATALs on the parse ("Missing type keyword") — observed on
+    /// libarchive 3.7 with one-line gzip payloads.
+    fn open_raw_stream(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, false)
+    }
+
+    fn open_with(path: &Path, all_formats: bool) -> io::Result<Self> {
         let file = File::open(path)?;
         let handle = unsafe { archive_read_new() };
         if handle.is_null() {
             return Err(io::Error::other("libarchive: no memory"));
         }
-        // SAFETY: `handle` is a live archive handle; both support_* calls
-        // only register readers/filters and take no ownership.
+        // SAFETY: `handle` is a live archive handle; the support_*
+        // calls only register readers/filters and take no ownership.
         let ok = unsafe {
-            archive_read_support_format_all(handle) == ARCHIVE_OK
-                && archive_read_support_filter_all(handle) == ARCHIVE_OK
+            (if all_formats {
+                archive_read_support_format_all(handle) == ARCHIVE_OK
+            } else {
+                archive_read_support_format_raw(handle) == ARCHIVE_OK
+            }) && archive_read_support_filter_all(handle) == ARCHIVE_OK
                 && archive_read_open_fd(handle, file.as_raw_fd(), READ_BLOCK_SIZE) == ARCHIVE_OK
         };
         if !ok {
@@ -140,6 +168,61 @@ pub(crate) fn list_archive(path: &Path, max_entries: usize) -> io::Result<Vec<Ar
         }
     }
     Ok(entries)
+}
+
+/// Decompressed content of a single compressed stream
+/// (`.log.gz`, `README.md.zst`, …).
+pub(crate) struct CompressedEntry {
+    /// Decompressed bytes (capped at the caller's `limit`).
+    pub data: Vec<u8>,
+    /// True when the entry continues past `limit`.
+    pub truncated: bool,
+}
+
+/// Reads up to `limit` decompressed bytes of `path` via the RAW
+/// reader + all filters (see `open_raw_stream`): libarchive acts as a
+/// decompression pipeline, so the result is the payload as a single
+/// entry. Returns `None` for unreadable input, corrupt compressed
+/// data, and empty payloads. Note that *any* container compressed
+/// into one of these streams (a tar.gz named `foo.gz`) comes back as
+/// its raw bytes here — callers must decide what to do with them
+/// (the text preview rejects NUL-containing payloads, which is how
+/// containers are filtered).
+pub(crate) fn read_single_compressed(path: &Path, limit: usize) -> Option<CompressedEntry> {
+    let mut reader = ArchiveReader::open_raw_stream(path).ok()?;
+    // No entry at all (not a readable stream) or a hard error.
+    reader.next_entry().ok()?.as_ref()?;
+    let mut data: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let mut block = [0u8; 65536];
+    loop {
+        // SAFETY: `handle` is live, `block` is a writable buffer of
+        // exactly `block.len()` bytes, offset 0.
+        let read =
+            unsafe { archive_read_data(reader.handle, block.as_mut_ptr().cast(), block.len(), 0) };
+        if read < 0 {
+            return None;
+        }
+        if read == 0 {
+            break; // end of the entry's data
+        }
+        let take = (read as usize).min(limit - data.len());
+        data.extend_from_slice(&block[..take]);
+        if data.len() >= limit {
+            // The chunk filled the cap: the entry continues either
+            // within this chunk or further ahead — the probe byte
+            // only decides the second case.
+            truncated = take < read as usize
+                || unsafe { archive_read_data(reader.handle, block.as_mut_ptr().cast(), 1, 0) } > 0;
+            break;
+        }
+    }
+    if data.is_empty() {
+        // Nothing to preview; the hex dump of the compressed bytes
+        // is the more honest fallback.
+        return None;
+    }
+    Some(CompressedEntry { data, truncated })
 }
 
 #[cfg(test)]
@@ -232,5 +315,104 @@ mod tests {
         let result = list_archive(&path, 10);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err());
+    }
+
+    /// Hermetic gzip stream: header + stored (uncompressed) deflate
+    /// block + CRC32/isize trailer. Payloads stay below the 64 KiB
+    /// stored-block limit; verified against `gzip -t`/`gzip -dc`.
+    fn gzip_store(data: &[u8]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut table = [0u32; 256];
+            for (i, slot) in table.iter_mut().enumerate() {
+                let mut c = i as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+                *slot = c;
+            }
+            let mut c = u32::MAX;
+            for &byte in data {
+                c = table[((c ^ byte as u32) & 0xFF) as usize] ^ (c >> 8);
+            }
+            c ^ u32::MAX
+        }
+        let mut out = vec![0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0x03];
+        out.push(1); // BFINAL=1, BTYPE=00 (stored)
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(!(data.len() as u16)).to_le_bytes());
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc32(data).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn reads_single_gzip_member() {
+        let path = temp_path("gz-single");
+        std::fs::write(&path, gzip_store(b"hello gzip world\n")).unwrap();
+        let entry = read_single_compressed(&path, 1024).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(entry.data, b"hello gzip world\n");
+        assert!(!entry.truncated);
+    }
+
+    #[test]
+    fn truncates_gzip_at_limit() {
+        let path = temp_path("gz-trunc");
+        std::fs::write(&path, gzip_store(&[b'x'; 4096])).unwrap();
+        let entry = read_single_compressed(&path, 100).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(entry.data.len(), 100);
+        assert!(entry.truncated);
+    }
+
+    #[test]
+    fn reads_concatenated_gzip_members_as_one_stream() {
+        // The gzip filter concatenates members transparently — the
+        // stream is one continuous payload, not a collection.
+        let mut stream = gzip_store(b"one\n");
+        stream.extend_from_slice(&gzip_store(b"two\n"));
+        let path = temp_path("gz-multi");
+        std::fs::write(&path, stream).unwrap();
+        let entry = read_single_compressed(&path, 1024).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(entry.data, b"one\ntwo\n");
+    }
+
+    #[test]
+    fn passes_through_decompressed_container_bytes() {
+        // A tar inside a gzip named `foo.gz` is not recognized as a
+        // container here — the RAW reader hands back the decompressed
+        // tar bytes. The text preview rejects them via its NUL check
+        // (the dispatch-level protection for real `*.tar.gz` files is
+        // the archive listing, which runs first).
+        let tar = make_tar(&[("dir", b"", true), ("dir/a.txt", b"hello", false)]);
+        let path = temp_path("gz-tar");
+        std::fs::write(&path, gzip_store(&tar)).unwrap();
+        let entry = read_single_compressed(&path, 1024 * 1024).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(entry.data, tar);
+    }
+
+    #[test]
+    fn rejects_corrupt_gzip_payload() {
+        let mut stream = gzip_store(b"some text\n");
+        stream[12] ^= 0xFF; // corrupt the stored-block length
+        let path = temp_path("gz-corrupt");
+        std::fs::write(&path, stream).unwrap();
+        assert!(read_single_compressed(&path, 1024).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_empty_gzip_member() {
+        let path = temp_path("gz-empty");
+        std::fs::write(&path, gzip_store(b"")).unwrap();
+        assert!(read_single_compressed(&path, 1024).is_none());
+        let _ = std::fs::remove_file(&path);
     }
 }

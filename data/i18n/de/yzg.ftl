@@ -541,6 +541,10 @@ y-preview-text = { $lang } · { $size }
 
 y-preview-text-truncated = { $lang } · abgeschnitten · { $size }
 
+y-preview-compressed = { $lang } · { $codec } · { $size }
+
+y-preview-compressed-truncated = { $lang } · { $codec } · abgeschnitten · { $size }
+
 y-preview-directory =
     Verzeichnis · { $n ->
         [one] 1 Eintrag
