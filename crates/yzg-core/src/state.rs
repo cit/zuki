@@ -850,7 +850,15 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 return Vec::new();
             };
             let trimmed = name.trim();
-            if trimmed.is_empty() || trimmed.contains(std::path::MAIN_SEPARATOR) {
+            // `.`/`..` resolve OUTSIDE the entry's parent directory
+            // (parent.join("..") is the grandparent): with a force
+            // overwrite the rename would delete that directory before
+            // replacing it. Legitimate names never are a dot.
+            if trimmed.is_empty()
+                || trimmed == "."
+                || trimmed == ".."
+                || trimmed.contains(std::path::MAIN_SEPARATOR)
+            {
                 state.status = Status::Error(t0("y-invalid-name"));
                 return Vec::new();
             }
@@ -1418,6 +1426,52 @@ mod tests {
                 entries,
             },
         );
+    }
+
+    #[test]
+    fn rename_rejects_dot_names() {
+        // `.`/`..` resolve outside the entry's parent directory
+        // (parent.join("..") is the grandparent) — the rename target
+        // could then be an existing directory that a force overwrite
+        // would delete. The reducer must refuse them up front.
+        for bad in [".", "..", " . ", " .. "] {
+            let mut state = AppState::new(PathBuf::from("/work"));
+            loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+            let effects = reduce(&mut state, Action::Rename(bad.into()));
+            assert!(
+                effects.is_empty(),
+                "name {bad:?} must not produce an effect"
+            );
+            assert_eq!(state.status.text(), t0("y-invalid-name"));
+        }
+    }
+
+    #[test]
+    fn rename_produces_retarget_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+        let effects = reduce(&mut state, Action::Rename("b.txt".into()));
+        assert_eq!(
+            effects,
+            vec![Effect::Rename {
+                from: PathBuf::from("/work/a.txt"),
+                to: PathBuf::from("/work/b.txt"),
+            }]
+        );
+    }
+
+    #[test]
+    fn rename_rejects_separators_and_empty() {
+        for bad in ["", "a/b"] {
+            let mut state = AppState::new(PathBuf::from("/work"));
+            loaded(&mut state, "/work", vec![entry("a.txt", false)]);
+            let effects = reduce(&mut state, Action::Rename(bad.into()));
+            assert!(
+                effects.is_empty(),
+                "name {bad:?} must not produce an effect"
+            );
+            assert_eq!(state.status.text(), t0("y-invalid-name"));
+        }
     }
 
     #[test]

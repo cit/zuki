@@ -9,7 +9,7 @@ making changes.
 
 ```bash
 cargo build              # dev binary
-cargo test --workspace   # ~332 tests are the gate
+cargo test --workspace   # ~362 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/yzg --path /some/directory
@@ -152,6 +152,12 @@ catalogs are `data/i18n/{en,de}/yzg.ftl`, embedded via `include_str!`.
   and every one of them is filtered by `is_modifier_keyval` — including
   Shift_Lock (`0xffe6`), which an earlier range ending at `0xffe7`
   silently mapped to an F key.
+- **Rename (`r`):** the reducer validates the new name — empty, `/`
+  separators and the literal names `.`/`..` are rejected
+  (`y-invalid-name`): `.`/`..` resolve OUTSIDE the entry's parent
+  directory (a force overwrite would have deleted the target directory).
+  Unit-tested in `yzg_core::state` (since fix/security-review, see
+  `docs/SECURITY-REVIEW.md` SR-1).
 - **Compress/Extract (`ca`/`cx`):** yazi parity: **Enter on an
   archive** (`.zip`/`.tar*`/`.7z`/`.rar`/`.gz`/`.xz`/`.zst`/`.bz2` — detection
   via `yzg_core::ArchiveKind::detect`) triggers `Effect::Extract`, not `Open`
@@ -683,4 +689,4 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `yzg-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated yzg processes.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 332).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 362).
