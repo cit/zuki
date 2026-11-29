@@ -28,6 +28,10 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --smoke-ms 4000 --sm
 - `gstreamer` (video preview: first frame + duration; audio preview:
   waveform + duration; plugins `gst-plugins-base/good/bad` provide
   playbin, isomp4, openh264)
+- `zip`/`unzip`/`7z` (Arch: `zip`, `unzip`, `7zip`) — compress/extract
+  actions (`ca`/`cx`), extraction validation (`unzip -Z1`, `7z l -slt`),
+  and the zuki-fs end-to-end archive test (CI installs `zip`+`unzip` for
+  it; the base image has neither)
 
 ## Architecture (short table of contents)
 

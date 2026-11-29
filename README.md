@@ -118,10 +118,11 @@ Prerequisites (Arch):
 
 ```sh
 sudo pacman -S --needed base-devel rust gtk4 libadwaita gdk-pixbuf2 pkgconf \
-                        zoxide fd ripgrep poppler libarchive \
+                        zoxide fd ripgrep poppler libarchive zip unzip 7zip \
                         gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
 # poppler provides pdftoppm; libarchive the archive preview;
-# gstreamer the video preview (first frame + duration)
+# gstreamer the video preview (first frame + duration);
+# zip/unzip/7zip the compress/extract actions (ca/cx)
 ```
 
 Build and start:
