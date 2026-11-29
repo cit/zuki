@@ -2073,7 +2073,7 @@ impl Controller {
             self.current_page().scroll.vadjustment().value(),
             self.state.filter_query.as_deref().unwrap_or(""),
             self.state.cursor,
-            &cursor_target,
+            cursor_target,
             selected,
             sel_count,
             sel_preview,
