@@ -108,7 +108,7 @@ impl Translator {
             let out = bundle.format_pattern(pattern, arg_ref, &mut errors);
             // A formatting error means the arguments do not match the
             // message — do not silently fall back to the English text.
-            return Some(out.into_owned()).filter(|_| errors.is_empty());
+            return errors.is_empty().then_some(out.into_owned());
         }
         None
     }

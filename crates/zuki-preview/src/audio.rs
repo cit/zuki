@@ -357,7 +357,7 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
             // mapping the whole buffer to its start pts would spike one
             // bucket and leave the rest silent.
             let rate128 = rate as u128;
-            for (offset, pair) in mapped.as_slice().chunks_exact(2).enumerate() {
+            for (offset, pair) in mapped.as_slice().as_chunks::<2>().0.iter().enumerate() {
                 let t_ms = start_ms.saturating_add((offset as u128 * 1000 / rate128) as u64);
                 if t_ms >= WAVE_WINDOW_MS {
                     // The whole window is captured — the rest of the
@@ -651,10 +651,18 @@ mod tests {
         // would leave behind — that is how the pre-resize race showed
         // up in the screenshot.)
         let total = image.pixels.len() / 4;
-        let transparent = image.pixels.chunks_exact(4).filter(|px| px[3] == 0).count();
+        let transparent = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] == 0)
+            .count();
         let ink = image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[3] == 255 && px[0] < 60)
             .count();
         assert!(transparent > total / 2, "transparent background expected");
@@ -678,7 +686,9 @@ mod tests {
     /// Counts pixels whose RGB channels differ by more than `tol`.
     fn fringed_pixels(pixels: &[u8], tol: u8) -> usize {
         pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| {
                 let rgb = &px[..3];
                 let max = *rgb.iter().max().unwrap_or(&0);
@@ -695,10 +705,18 @@ mod tests {
         };
         let image = preview.image.expect("waveform image");
         let total = image.pixels.len() / 4;
-        let transparent = image.pixels.chunks_exact(4).filter(|px| px[3] == 0).count();
+        let transparent = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] == 0)
+            .count();
         let ink = image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[3] == 255 && px[0] > 200)
             .count();
         assert!(transparent > total / 2, "transparent background expected");
