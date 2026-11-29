@@ -6,9 +6,12 @@ use std::fmt;
 pub struct Action {
     pub name: String,
     pub args: Vec<String>,
-    /// Unprocessed run line (as written in the config).
-    /// Necessary for `spawn`: the tokenization unquotes arguments,
-    /// but the shell needs the original (quotes, `$VARS`, …) 1:1.
+    /// Unprocessed run line (as written in the config). Kept for
+    /// diagnostics/display. NOT used for `spawn`/`shell` execution:
+    /// the `sh -c` command is built from the unquoted `args` (the
+    /// run string's quotes are keymap syntax, consumed at parse time
+    /// — yazi parity; leaking them to `sh -c` breaks quoted
+    /// multi-word commands like `"nautilus ."`).
     pub raw: String,
 }
 
