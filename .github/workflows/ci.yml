@@ -20,9 +20,10 @@ jobs:
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
             gtksourceview5 \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
-            zip unzip
+            zip unzip fd ripgrep
           # zip/unzip: the archive compress/extract end-to-end test shells
-          # out to them; the Arch base image does not include either.
+          # out to them; fd/ripgrep: the zuki-search tests spawn them.
+          # The Arch base image includes none of these four.
       - uses: actions/checkout@v4
       - name: Cache cargo
         uses: actions/cache@v4
