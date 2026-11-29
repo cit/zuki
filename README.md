@@ -4,22 +4,38 @@ A native **GTK4/libadwaita file manager** for Linux that replicates the
 functional scope of [Yazi](https://yazi-rs.github.io/) — without any
 terminal dependency and without painting a TUI into a GTK window.
 
-> **Status: M1 — well advanced.** The workspace builds, ~231 tests are
+![Zuki](docs/screenshot.png)
+
+> **Status: M1 — well advanced.** The workspace builds, 363 tests are
 > green, and the application covers most of Yazi's core scope:
 > Miller-Columns layout, navigation/history, hidden files, tabs (incl.
 > renaming via `t r`), Which-Key menu, Find/Filter (`/`, `?`, `f`),
 > visual mode with multi-selection, file ops (yank/paste/delete/rename/
-> create), trash (via GVfs, with permanent fallback; `D` = permanent
+> create), trash bin view (`g t`, empty with `E`; `D` = permanent
 > delete), Compress/Extract (`ca`/`cx`, Enter on an archive = extract),
-> file info (`i`, incl. combined info for marked entries), FS watch-based
-> auto-reload, Open-With dialog, zoxide (`z`/`Z`), Jump (`z` → cwd-walk
-> with `Ctrl-Space`), Task-Manager (`w`), shell search (`s` via fd, `S`
-> via rg), file type icons from the icon theme, English and German UI,
-> and previews for text/JSON/image/**PDF**/directory/**archive** (entry list
-> for zip/tar/7z/rar)/**video** (first frame + duration)/binary.
+> file info (`i`, incl. combined info for marked entries), clipboard
+> copy (`c c` path/URL/filename variants), jump to newest (`g n`),
+> FS watch-based auto-reload, Open-With dialog, zoxide (`z`/`Z`),
+> Jump (`z` → cwd-walk with `Ctrl-Space`), Task-Manager (`w`), shell
+> search (`s` via fd, `S` via rg), file type icons from the icon theme,
+> English and German UI, syntax-highlighted text preview
+> (GtkSourceView), an editable location bar (`<C-l>`), an about dialog
+> (`F1` / header menu), drag & drop (dropping in copies the files into
+> the current directory), and previews for
+> text/JSON/image/**PDF**/directory/**archive** (entry list for
+> zip/tar/7z/rar, plus compressed-text files like `notes.log.gz`)/
+> **video** (first frame + duration)/**audio** (waveform + duration)/
+> **fonts** (specimen sheet)/binary.
 > Still missing: bulk rename in visual mode, parent hover preview,
-> sort by clicking column headers, and dropping files in from other
-> applications (currently crashes).
+> and sort by clicking column headers.
+
+## Previews
+
+| PDF page (`pdftoppm`) | First video frame + duration (GStreamer) | Audio waveform + duration (GStreamer) |
+|---|---|---|
+| ![PDF preview](docs/screenshot-pdf.png) | ![Video preview](docs/screenshot-video.png) | ![Audio preview](docs/screenshot-audio.png) |
+| Font specimen sheet (`ttf-parser` + cairo) | Archive entry list (libarchive) | About dialog (`F1` / header menu) |
+| ![Font preview](docs/screenshot-font.png) | ![Archive preview](docs/screenshot-archive.png) | ![About dialog](docs/screenshot-about.png) |
 
 ## Documentation
 
