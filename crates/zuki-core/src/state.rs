@@ -617,6 +617,11 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = Status::Info(t0("y-shell"));
             vec![Effect::ShellPrompt]
         }
+        Action::About => {
+            // F1 / header menu: the UI presents the about dialog.
+            // Pure presentation, no state change.
+            vec![Effect::About]
+        }
         Action::CompressPrompt => {
             // `ca`: archive name prompt. Default = cursor file name
             // without extension (`a.txt` → `a`; the UI appends `.zip`
@@ -2683,6 +2688,13 @@ mod tests {
         let effects = reduce(&mut state, Action::ShellPrompt);
         assert_eq!(effects, vec![Effect::ShellPrompt]);
         assert!(matches!(state.status, Status::Info(ref s) if s == "shell"));
+    }
+
+    #[test]
+    fn about_action_emits_about_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        let effects = reduce(&mut state, Action::About);
+        assert_eq!(effects, vec![Effect::About]);
     }
 
     #[test]

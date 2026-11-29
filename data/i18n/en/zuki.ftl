@@ -611,3 +611,8 @@ y-err-source-name-dash = source name starting with "-" is not supported: { $name
 y-err-unsafe-archive-entry = unsafe archive entry: { $entry }
 
 y-err-trash-unavailable = trash unavailable, { $error }
+
+y-about-menu = About Zuki
+y-about-license = MIT License
+y-tooltip-about = Open the about dialog
+y-about-comments = A native GTK4/libadwaita file manager with a yazi workflow.

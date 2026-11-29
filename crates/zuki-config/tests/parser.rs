@@ -66,7 +66,7 @@ fn preset_contains_all_contexts_and_bindings() {
     assert_eq!(map.bindings.len(), 8);
     assert_eq!(map.total_bindings(), 261);
     assert_eq!(map.total_sequences(), 38);
-    assert_eq!(map.action_counts().len(), 64);
+    assert_eq!(map.action_counts().len(), 65);
     assert!(map.duplicates().is_empty(), "{:?}", map.duplicates());
 
     let expected = [

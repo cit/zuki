@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use gdk4 as gdk;
+use gio::prelude::ActionMapExt;
 use glib::translate::{FromGlib, IntoGlib};
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -202,7 +203,12 @@ struct Controller {
     /// Counts currently open modal dialogs (prompts/alerts). While
     /// dialogs are open, the global key controller must not process
     /// keys — otherwise Enter etc. would land twice (dialog + listing).
+    /// The about window counts here as well.
     open_dialogs: usize,
+    /// The open about dialog (`F1` / header menu); `None` while closed.
+    /// Tracked so a second trigger cannot open a second dialog and
+    /// the open/close is visible in the smoke report.
+    about_dialog: Option<adw::Dialog>,
     /// Location bar in editing mode (entered via Ctrl+L or
     /// `Action::CwdPrompt`). Under smoke (Xvfb without a window
     /// manager) GTK never applies real widget focus, so the mode is
@@ -373,6 +379,21 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         .icon_name("view-reveal-symbolic")
         .tooltip_text(t0("y-tooltip-hidden"))
         .build();
+    // Hamburger menu (GNOME convention: rightmost header widget) with
+    // the single "About Zuki" item. The item activates the `win.about`
+    // window action, which is registered once the controller exists.
+    let menu_button = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text(t0("y-tooltip-about"))
+        .build();
+    {
+        let menu_model = gio::Menu::new();
+        menu_model.append_item(&gio::MenuItem::new(
+            Some(&t0("y-about-menu")),
+            Some("win.about"),
+        ));
+        menu_button.set_menu_model(Some(&menu_model));
+    }
     // Header bar contents: left Back/Forward, middle tab strip +
     // location bar, right Reload/Hidden. We build the tab strip as a
     // horizontal row of "pills" on the left; the location bar (the
@@ -405,6 +426,9 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     header.set_title_widget(Some(&header_center));
     header.pack_start(&back_button);
     header.pack_start(&forward_button);
+    // pack_end stacks from the right edge leftwards, so the menu
+    // button (packed first) ends up rightmost.
+    header.pack_end(&menu_button);
     header.pack_end(&hidden_button);
     header.pack_end(&reload_button);
 
@@ -955,6 +979,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         myself: None,
         drag_press_pos: None,
         open_dialogs: 0,
+        about_dialog: None,
         location_active: false,
         active_search: None,
         active_fileinfo: None,
@@ -983,6 +1008,21 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         clipboard_text: String::new(),
     }));
     controller.borrow_mut().myself = Some(Rc::downgrade(&controller));
+
+    // `win.about` (the header menu's "About Zuki" item): dispatches
+    // through the controller like a keypress would.
+    {
+        let controller_weak = Rc::downgrade(&controller);
+        let action = gio::SimpleAction::new("about", None);
+        action.connect_activate(move |_action, _param| {
+            if let Some(lock) = controller_weak.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.dispatch_noteless(Action::About);
+            }
+        });
+        window.add_action(&action);
+    }
 
     // The GtkSourceView buffer paints its background and token colors
     // from the style scheme; the default scheme is light, so a dark
@@ -3006,6 +3046,8 @@ impl Controller {
                 self.inline_prompt_kind = PromptKind::Shell;
                 self.inline_prompt.open(PromptKind::Shell);
             }
+            // F1 / header menu: present the about dialog.
+            Effect::About => self.open_about(),
             Effect::CompressPrompt { default_name } => {
                 // `ca`: archive-name prompt prefilled with the cursor name
                 // without extension (preselected → overwrite).
@@ -6342,6 +6384,77 @@ impl Controller {
             })
             .build();
         self.toast_overlay.add_toast(toast);
+    }
+
+    /// About dialog with the bundled zuki logo, version and license.
+    /// Custom `adw::Dialog` — the GNOME-standard about widgets
+    /// (`adw::AboutWindow`, `adw::AboutDialog`) only accept an icon
+    /// *name* from the icon theme, no custom image (no `logo`
+    /// property on either class, verified against the installed
+    /// libadwaita 1.10). Esc and the close button close it natively;
+    /// the open dialog counts in `open_dialogs` (keyboard guard +
+    /// smoke report) and in `about_dialog` (no double dialogs).
+    fn open_about(&mut self) {
+        if self.about_dialog.is_some() {
+            return;
+        }
+        let bytes = glib::Bytes::from_static(include_bytes!("../../../data/zuki-logo.png"));
+        let stream = gio::MemoryInputStream::from_bytes(&bytes);
+        let logo = gdk_pixbuf::Pixbuf::from_stream(&stream, None::<&gio::Cancellable>)
+            .expect("the bundled logo must decode");
+        let texture = gdk::Texture::for_pixbuf(&logo);
+        let picture = gtk::Picture::builder()
+            .paintable(&texture)
+            .content_fit(gtk::ContentFit::Contain)
+            .build();
+        picture.set_size_request(128, 128);
+        picture.set_halign(gtk::Align::Center);
+        let name = gtk::Label::builder().label("Zuki").build();
+        name.add_css_class("title-1");
+        name.set_halign(gtk::Align::Center);
+        let version = gtk::Label::builder()
+            .label(format!("v{}", env!("CARGO_PKG_VERSION")))
+            .build();
+        version.add_css_class("dim-label");
+        version.set_halign(gtk::Align::Center);
+        let comments = gtk::Label::builder().label(t0("y-about-comments")).build();
+        comments.set_wrap(true);
+        comments.set_justify(gtk::Justification::Center);
+        comments.set_max_width_chars(30);
+        comments.add_css_class("dim-label");
+        comments.set_halign(gtk::Align::Center);
+        let license = gtk::Label::builder().label(t0("y-about-license")).build();
+        license.add_css_class("dim-label");
+        license.set_halign(gtk::Align::Center);
+        license.set_margin_top(16);
+
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        vbox.set_margin_top(24);
+        vbox.set_margin_bottom(24);
+        vbox.set_margin_start(24);
+        vbox.set_margin_end(24);
+        vbox.append(&picture);
+        vbox.append(&name);
+        vbox.append(&version);
+        vbox.append(&comments);
+        vbox.append(&license);
+        let about = adw::Dialog::builder()
+            .title(t0("y-about-menu"))
+            .content_width(340)
+            .child(&vbox)
+            .build();
+        self.open_dialogs += 1;
+        let myself = self.myself_weak();
+        about.connect_closed(move |_| {
+            if let Some(lock) = myself.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                this.about_dialog = None;
+            }
+        });
+        self.about_dialog = Some(about.clone());
+        about.present(Some(&self.window));
     }
 
     /// Runs an external command (yazi `spawn`) detached via `sh -c`.
