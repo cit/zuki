@@ -166,6 +166,12 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   and every one of them is filtered by `is_modifier_keyval` — including
   Shift_Lock (`0xffe6`), which an earlier range ending at `0xffe7`
   silently mapped to an F key.
+- **Touchpad swipe = history (`since feat/touchpad-swipe-history`):**
+  two-finger swipes arrive as synthesized `A-Left`/`A-Right` key events
+  (compositor behavior) and are bound in `[mgr]` to `back`/`forward`
+  (same actions as `H`/`L`). Plain `<Left>`/`<Right>` keep their
+  leave/enter meaning — the Alt modifier is what distinguishes a swipe
+  from a key. Without the binding a swipe shows "No binding for A-Left".
 - **Rename (`r`):** the reducer validates the new name — empty, `/`
   separators and the literal names `.`/`..` are rejected
   (`y-invalid-name`): `.`/`..` resolve OUTSIDE the entry's parent

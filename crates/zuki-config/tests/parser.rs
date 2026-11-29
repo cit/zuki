@@ -64,13 +64,13 @@ fn actions_are_tokenized_with_quotes() {
 fn preset_contains_all_contexts_and_bindings() {
     let map = preset();
     assert_eq!(map.bindings.len(), 8);
-    assert_eq!(map.total_bindings(), 261);
+    assert_eq!(map.total_bindings(), 263);
     assert_eq!(map.total_sequences(), 38);
     assert_eq!(map.action_counts().len(), 65);
     assert!(map.duplicates().is_empty(), "{:?}", map.duplicates());
 
     let expected = [
-        (Context::Mgr, 123),
+        (Context::Mgr, 125),
         (Context::Tasks, 12),
         (Context::Spot, 15),
         (Context::Pick, 10),
@@ -172,6 +172,28 @@ fn resolves_full_sequences_and_multi_actions() {
 }
 
 #[test]
+fn touchpad_swipes_are_history_bindings() {
+    // Two-finger swipes arrive as Alt+arrows (the compositor synthesizes
+    // the key events); they must walk the directory history.
+    let map = preset();
+
+    let resolution = map.resolve(Context::Mgr, &[key("<A-Left>")]);
+    let binding = resolution.exact.expect("A-Left is bound");
+    assert_eq!(binding.actions[0].name, "back");
+
+    let resolution = map.resolve(Context::Mgr, &[key("<A-Right>")]);
+    let binding = resolution.exact.expect("A-Right is bound");
+    assert_eq!(binding.actions[0].name, "forward");
+
+    // Plain arrow keys keep their leave/enter meaning.
+    let resolution = map.resolve(Context::Mgr, &[key("<Left>")]);
+    assert_eq!(
+        resolution.exact.expect("Left is bound").actions[0].name,
+        "leave"
+    );
+}
+
+#[test]
 fn prepend_and_append_merge_in_order() {
     let user = r#"
 [mgr]
@@ -188,7 +210,7 @@ append_keymap = [
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let bindings = map.context_bindings(Context::Mgr);
-    assert_eq!(bindings.len(), 125); // 123 Default + 2 User
+    assert_eq!(bindings.len(), 127); // 125 Default + 2 User
     assert_eq!(bindings[0].source, BindingSource::Prepend);
     assert_eq!(bindings.last().unwrap().source, BindingSource::Append);
 
@@ -203,8 +225,8 @@ append_keymap = [
     macos.apply_user_str(user, TargetOs::Macos).unwrap();
     assert_eq!(
         macos.context_bindings(Context::Mgr).len(),
-        124,
-        "for = linux must be skipped on macOS (123 Defaults + 1 macOS-User-Key)"
+        126,
+        "for = linux must be skipped on macOS (125 Defaults + 1 macOS-User-Key)"
     );
 }
 
@@ -225,8 +247,8 @@ append_keymap = [
     let bindings = linux.context_bindings(Context::Mgr);
     assert_eq!(
         bindings.len(),
-        125,
-        "F6/F8 are skipped; F7 matches unix and F9 matches all (123 Defaults + 2 User)"
+        127,
+        "F6/F8 are skipped; F7 matches unix and F9 matches all (125 Defaults + 2 User)"
     );
     assert_eq!(bindings.last().unwrap().chord_string(), "<F9>");
 }
@@ -282,7 +304,7 @@ prepend_keymap = [{ on = "j", run = "plugin custom", desc = "Override" }]
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     // The preset slot 'j' is replaced, not duplicated.
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 123);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 125);
 
     let resolution = map.resolve(Context::Mgr, &[key("j")]);
     assert_eq!(resolution.exact.unwrap().actions[0].name, "plugin");
@@ -298,7 +320,7 @@ append_keymap = [{ on = "j", run = "plugin custom" }]
     let mut map = preset();
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 123);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 125);
 
     let resolution = map.resolve(Context::Mgr, &[key("j")]);
     assert_eq!(resolution.exact.unwrap().actions[0].name, "arrow");
@@ -314,7 +336,7 @@ prepend_keymap = [{ on = "j", run = "noop" }]
     let mut map = preset();
     let diagnostics = map.apply_user_str(user, TargetOs::Linux).unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 122);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 124);
     assert!(map.resolve(Context::Mgr, &[key("j")]).is_empty());
     assert!(
         !map.action_counts().contains_key("noop"),
@@ -337,7 +359,7 @@ prepend_keymap = [{ on = "<Foo>", run = "quit" }]
             .any(|diagnostic| diagnostic.message.contains("skipped binding")),
         "{diagnostics:?}"
     );
-    assert_eq!(map.context_bindings(Context::Mgr).len(), 123);
+    assert_eq!(map.context_bindings(Context::Mgr).len(), 125);
 }
 
 #[test]
@@ -355,5 +377,5 @@ keymap = [{ on = "x", run = "quit" }]
             .any(|diagnostic| diagnostic.message.contains("unknown context")),
         "{diagnostics:?}"
     );
-    assert_eq!(map.total_bindings(), 261);
+    assert_eq!(map.total_bindings(), 263);
 }

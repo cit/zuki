@@ -27,6 +27,7 @@ closing on the About dialog (`F1`):
 - Tabs (multiple views, rename via `t r`)
 - Editable location bar (`<C-l>`)
 - zoxide integration (`z` / `Z`) and jump prompt (cwd walk, `Ctrl-Space`)
+- Two-finger touchpad swipes for history (swipe left = back, right = forward)
 - Jump to newest entry (`g n`), find / filter (`/`, `?`, `f`), hidden files
 - Which-Key menu for key hints
 

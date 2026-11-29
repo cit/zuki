@@ -48,6 +48,10 @@ keymap = [
 	{ on = "H", run = "back",    desc = "Back to previous directory" },
 	{ on = "L", run = "forward", desc = "Forward to next directory" },
 
+	# Two-finger touchpad swipes arrive as Alt+Left / Alt+Right.
+	{ on = "<A-Left>",  run = "back",    desc = "Back to previous directory (touchpad: swipe left)" },
+	{ on = "<A-Right>", run = "forward", desc = "Forward to next directory (touchpad: swipe right)" },
+
 	# Toggle
 	{ on = "<Space>", run = [ "toggle", "arrow 1" ], desc = "Toggle the current selection state" },
 	{ on = "<C-a>",   run = "toggle_all --state=on", desc = "Select all files" },
