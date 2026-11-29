@@ -19,7 +19,10 @@ jobs:
           pacman -Syu --noconfirm --needed \
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
             gtksourceview5 \
-            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
+            zip unzip
+          # zip/unzip: the archive compress/extract end-to-end test shells
+          # out to them; the Arch base image does not include either.
       - uses: actions/checkout@v4
       - name: Cache cargo
         uses: actions/cache@v4
