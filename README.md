@@ -10,28 +10,45 @@ terminal dependency and without painting a TUI into a GTK window.
 
 ![Zuki](docs/screenshot.png)
 
-> **Status: M1 — well advanced.** The workspace builds, 363 tests are
-> green, and the application covers most of Yazi's core scope:
-> Miller-Columns layout, navigation/history, hidden files, tabs (incl.
-> renaming via `t r`), Which-Key menu, Find/Filter (`/`, `?`, `f`),
-> visual mode with multi-selection, file ops (yank/paste/delete/rename/
-> create), trash bin view (`g t`, empty with `E`; `D` = permanent
-> delete), Compress/Extract (`ca`/`cx`, Enter on an archive = extract),
-> file info (`i`, incl. combined info for marked entries), clipboard
-> copy (`c c` path/URL/filename variants), jump to newest (`g n`),
-> FS watch-based auto-reload, Open-With dialog, zoxide (`z`/`Z`),
-> Jump (`z` → cwd-walk with `Ctrl-Space`), Task-Manager (`w`), shell
-> search (`s` via fd, `S` via rg), file type icons from the icon theme,
-> English and German UI, syntax-highlighted text preview
-> (GtkSourceView), an editable location bar (`<C-l>`), an about dialog
-> (`F1` / header menu), drag & drop (dropping in copies the files into
-> the current directory), and previews for
-> text/JSON/image/**PDF**/directory/**archive** (entry list for
-> zip/tar/7z/rar, plus compressed-text files like `notes.log.gz`)/
-> **video** (first frame + duration)/**audio** (waveform + duration)/
-> **fonts** (specimen sheet)/binary.
-> Still missing: bulk rename in visual mode, parent hover preview,
-> and sort by clicking column headers.
+## Features
+
+**Navigation**
+
+- Miller-Columns layout (parent / current / preview) with navigation and history
+- Tabs (multiple views, rename via `t r`)
+- Editable location bar (`<C-l>`)
+- zoxide integration (`z` / `Z`) and jump prompt (cwd walk, `Ctrl-Space`)
+- Jump to newest entry (`g n`), find / filter (`/`, `?`, `f`), hidden files
+- Which-Key menu for key hints
+
+**File operations**
+
+- Visual mode with multi-selection
+- Yank / paste (copy & move), rename, create, delete
+- Trash bin view (`g t`), empty trash (`E`), permanent delete (`D`)
+- Compress & extract (`ca` / `cx`; Enter on an archive extracts it)
+- File info (`i`), incl. combined info for marked entries
+- Clipboard copy (`c c`: path, URL, filename variants)
+- Shell search by name (`s` via fd) and by content (`S` via ripgrep)
+- Open-With dialog
+- Drag & drop (dropping files in copies them into the current directory)
+
+**Previews & display**
+
+- Text (syntax-highlighted via GtkSourceView), JSON, image, directory, binary
+- PDF pages, video first frame + duration, audio waveform + duration
+- Font specimen sheets, archive entry lists (zip/tar/7z/rar), compressed text files
+- File type icons from the icon theme
+- Auto-reload on filesystem changes, task manager (`w`)
+
+**Platform**
+
+- Native GTK4 / libadwaita (GNOME look, light & dark)
+- English and German UI
+- About dialog (`F1` / header menu)
+- CI on every push (fmt, clippy, 363 unit tests)
+
+*Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 
 ## Previews
 
