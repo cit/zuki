@@ -132,15 +132,25 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   within ~20 ms. Exit status is tolerated as before (error only with a
   stderr message), cancelled = `Err("zoxide query cancelled")`.
 - **External commands (`spawn`/`shell`):** keymap actions `spawn <cmd>` and
-  `shell [flags] <cmd>` run through the **RAW run string** (`zuki_config::Action.raw`),
-  because the tokenizer unquotes Quotes/`$VARS`. `map_action` does not receive the raw
-  string (4-argument signature, 9 tests) — `spawn`/`shell` are handled separately in
-  `actions_from_binding`. The reducer resolves placeholders (CWD/PWD, SELECTED, CURRENT);
-  the UI runs detached `sh -c` with the env vars `PWD`/`CWD`/`SELECTED`/`CURRENT`
-  (`spawn_shell_command` + `shell_quote`). Flags
-  `--orphan`/`--confirm`/`--block`/`--no-args`/`--interactive` are filtered; v1: everything
-  detached; bare `shell`/`--interactive` → `$` inline prompt
-  (`PromptKind::Shell`, Enter=Commit, Esc=Cancel).
+  `shell [flags] <cmd>` run detached via `sh -c`. The command is built from the
+  **unquoted tokens** (`shell_command_from_args` in `zuki-core::action`: flags
+  filtered, the rest joined by single spaces) — the run string's quotes are
+  keymap syntax, consumed at PARSE time (yazi parity: `"nautilus ."` is ONE
+  token = command `nautilus .`). The RAW run string must NOT be fed to `sh -c`:
+  it would leak the quotes (`sh -c '"nautilus ."'` = a command literally named
+  `nautilus .` → rc 127, silently swallowed because stderr goes to `/dev/null`
+  and the child is never waited for) — that was the `N`/nautilus user bug
+  (fix/shell-quoted-command). To pass literal quotes to the inner shell, quote
+  the WHOLE command as one token (`shell "sh -c 'echo $PWD'"`). `map_action`
+  does not receive the command (4-argument signature, 9 tests) —
+  `spawn`/`shell` are handled separately in `actions_from_binding`.
+  Placeholders (CWD/PWD, SELECTED, CURRENT) are provided as the `sh -c`
+  child's env vars `PWD`/`CWD`/`SELECTED`/`CURRENT` (`spawn_shell_command` +
+  `shell_quote`); the shell expands them unquoted, which re-parses the
+  `shell_quote`d `SELECTED`. Flags `--orphan`/`--confirm`/`--block`/
+  `--no-args`/`--interactive` are filtered; v1: everything detached; bare
+  `shell`/`--interactive` → `$` inline prompt (`PromptKind::Shell`,
+  Enter=Commit, Esc=Cancel).
 - **Key input (`zuki_config::key::from_keyval`):** the single translation
   point from GDK keyvals to yazi keys, used by the main `handle_key`.
   Modifier-only keyvals (Shift/Ctrl/Alt/Super/lock/level-shift keys)

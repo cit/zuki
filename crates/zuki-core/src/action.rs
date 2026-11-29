@@ -379,38 +379,15 @@ pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) 
         if action.name == "noop" {
             continue;
         }
-        // `spawn` is handled separately: it needs the RAW run string
-        // (quotes, `$VARS`), not the tokenized arg list.
-        if action.name == "spawn" {
-            if let Some(shell) = action.raw.trim().strip_prefix("spawn") {
-                let command = shell.trim();
-                if !command.is_empty() {
-                    out.push(Action::Shell {
-                        command: command.to_string(),
-                    });
-                }
-            }
-            continue;
-        }
-        // `shell` like `spawn`: needs the RAW string (quotes, $VARS).
-        // `shell --interactive` (yazi `;`) opens the prompt;
-        // `shell --orphan/--confirm <cmd>` runs <cmd> detached
-        // (flags are filtered, the rest is the command).
-        if action.name == "shell" {
-            let rest = action.raw.trim().strip_prefix("shell").unwrap_or("").trim();
-            let command = rest
-                .split_whitespace()
-                .filter(|t| {
-                    !matches!(
-                        *t,
-                        "--orphan" | "--confirm" | "--block" | "--no-args" | "--interactive"
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            if command.is_empty() {
+        // `spawn`/`shell` are handled separately: the `sh -c` command is
+        // built from the UNQUOTED tokens (see
+        // `shell_command_from_args`). `shell` with no command
+        // (`shell --interactive`, yazi `;`) opens the inline prompt.
+        if action.name == "spawn" || action.name == "shell" {
+            let command = shell_command_from_args(&action.args);
+            if action.name == "shell" && command.is_empty() {
                 out.push(Action::ShellPrompt);
-            } else {
+            } else if !command.is_empty() {
                 out.push(Action::Shell { command });
             }
             continue;
@@ -420,6 +397,37 @@ pub fn actions_from_binding(binding: &Binding, cwd: &Path, home: Option<&Path>) 
         }
     }
     out
+}
+
+/// The `sh -c` command of a `spawn`/`shell` binding: the unquoted
+/// tokens with the known flags removed, joined by single spaces.
+///
+/// Like yazi, zuki consumes the run string's quotes at the PARSER
+/// layer — they are keymap syntax, not shell syntax. `run = 'shell
+/// "nautilus ."'` therefore yields the command `nautilus .`. Feeding
+/// the raw string to `sh -c` instead would leak the quotes:
+/// `sh -c '"nautilus ."'` looks up a command literally named
+/// `nautilus .` and fails with rc 127 — silently (stderr goes to
+/// `/dev/null`, the child is never waited for). To pass literal
+/// quotes to the inner shell, quote the WHOLE command as one token:
+/// `run = 'shell "sh -c \'echo $PWD\'"'`.
+///
+/// `$VARS` (PWD/SELECTED/CURRENT) survive the tokenizer verbatim;
+/// the UI provides them as environment variables of the `sh -c`
+/// child, so they expand shell-side (unquoted expansion re-parses
+/// the `shell_quote`d `SELECTED`, which is what the env contract
+/// expects).
+fn shell_command_from_args(args: &[String]) -> String {
+    args.iter()
+        .filter(|t| {
+            !matches!(
+                t.as_str(),
+                "--orphan" | "--confirm" | "--block" | "--no-args" | "--interactive"
+            )
+        })
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) fn map_action(
@@ -664,22 +672,22 @@ mod tests {
     }
 
     #[test]
-    fn maps_spawn_to_shell_with_raw_command() {
+    fn maps_spawn_to_shell_command() {
         let cwd = Path::new("/work");
         let home = Path::new("/home/u");
         let spawn = |run: &str| {
             let action = zuki_config::Action::parse(run).unwrap();
             let mut binding = binding(&[("noop", &[])]);
-            // Replace the Noop with the parsed spawn action; `raw`
-            // carries the original run line (quotes, $VARS) — that is
-            // the decisive difference from the token view.
             binding.actions = vec![action];
             actions_from_binding(&binding, cwd, Some(home))
         };
+        // Quotes are consumed at the parser layer (yazi parity):
+        // `"$PWD"` becomes the unquoted token `$PWD`, which the
+        // shell expands against the UI's env contract.
         assert_eq!(
             spawn(r#"spawn kitty --start-directory "$PWD""#),
             [Action::Shell {
-                command: r#"kitty --start-directory "$PWD""#.to_string()
+                command: "kitty --start-directory $PWD".to_string()
             }]
         );
         // Placeholders for selection: `$SELECTED`/`$CURRENT` stay
@@ -687,7 +695,14 @@ mod tests {
         assert_eq!(
             spawn(r#"spawn echo "$SELECTED" "$CURRENT""#),
             [Action::Shell {
-                command: r#"echo "$SELECTED" "$CURRENT""#.to_string()
+                command: "echo $SELECTED $CURRENT".to_string()
+            }]
+        );
+        // A quoted multi-word command is ONE token.
+        assert_eq!(
+            spawn(r###"spawn "nautilus .""###),
+            [Action::Shell {
+                command: "nautilus .".to_string()
             }]
         );
         // Empty spawn (name only) → no action.
@@ -701,8 +716,6 @@ mod tests {
         let shell = |run: &str| {
             let action = zuki_config::Action::parse(run).unwrap();
             let mut binding = binding(&[("noop", &[])]);
-            // `raw` carries the original run line — just as
-            // decisive for `shell` as for `spawn` (quotes, $VARS).
             binding.actions = vec![action];
             actions_from_binding(&binding, cwd, Some(home))
         };
@@ -714,14 +727,28 @@ mod tests {
                 command: "kitty".to_string()
             }]
         );
+        // yazi `N` binding from the user keymap (regression): the
+        // quoted multi-word command `"nautilus ."` is ONE token, so
+        // the `sh -c` command is `nautilus .` — with the quotes
+        // leaked into the raw string, `sh -c '"nautilus ."'` would
+        // look up a command literally named `nautilus .` and fail
+        // silently with rc 127.
+        assert_eq!(
+            shell(r##"shell --orphan --confirm "nautilus .""##),
+            [Action::Shell {
+                command: "nautilus .".to_string()
+            }]
+        );
         // Bare `shell` (yazi `;` = `shell --interactive`) → prompt.
         assert_eq!(shell("shell"), [Action::ShellPrompt]);
         assert_eq!(shell("shell --interactive"), [Action::ShellPrompt]);
-        // Command with internal quotes: the raw rest stays 1:1 intact.
+        assert_eq!(shell("shell --block --interactive"), [Action::ShellPrompt]);
+        // To pass literal quotes to the inner shell, quote the WHOLE
+        // command as one token (yazi semantics).
         assert_eq!(
-            shell(r#"shell --orphan sh -c 'echo "$PWD"'"#),
+            shell(r###"shell --orphan "sh -c 'echo $PWD'""###),
             [Action::Shell {
-                command: r#"sh -c 'echo "$PWD"'"#.to_string()
+                command: r###"sh -c 'echo $PWD'"###.to_string()
             }]
         );
     }
