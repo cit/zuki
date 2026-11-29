@@ -227,6 +227,12 @@ pub enum Action {
     Copy {
         ty: CopyType,
     },
+    /// `F1` (all keymap contexts) / header menu ("About Zuki"): open
+    /// the about dialog (the UI presents a custom `adw::Dialog` with
+    /// logo, version and license). Yazi parity note: yazi uses F1 for
+    /// its help screen in every context; zuki keeps help on `~` (also
+    /// bound in every context) and gives F1 to about.
+    About,
     Quit,
 }
 
@@ -333,6 +339,9 @@ pub enum Effect {
     CompressPrompt {
         default_name: String,
     },
+    /// Request to the UI to present the about dialog
+    /// (`adw::AboutWindow` with the zuki logo, version and license).
+    About,
     /// Compress the selection into ONE archive in `dst` (== cwd). `archive`
     /// is the target archive as a `PathBuf` (absolute or relative to `dst`);
     /// the UI derives the format from the extension.
@@ -587,6 +596,8 @@ pub(crate) fn map_action(
         // File info: `fileinfo` opens the inspector for the
         // cursor entry (zuki's own, yazi has only mediainfo for media).
         "fileinfo" => Some(Action::FileInfo),
+        // About dialog (F1 / header menu).
+        "about" => Some(Action::About),
         // Clipboard copy (yazi `copy <type>`): the first argument
         // selects what is copied per focused entry. `dirname` is a
         // yazi alias for `dirpath`. Unknown types stay unmapped.
@@ -768,6 +779,10 @@ mod tests {
         assert_eq!(
             actions_from_binding(&binding(&[("fileinfo", &[])]), cwd, Some(home)),
             [Action::FileInfo]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("about", &[])]), cwd, Some(home)),
+            [Action::About]
         );
     }
 

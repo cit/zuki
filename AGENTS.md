@@ -595,6 +595,29 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   (the status label gets `hexpand` to push it right). Locale-independent
   (no i18n key — same rule as the window title). Also in the smoke
   report as `version=`.
+- **About dialog (header menu, `since feat/about-dialog`):** hamburger
+  `gtk::MenuButton` (rightmost header widget, GNOME convention) with a
+  single "About Zuki" item (i18n `y-about-menu`) that fires the
+  `win.about` window action — a `gio::SimpleAction` registered on the
+  window once the controller exists, dispatching `Action::About`
+  through the controller like a keypress. **Key binding: `F1` in all
+  seven keymap contexts** (yazi parity note: yazi uses F1 for its help
+  screen in every context; zuki keeps help on `~`, which is also bound
+  in every context). Smoke testable directly with
+  `--smoke-keys "<F1>"` (default keymap, `dialogs_open=1`). The UI
+  presents a CUSTOM `adw::Dialog` via `present(Some(&window))` with
+  `connect_closed` cleanup — the GNOME-standard about widgets
+  (`adw::AboutWindow`, `adw::AboutDialog`) only accept an icon *name*
+  from the icon theme, no custom image (neither class has a `logo`
+  property; verified via `nm -D` against the installed libadwaita
+  1.10, which is why the logo had to be drawn ourselves). The dialog
+  is tracked in `about_dialog` (no double dialogs) and counted in
+  `open_dialogs` (keyboard guard + `dialogs_open=` in the smoke
+  report). Layout: logo `gtk::Picture` (128 px, contain), name
+  (`title-1`), `v{version}` (dim), wrapped centered comments (dim),
+  license label (dim, i18n `y-about-license`). The bundled logo
+  `data/zuki-logo.png` (512 px, `include_bytes!`) is decoded via
+  `gdk_pixbuf::Pixbuf::from_stream` → `gdk::Texture::for_pixbuf`.
 - **Smoke report**: `zuki-smoke: cwd=…` at the end of the run on stderr. All keys that
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline

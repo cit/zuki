@@ -610,3 +610,8 @@ y-err-source-name-dash = Quellennamen, die mit "-" beginnen, werden nicht unters
 y-err-unsafe-archive-entry = ungesicherer Archiv-Eintrag: { $entry }
 
 y-err-trash-unavailable = Papierkorb nicht verfügbar, { $error }
+
+y-about-menu = Über Zuki
+y-about-license = MIT-Lizenz
+y-tooltip-about = Über-Dialog öffnen
+y-about-comments = Ein natives GTK4/libadwaita-Dateimanager mit yazi-Workflow.

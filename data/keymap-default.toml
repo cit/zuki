@@ -173,7 +173,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [tasks]
@@ -195,7 +195,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [spot]
@@ -221,7 +221,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [pick]
@@ -240,7 +240,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [input]
@@ -335,7 +335,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [confirm]
@@ -357,7 +357,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [cmp]
@@ -378,7 +378,7 @@ keymap = [
 
 	# Help
 	{ on = "~",    run = "help", desc = "Open help" },
-	{ on = "<F1>", run = "help", desc = "Open help" },
+	{ on = "<F1>", run = "about", desc = "About zuki" },
 ]
 
 [help]

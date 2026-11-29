@@ -8,6 +8,7 @@ description = "GTK4/libadwaita user interface for Zuki"
 
 [dependencies]
 gdk4.workspace = true
+gdk-pixbuf.workspace = true
 gio.workspace = true
 glib.workspace = true
 gtk4.workspace = true
