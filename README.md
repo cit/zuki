@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="data/zuki-logo.png" width="256" alt="Zuki logo"/>
+</div>
+
 # Zuki
 
 A native **GTK4/libadwaita file manager** for Linux that replicates the
