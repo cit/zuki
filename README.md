@@ -15,7 +15,9 @@ terminal dependency and without painting a TUI into a GTK window.
 Keyboard navigation, live previews for video, PDF, audio and fonts,
 closing on the About dialog (`F1`):
 
-<video src="docs/demo.mp4" controls autoplay loop muted></video>
+![Zuki demo](docs/demo.gif)
+
+<sub>[▶ Watch the full demo (MP4, 21 s)](https://github.com/cit/zuki/blob/main/docs/demo.mp4)</sub>
 
 ## Features
 
