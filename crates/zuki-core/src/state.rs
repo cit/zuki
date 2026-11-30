@@ -1132,7 +1132,11 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::TabSwitch(idx) => {
             let new = state.tab_switch(idx);
             state.status = Status::Info(t("y-tab", &[("n", Value::num(new as i64 + 1))]));
-            vec![Effect::RefreshList]
+            // The switched-to tab may show a stale listing (external
+            // changes while it was in the background), and the FS
+            // monitor still watches the old tab's directory — the
+            // in-place reload fixes both.
+            vec![Effect::RefreshList, Effect::RefreshActiveTab]
         }
         Action::TabSwitchRelative(delta) => {
             let new = if delta >= 0 {
@@ -1141,7 +1145,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.tab_prev()
             };
             state.status = Status::Info(t("y-tab", &[("n", Value::num(new as i64 + 1))]));
-            vec![Effect::RefreshList]
+            vec![Effect::RefreshList, Effect::RefreshActiveTab]
         }
         Action::TabSwap(delta) => {
             let n = state.tabs.len();
@@ -1152,7 +1156,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             let wrapped = (active + delta).rem_euclid(n as i32) as usize;
             state.tabs.swap(active as usize, wrapped);
             state.active_tab = wrapped;
-            vec![Effect::RefreshList]
+            vec![Effect::RefreshList, Effect::RefreshActiveTab]
         }
         Action::TabRenamePrompt => {
             // The UI opens an inline prompt, prefilled with the current title.
@@ -1488,6 +1492,27 @@ mod tests {
         assert_eq!(state.tabs[0].name.as_deref(), Some("build"));
         assert_eq!(state.tabs[0].title(), "build");
         assert_eq!(effects, vec![Effect::RefreshList]);
+    }
+
+    #[test]
+    fn tab_switch_requests_fresh_listing() {
+        // A switched-to tab must re-read its directory in place:
+        // external changes while it was in the background never reach
+        // the FS monitor (inotify is not retroactive), and the monitor
+        // itself is only reinstalled by the load. TabNew/TabClose already
+        // emit LoadDirectory; the plain switches must not forget it.
+        let mut state = AppState::new(PathBuf::from("/a"));
+        reduce(&mut state, Action::TabNew); // two tabs, active = 1
+        let expected = vec![Effect::RefreshList, Effect::RefreshActiveTab];
+
+        let effects = reduce(&mut state, Action::TabSwitch(0));
+        assert_eq!(effects, expected);
+
+        let effects = reduce(&mut state, Action::TabSwitchRelative(1));
+        assert_eq!(effects, expected);
+
+        let effects = reduce(&mut state, Action::TabSwap(1));
+        assert_eq!(effects, expected);
     }
 
     #[test]

@@ -3026,6 +3026,18 @@ impl Controller {
                 self.request_parent_list();
                 self.request_preview();
             }
+            // Tab switch (t 1..9 / [ / ] / swap): the switched-to tab may
+            // show a STALE listing — external changes while it was in the
+            // background never reach the FS monitor (inotify is not
+            // retroactive), and the monitor still watches the PREVIOUS
+            // tab's directory (it is only (re)installed by
+            // `load_directory`). One in-place reload fixes both; the
+            // no-op skip in `apply_directory_batch` makes the common
+            // "nothing changed" case free.
+            Effect::RefreshActiveTab => {
+                self.pending_reload_in_place = true;
+                self.load_directory(self.state.cwd.clone());
+            }
             // Zoxide prompt need: the UI shows the dialog with a live query.
             Effect::ZoxidePrompt => self.open_zoxide_prompt(),
             // Jump prompt ("z", fzf-like): the UI opens the dialog and
