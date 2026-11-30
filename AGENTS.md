@@ -545,6 +545,16 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   (event-storm guard against tar extraction, etc.). Filtered on Create/Delete/Move/Renamed,
   not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
   from other paths — races on fast tab/navigation changes.
+  **Tab switch = in-place reload (`since fix/stale-tab-reload`):** `TabSwitch` /
+  `TabSwitchRelative` / `TabSwap` emit `Effect::RefreshActiveTab` → the UI sets
+  `pending_reload_in_place` + `load_directory(active cwd)`. Without it the monitor
+  kept watching the PREVIOUS tab's directory after a switch (it is only reinstalled
+  by `load_directory`) and changes that happened while a tab sat in the background
+  never surfaced (inotify is not retroactive) — downloads to the tab you were
+  looking at simply didn't appear until a manual reload. `TabNew`/`TabClose`
+  already emitted `LoadDirectory` and are unchanged; the no-op skip in
+  `apply_directory_batch` makes the "nothing changed" switch free
+  (`noop_reloads=`).
   **No-op skip (`since fix/watch-noop-reload`):** the final batch of a watch-triggered
   IN-PLACE reload is compared with `state.entries` via `zuki_core::entries_unchanged`
   (name/kind/size/mtime/symlink target per position; the `selected` UI flag is NOT

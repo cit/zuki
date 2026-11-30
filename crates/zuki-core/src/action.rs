@@ -287,6 +287,16 @@ pub enum Effect {
     /// Esc in normal mode). The UI should refill the list without
     /// touching anything else.
     RefreshList,
+    /// The active tab was (re)activated by a tab switch
+    /// (`TabSwitch`/`TabSwitchRelative`/`TabSwap`): the UI must silently
+    /// re-read the tab's directory in place. Two things are wrong after a
+    /// plain switch: (1) external changes that happened while the tab was
+    /// in the background never reach the FS monitor (inotify is not
+    /// retroactive), so the cached listing is stale; (2) the monitor
+    /// itself still watches the PREVIOUS tab's directory, because it is
+    /// only (re)installed by `load_directory`. The in-place reload fixes
+    /// both at once.
+    RefreshActiveTab,
     /// "Open with …" dialog for this path: the UI lists apps and opens
     /// after selection. (Not from the worker — needs `gio::AppInfo`).
     OpenInteractive {
