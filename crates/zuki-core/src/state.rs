@@ -489,6 +489,42 @@ impl AppState {
     }
 }
 
+/// Paste focus (`since feat/paste-focus`): given the fresh listing
+/// (entry space), the visible indices and the ACTUAL target paths of a
+/// finished paste, map them onto the selection: every pasted entry is
+/// marked (`selected`, entry space) and the cursor lands on the first
+/// pasted entry in visible order (visible space). Nautilus/Explorer
+/// semantics — after a paste the pasted items ARE the selection.
+///
+/// Returns `None` when no target is present in the listing (the paste
+/// failed entirely, or the entries were removed before the reload
+/// landed). Targets are the real destination paths (collision suffixes
+/// and force-overwrites included), so matching is exact.
+pub fn paste_focus(
+    entries: &[FileEntry],
+    visible: &[usize],
+    targets: &[PathBuf],
+) -> Option<(std::collections::BTreeSet<usize>, usize)> {
+    if targets.is_empty() {
+        return None;
+    }
+    let target_set: std::collections::HashSet<&PathBuf> = targets.iter().collect();
+    let mut selected = std::collections::BTreeSet::new();
+    let mut cursor: Option<usize> = None;
+    for (view_idx, &entry_idx) in visible.iter().enumerate() {
+        let Some(entry) = entries.get(entry_idx) else {
+            continue;
+        };
+        if target_set.contains(&entry.path) {
+            if cursor.is_none() {
+                cursor = Some(view_idx);
+            }
+            selected.insert(entry_idx);
+        }
+    }
+    cursor.map(|cursor| (selected, cursor))
+}
+
 /// Executes an action and returns the necessary effects.
 pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
@@ -1513,6 +1549,51 @@ mod tests {
 
         let effects = reduce(&mut state, Action::TabSwap(1));
         assert_eq!(effects, expected);
+    }
+
+    #[test]
+    fn paste_focus_marks_targets_and_moves_cursor() {
+        // Entry space: a.txt, x.txt, z.txt — all visible.
+        let entries = vec![
+            entry("a.txt", false),
+            entry("x.txt", false),
+            entry("z.txt", false),
+        ];
+        let visible = vec![0, 1, 2];
+        let targets = vec![PathBuf::from("/work/x.txt"), PathBuf::from("/work/z.txt")];
+
+        let (selected, cursor) =
+            paste_focus(&entries, &visible, &targets).expect("targets present");
+        // Both pasted entries marked (entry space), cursor on the FIRST
+        // pasted entry in visible order (visible space).
+        assert_eq!(selected, std::collections::BTreeSet::from([1usize, 2usize]));
+        assert_eq!(cursor, 1);
+    }
+
+    #[test]
+    fn paste_focus_respects_visible_order_under_filter() {
+        // Entries a, b, c; the filter hides b → visible = [0, 2] (a, c).
+        // The pasted c sits at entry index 2 but visible index 1.
+        let entries = vec![
+            entry("a.txt", false),
+            entry("b.txt", false),
+            entry("c.txt", false),
+        ];
+        let visible = vec![0, 2];
+        let targets = vec![PathBuf::from("/work/c.txt")];
+
+        let (selected, cursor) = paste_focus(&entries, &visible, &targets).expect("target present");
+        assert_eq!(selected, std::collections::BTreeSet::from([2usize]));
+        assert_eq!(cursor, 1);
+    }
+
+    #[test]
+    fn paste_focus_absent_targets_is_none() {
+        let entries = vec![entry("a.txt", false)];
+        // Nothing pasted (all sources failed) or the entry vanished
+        // before the reload landed: no focus change.
+        assert!(paste_focus(&entries, &[0], &[]).is_none());
+        assert!(paste_focus(&entries, &[0], &[PathBuf::from("/work/gone.txt")]).is_none());
     }
 
     #[test]

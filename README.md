@@ -34,7 +34,7 @@ closing on the About dialog (`F1`):
 **File operations**
 
 - Visual mode with multi-selection
-- Yank / paste (copy & move), rename, create, delete
+- Yank / paste (copy & move; paste selects the pasted entries), rename, create, delete
 - Trash bin view (`g t`), empty trash (`E`), permanent delete (`D`)
 - Compress & extract (`ca` / `cx`; Enter on an archive extracts it)
 - File info (`i`), incl. combined info for marked entries

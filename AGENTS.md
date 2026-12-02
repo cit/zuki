@@ -467,6 +467,22 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   has an mtime, the status `y-jump-newest-none` is shown (empty listing →
   no-op like `g g`). No I/O, no effect — pure reducer logic; the keymap
   action is `jump newest`.
+- **Paste focus (`since feat/paste-focus`):** after a paste task
+  (`p`/`P`, and drop-in which routes through `run_paste`) finishes, the
+  pasted entries become the selection and the cursor moves to the first
+  one in visible order — Nautilus/Explorer semantics (deliberate
+  extension beyond yazi, which keeps the cursor in place). The FileOps
+  task collects the ACTUAL destination paths returned by `copy_tree` /
+  `move_entry` (collision `stem_N.ext` renames, `force` overwrites) and
+  sends `WorkerMsg::PasteFocus { path, targets }` right before the
+  `ReloadDirectory`. The controller holds it in `pending_paste_focus`
+  and `apply_directory_batch` consumes it when the reload batch for
+  that directory lands, guarded on `path == dst == state.cwd` (user
+  navigated away → dropped). The mapping is the pure, unit-tested
+  `zuki_core::state::paste_focus` (entry-space `selected`
+  BTreeSet + visible-space cursor). Failed sources are not focused; an
+  all-failed paste leaves the selection untouched (`paste_focus`
+  returns `None`).
 - **Clipboard copy (`c c`, `c C`, `c d`, `c D`, `c f`, `c n` — since
   feat/copy-clipboard):** yazi `copy <type>` parity. The reducer builds the
   text **purely** in `zuki_core::clip::clip_text` from `focused_paths`

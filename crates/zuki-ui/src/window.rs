@@ -25,7 +25,7 @@ use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
 use zuki_core::{
     Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event,
-    entries_unchanged, expand_path, reduce,
+    entries_unchanged, expand_path, paste_focus, reduce,
 };
 use zuki_fs::archive::{compress, extract};
 use zuki_fs::{
@@ -82,6 +82,14 @@ enum WorkerMsg {
     Toast { text: String, error: bool },
     /// After a file op: cwd should be reloaded.
     ReloadDirectory { path: PathBuf },
+    /// A paste task finished: the ACTUAL target paths (successful
+    /// sources only). Held in `pending_paste_focus` until the reload
+    /// batch for that directory arrives; `apply_directory_batch` then
+    /// marks the pasted entries (race-guarded on the active cwd).
+    PasteFocus {
+        path: PathBuf,
+        targets: Vec<PathBuf>,
+    },
     /// FS watch: file in the watched dir was created/deleted/moved.
     /// Controller debounced + re-loads via `Effect::ReloadCurrentDir`.
     WatchEvent { path: PathBuf },
@@ -284,6 +292,12 @@ struct Controller {
     /// the cursor stay stable. Set on the watch event and consumed in
     /// apply_directory_batch.
     pending_reload_in_place: bool,
+    /// A finished paste's actual target paths (`PasteFocus`), paired
+    /// with the destination directory. Consumed in
+    /// `apply_directory_batch` when the reload batch for that
+    /// directory lands: the pasted entries become the selection and
+    /// the cursor moves to the first one (Nautilus/Explorer semantics).
+    pending_paste_focus: Option<(PathBuf, Vec<PathBuf>)>,
     /// Count of watch reloads that were no-ops (entry set unchanged —
     /// e.g. transient files created and deleted within the 150 ms
     /// debounce window) and therefore skipped the store rebuild.
@@ -1004,6 +1018,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         watch: None,
         watch_generation: 0,
         pending_reload_in_place: false,
+        pending_paste_focus: None,
         noop_reloads: 0,
         clipboard_text: String::new(),
     }));
@@ -3171,6 +3186,7 @@ impl Controller {
             .submit(Lane::FileOps, Priority::User, move |token| {
                 let mut errors = Vec::new();
                 let mut copied = 0usize;
+                let mut targets = Vec::new();
                 for (index, src) in sources.iter().enumerate() {
                     if token.is_cancelled() {
                         break;
@@ -3181,7 +3197,12 @@ impl Controller {
                         copy_tree(src, &dst, force)
                     };
                     match result {
-                        Ok(_) => copied += 1,
+                        Ok(target) => {
+                            copied += 1;
+                            // The ACTUAL destination (collision suffixes,
+                            // force-overwrites) — used for the paste focus.
+                            targets.push(target);
+                        }
                         Err(error) => {
                             errors.push(format!("{}: {}", src.display(), error));
                         }
@@ -3196,6 +3217,12 @@ impl Controller {
                 let _ = tx.send(WorkerMsg::Toast {
                     text: message,
                     error,
+                });
+                // Paste focus: the pasted entries become the selection
+                // once the reload below has landed (apply_directory_batch).
+                let _ = tx.send(WorkerMsg::PasteFocus {
+                    path: dst.clone(),
+                    targets,
                 });
                 // Reload of the current folder so the paste becomes visible.
                 if let Effect::LoadDirectory { path } = after {
@@ -5698,13 +5725,27 @@ impl Controller {
             return;
         }
         let event = CoreEvent::DirectoryLoaded {
-            path,
+            path: path.clone(),
             entries: converted,
         };
         let effects = apply_event(&mut self.state, event);
         // Trash-view flag: the tab/window titles show the trash label
         // while the cwd is the trash `files` directory.
         self.state.active_mut().trash = trash::is_files_dir(&self.state.cwd);
+        // Paste focus: if a paste task just finished, the pasted
+        // entries become the selection (Nautilus/Explorer semantics).
+        // Only when this batch is the reload of the paste destination
+        // AND that directory is still the active cwd — otherwise the
+        // user moved on and the (stale) focus is simply dropped.
+        if let Some((dst, targets)) = self.pending_paste_focus.take()
+            && path == dst
+            && self.state.cwd == dst
+            && let Some((selected, cursor)) =
+                paste_focus(&self.state.entries, &self.state.visible_indices, &targets)
+        {
+            self.state.selected = selected;
+            self.state.cursor = cursor;
+        }
         if in_place {
             self.refresh_list_in_place();
         } else {
@@ -5843,6 +5884,12 @@ impl Controller {
             }
             WorkerMsg::Toast { text, error } => self.show_toast(&text, error),
             WorkerMsg::ReloadDirectory { path } => self.load_directory(path),
+            WorkerMsg::PasteFocus { path, targets } => {
+                // Remember where the paste landed; the reload (sent
+                // right after this message) applies the focus in
+                // `apply_directory_batch` when its batch arrives.
+                self.pending_paste_focus = Some((path, targets));
+            }
             WorkerMsg::WatchEvent { path } => {
                 // An event has arrived via the monitor callback.
                 // Debounce: bump the generation, and via a 150 ms timeout
