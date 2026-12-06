@@ -1560,16 +1560,18 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 return;
             }
+            // <C-n>/<C-p> (Emacs) and j/k (Vi) scroll the list.
             let help_scroll_key = {
                 let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
-                matches!(keyval, gdk::Key::n | gdk::Key::p) && ctrl
+                (matches!(keyval, gdk::Key::n | gdk::Key::p) && ctrl)
+                    || (matches!(keyval, gdk::Key::j | gdk::Key::k) && !ctrl)
             };
             if help_active && help_scroll_key {
                 let adj = controller_lock
                     .try_borrow()
                     .ok()
                     .and_then(|c| c.help_scroll_adj.clone());
-                let delta = if keyval == gdk::Key::n {
+                let delta = if matches!(keyval, gdk::Key::n | gdk::Key::j) {
                     HELP_SCROLL_STEP
                 } else {
                     -HELP_SCROLL_STEP
@@ -6710,8 +6712,11 @@ impl Controller {
             };
             let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let delta = match keyval {
+                // Emacs: <C-n>/<C-p>; Vi: plain j/k.
                 gdk::Key::n if ctrl => HELP_SCROLL_STEP,
                 gdk::Key::p if ctrl => -HELP_SCROLL_STEP,
+                gdk::Key::j if !ctrl => HELP_SCROLL_STEP,
+                gdk::Key::k if !ctrl => -HELP_SCROLL_STEP,
                 _ => return glib::Propagation::Proceed,
             };
             let adj = scrolled.vadjustment();
