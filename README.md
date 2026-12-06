@@ -62,6 +62,8 @@ for the corresponding key.
 - Two-finger touchpad swipes for history (swipe left = back, right = forward)
 - Jump to newest entry (`g n`), find / filter (`/`, `?`, `f`), hidden files
 - Which-Key menu for key hints
+- Help screen with the full keybinding overview, including your own
+  keymap additions (`~`)
 
 **File operations**
 

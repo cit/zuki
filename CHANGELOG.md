@@ -2,6 +2,13 @@
 
 All notable changes to zuki are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Help screen (`~`): keybinding overview of the loaded keymap —
+  defaults plus the yazi import and the user's own `keymap.toml`,
+  grouped by context, custom bindings marked.
+
 ## [0.2.0] – 2026-12-05
 
 First public release.

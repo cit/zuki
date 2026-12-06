@@ -658,6 +658,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // Pure presentation, no state change.
             vec![Effect::About]
         }
+        Action::Help => {
+            // `~` / all keymap contexts: the UI presents the help
+            // screen (keybinding overview of the loaded keymap). Pure
+            // presentation, no state change.
+            vec![Effect::Help]
+        }
         Action::CompressPrompt => {
             // `ca`: archive name prompt. Default = cursor file name
             // without extension (`a.txt` → `a`; the UI appends `.zip`
@@ -2801,6 +2807,13 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         let effects = reduce(&mut state, Action::About);
         assert_eq!(effects, vec![Effect::About]);
+    }
+
+    #[test]
+    fn help_action_emits_help_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        let effects = reduce(&mut state, Action::Help);
+        assert_eq!(effects, vec![Effect::Help]);
     }
 
     #[test]

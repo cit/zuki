@@ -233,6 +233,11 @@ pub enum Action {
     /// its help screen in every context; zuki keeps help on `~` (also
     /// bound in every context) and gives F1 to about.
     About,
+    /// `~` (all keymap contexts): open the help screen — a dialog
+    /// listing every binding of the LOADED keymap (defaults plus the
+    /// user's keymap file and the yazi import), grouped by context.
+    /// Pure presentation, no state change.
+    Help,
     Quit,
 }
 
@@ -352,6 +357,10 @@ pub enum Effect {
     /// Request to the UI to present the about dialog
     /// (`adw::AboutWindow` with the zuki logo, version and license).
     About,
+    /// Request to the UI to present the help screen: a dialog listing
+    /// all bindings of the loaded keymap (defaults + user overrides),
+    /// grouped by context. Esc closes (adw::Dialog default).
+    Help,
     /// Compress the selection into ONE archive in `dst` (== cwd). `archive`
     /// is the target archive as a `PathBuf` (absolute or relative to `dst`);
     /// the UI derives the format from the extension.
@@ -608,6 +617,9 @@ pub(crate) fn map_action(
         "fileinfo" => Some(Action::FileInfo),
         // About dialog (F1 / header menu).
         "about" => Some(Action::About),
+        // Help screen (`~`, all contexts): keybinding overview of the
+        // loaded keymap (user bindings included).
+        "help" => Some(Action::Help),
         // Clipboard copy (yazi `copy <type>`): the first argument
         // selects what is copied per focused entry. `dirname` is a
         // yazi alias for `dirpath`. Unknown types stay unmapped.
@@ -793,6 +805,10 @@ mod tests {
         assert_eq!(
             actions_from_binding(&binding(&[("about", &[])]), cwd, Some(home)),
             [Action::About]
+        );
+        assert_eq!(
+            actions_from_binding(&binding(&[("help", &[])]), cwd, Some(home)),
+            [Action::Help]
         );
     }
 
