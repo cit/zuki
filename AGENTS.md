@@ -672,13 +672,13 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   (keyboard guard + `dialogs_open=`). Esc closes (adw::Dialog default;
   under smoke the injector routes Esc explicitly via idle, because the
   dialog's built-in Esc handler never sees injected keys — same pattern
-  as the file-info dialog). **`<C-n>`/`<C-p>` scroll** (Emacs
-  convention, project standard for modal dialogs): a capture-phase
-  `EventControllerKey` on the dialog adjusts the list vadjustment by
-  `HELP_SCROLL_STEP` (52 px ≈ 2 rows); the smoke injector routes
-  C-n/C-p the same way (scrolling must NOT close the dialog — that
-  bug was real: the first version's merged branch closed on every
-  key). Smoke report: `help_bindings=` / `help_custom=` (loaded
+  as the file-info dialog). **Scrolling:** `<C-n>`/`<C-p>` (Emacs
+  convention, project standard for modal dialogs) and `j`/`k` (Vi
+  convention) adjust the list vadjustment by `HELP_SCROLL_STEP` (52 px
+  ≈ 2 rows) via a capture-phase `EventControllerKey` on the dialog; the
+  smoke injector routes the same keys (scrolling must NOT close the
+  dialog — that bug was real: the first version's merged branch closed
+  on every key). Smoke report: `help_bindings=` / `help_custom=` (loaded
   keymap counts, noop excluded) and `help_scroll=` (vadjustment
   value, `<none>` while closed) — so a user keymap change and the
   scrolling are both smoke visible. Keymap merge gotcha: a plain
