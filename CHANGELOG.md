@@ -12,6 +12,8 @@ All notable changes to zuki are documented in this file.
 - Preview seek (`J`/`K`): scroll the text preview by 5 lines (yazi
   parity) — previously reported as "Not implemented: seek". The image
   preview is a silent no-op, like yazi.
+- PDF page seek: on a PDF preview `J`/`K` turn one page forward/back;
+  the subtitle shows the current page.
 
 ## [0.2.0] – 2026-12-05
 

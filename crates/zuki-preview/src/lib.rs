@@ -109,6 +109,19 @@ pub struct Preview {
     pub image: Option<PreviewImage>,
     pub truncated: bool,
     pub language: Option<String>,
+    /// Page position of a PDF preview (`None` for everything else):
+    /// the page that was actually rendered and the document's page
+    /// count. The UI uses it for page seeking (yazi `J`/`K`).
+    pub pdf: Option<PdfPage>,
+}
+
+/// Which page a PDF preview shows. `page` is 1-based and already
+/// clamped to the document; `pages` is `None` when `pdfinfo` could not
+/// tell (then only page 1 is ever rendered).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PdfPage {
+    pub page: u64,
+    pub pages: Option<u64>,
 }
 
 impl Preview {
@@ -121,6 +134,7 @@ impl Preview {
             image: None,
             truncated: false,
             language: None,
+            pdf: None,
         }
     }
 }
@@ -129,6 +143,19 @@ impl Preview {
 /// `dark` is the effective UI color scheme (cosmetic: it selects the
 /// font specimen's sheet/ink palette).
 pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark: bool) -> Preview {
+    preview_path_page(path, show_hidden, limits, dark, 1)
+}
+
+/// Like [`preview_path`], but renders page `page` (1-based) of a PDF
+/// instead of the first one. The page is clamped to the document (see
+/// [`resolve_pdf_page`]); for every other file type it is ignored.
+pub fn preview_path_page(
+    path: &Path,
+    show_hidden: bool,
+    limits: &PreviewLimits,
+    dark: bool,
+    page: u64,
+) -> Preview {
     let title = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -151,6 +178,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
             image: None,
             truncated: false,
             language: None,
+            pdf: None,
         };
     }
     if metadata.len() == 0 {
@@ -162,6 +190,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
             image: None,
             truncated: false,
             language: None,
+            pdf: None,
         };
     }
 
@@ -174,7 +203,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
     // slip through as plain text (the NULL byte check only catches "real"
     // binary PDFs). If pdftoppm is missing or rendering fails,
     // we fall back at the end to the binary/text fallback.
-    if let Some(preview) = pdf_preview(path, &title, &metadata, limits) {
+    if let Some(preview) = pdf_preview(path, &title, &metadata, limits, page) {
         return preview;
     }
     // Archive contents (zip/tar/7z/rar, with or without compression) via
@@ -248,6 +277,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
             image: None,
             truncated,
             language: Some("json".into()),
+            pdf: None,
         };
     }
 
@@ -274,6 +304,7 @@ pub fn preview_path(path: &Path, show_hidden: bool, limits: &PreviewLimits, dark
         image: None,
         truncated,
         language,
+        pdf: None,
     }
 }
 
@@ -333,6 +364,7 @@ fn directory_preview(
                 image: None,
                 truncated,
                 language: None,
+                pdf: None,
             }
         }
         Err(error) => Preview::error(title, error.to_string()),
@@ -413,6 +445,7 @@ fn archive_preview(
         image: None,
         truncated,
         language: None,
+        pdf: None,
     })
 }
 
@@ -484,6 +517,7 @@ fn compressed_text_preview(
         image: None,
         truncated: entry.truncated,
         language,
+        pdf: None,
     })
 }
 
@@ -527,6 +561,7 @@ fn binary_preview(
         image: None,
         truncated: metadata.len() > limits.max_binary_bytes as u64,
         language: None,
+        pdf: None,
     }
 }
 
@@ -540,6 +575,18 @@ fn parse_pdfinfo_pages(output: &str) -> Option<u64> {
         }
     }
     None
+}
+
+/// The page a PDF preview actually renders for a requested `page`
+/// (1-based): clamped into `1..=pages`. Without a known page count
+/// (`pdfinfo` missing or failed) only page 1 is safe — pdftoppm fails
+/// on a page past the end, which would turn the preview into a hex
+/// dump.
+fn resolve_pdf_page(requested: u64, pages: Option<u64>) -> u64 {
+    match pages {
+        Some(pages) => requested.clamp(1, pages.max(1)),
+        None => 1,
+    }
 }
 
 /// Page count via `pdfinfo` (poppler-utils — the same package that
@@ -587,7 +634,8 @@ fn pdf_page_count(path: &Path) -> Option<u64> {
 
 /// Attempts to decode `path` as an image. Returns `None` if the file
 /// is not an image or not within the budget; then the text/binary logic kicks in.
-/// PDF preview: render the first page via `pdftoppm` (the tool that yazi's
+/// PDF preview: render one page (`page`, 1-based, clamped to the
+/// document — the first page by default) via `pdftoppm` (the tool that yazi's
 /// `pdf.lua` also uses) to JPEG and show it like an inline image.
 ///
 /// Return value:
@@ -605,6 +653,7 @@ fn pdf_preview(
     title: &str,
     metadata: &fs::Metadata,
     limits: &PreviewLimits,
+    page: u64,
 ) -> Option<Preview> {
     use std::process::{Command, Stdio};
 
@@ -625,6 +674,13 @@ fn pdf_preview(
     if metadata.len() > limits.max_image_bytes as u64 {
         return None;
     }
+
+    // Page count (pdfinfo, same poppler package as pdftoppm): for the
+    // subtitle and to clamp the requested page. A failure must never
+    // break the preview — then page 1 and the plain subtitle are used.
+    let pages = pdf_page_count(path);
+    let page = resolve_pdf_page(page, pages);
+    let page_arg = page.to_string();
 
     // 3) pdftoppm unfortunately only writes files, not stdout (poppler
     //    convention). We use a per-call unique temp dir in
@@ -661,9 +717,9 @@ fn pdf_preview(
     let mut child = Command::new("pdftoppm")
         .args([
             "-f",
-            "1",
+            &page_arg,
             "-l",
-            "1",
+            &page_arg,
             "-singlefile",
             "-jpeg",
             "-jpegopt",
@@ -743,11 +799,6 @@ fn pdf_preview(
     let rowstride = pixbuf.rowstride() as usize;
     let pixels = pixbuf.read_pixel_bytes().as_ref().to_vec();
 
-    // Page count for the subtitle (pdfinfo, same poppler package as
-    // pdftoppm). A failure must never break the already-rendered
-    // preview — the plain subtitle is the fallback.
-    let pages = pdf_page_count(path);
-
     Some(Preview {
         mode: PreviewMode::Image,
         title: title.to_string(),
@@ -755,6 +806,7 @@ fn pdf_preview(
             Some(pages) => t(
                 "y-preview-pdf-paged",
                 &[
+                    ("page", Value::num(page as i64)),
                     ("pages", Value::num(pages as i64)),
                     ("width", Value::num(width as i64)),
                     ("height", Value::num(height as i64)),
@@ -764,6 +816,7 @@ fn pdf_preview(
             None => t(
                 "y-preview-pdf",
                 &[
+                    ("page", Value::num(page as i64)),
                     ("width", Value::num(width as i64)),
                     ("height", Value::num(height as i64)),
                     ("size", Value::str(format_size(metadata.len()).to_string())),
@@ -780,6 +833,7 @@ fn pdf_preview(
         }),
         truncated: false,
         language: None,
+        pdf: Some(PdfPage { page, pages }),
     })
 }
 
@@ -848,6 +902,7 @@ fn image_preview(
         }),
         truncated: false,
         language: None,
+        pdf: None,
     })
 }
 
@@ -1359,6 +1414,44 @@ mod tests {
             "subtitle: {}",
             preview.subtitle
         );
+        assert_eq!(
+            preview.pdf,
+            Some(PdfPage {
+                page: 1,
+                pages: Some(120)
+            })
+        );
+
+        // Page seek: a later page renders and reports its position …
+        let limits = PreviewLimits::default();
+        let seventh = preview_path_page(&path, false, &limits, false, 7);
+        assert_eq!(seventh.mode, PreviewMode::Image);
+        assert!(
+            seventh.subtitle.contains("page 7 of 120"),
+            "subtitle: {}",
+            seventh.subtitle
+        );
+        assert_eq!(seventh.pdf.map(|p| p.page), Some(7));
+        // … and a page past the end is clamped to the last one
+        // instead of failing into the binary fallback.
+        let past = preview_path_page(&path, false, &limits, false, 999);
+        assert_eq!(past.mode, PreviewMode::Image);
+        assert_eq!(past.pdf.map(|p| p.page), Some(120));
+        // Page 0 is not a page: clamped to the first.
+        let zero = preview_path_page(&path, false, &limits, false, 0);
+        assert_eq!(zero.pdf.map(|p| p.page), Some(1));
+    }
+
+    #[test]
+    fn pdf_page_is_clamped_to_the_document() {
+        assert_eq!(resolve_pdf_page(1, Some(120)), 1);
+        assert_eq!(resolve_pdf_page(7, Some(120)), 7);
+        assert_eq!(resolve_pdf_page(121, Some(120)), 120);
+        assert_eq!(resolve_pdf_page(0, Some(120)), 1);
+        // A zero-page report still renders "page 1" (pdftoppm decides).
+        assert_eq!(resolve_pdf_page(3, Some(0)), 1);
+        // Unknown page count: only the first page is safe.
+        assert_eq!(resolve_pdf_page(5, None), 1);
     }
 
     #[test]
