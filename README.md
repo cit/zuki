@@ -4,6 +4,10 @@
   <img src="data/zuki-logo.png" width="256" alt="Zuki logo"/>
 </div>
 
+[![CI](https://github.com/cit/zuki/actions/workflows/ci.yml/badge.svg)](https://github.com/cit/zuki/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/cit/zuki)](https://github.com/cit/zuki/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A native **GTK4/libadwaita file manager** for Linux that replicates the
 functional scope of [Yazi](https://yazi-rs.github.io/) — without any
 terminal dependency and without painting a TUI into a GTK window.
@@ -18,6 +22,34 @@ closing on the About dialog (`F1`):
 ![Zuki demo](docs/demo.gif)
 
 <sub>[▶ Watch the full demo (MP4, 21 s)](https://github.com/cit/zuki/blob/main/docs/demo.mp4)</sub>
+
+## Install
+
+Zuki is installed from source with cargo (it is not published on crates.io):
+
+```sh
+cargo install --git https://github.com/cit/zuki zuki
+```
+
+or manually: `git clone` the repository and run `cargo install --path .`
+inside it. The binary lands in `~/.cargo/bin`.
+
+**Runtime dependencies** — system packages (names as on Arch):
+
+| Package | Provides |
+|---|---|
+| `zoxide` | directory jump (`z` / `Z`) |
+| `fd` | name search (`s`) |
+| `ripgrep` | content search (`S`) |
+| `poppler` | PDF preview (`pdftoppm`) |
+| `libarchive` | archive entry lists, compressed text preview |
+| `gstreamer` + `gst-plugins-base`/`-good`/`-bad` | video first frame + duration, audio waveform + duration |
+| `zip`, `unzip`, `7zip` | compress/extract (`ca` / `cx`) |
+
+The core (listing, navigation, file operations) works without them; each
+tool is only needed for its feature — a missing preview backend falls back
+to the generic binary view, and missing `fd`/`rg`/`zoxide` report an error
+for the corresponding key.
 
 ## Features
 
@@ -56,7 +88,7 @@ closing on the About dialog (`F1`):
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 363 unit tests)
+- CI on every push (fmt, clippy, 368 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 

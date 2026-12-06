@@ -1323,7 +1323,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zuki"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "gio",
  "glib",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "zuki-config"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bitflags",
  "serde",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "zuki-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -1358,21 +1358,21 @@ dependencies = [
 
 [[package]]
 name = "zuki-fs"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "zuki-core",
 ]
 
 [[package]]
 name = "zuki-jump"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ignore",
 ]
 
 [[package]]
 name = "zuki-preview"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "cairo-rs",
  "gdk-pixbuf",
@@ -1388,18 +1388,18 @@ dependencies = [
 
 [[package]]
 name = "zuki-scheduler"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "zuki-search"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "zuki-ui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "gdk-pixbuf",
  "gdk4",
@@ -1420,4 +1420,4 @@ dependencies = [
 
 [[package]]
 name = "zuki-zoxide"
-version = "0.1.1"
+version = "0.2.0"

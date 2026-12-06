@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to zuki are documented in this file.
+
+## [0.2.0] – 2026-12-05
+
+First public release.
+
+### Highlights
+- Miller-column layout (parent / current / preview) with tabs, history
+  and zoxide integration
+- The full yazi keyboard workflow: navigation, visual multi-select,
+  yank/paste (the pasted entries become the selection), rename, create,
+  delete, trash bin with restore and empty-trash
+- Live previews: syntax-highlighted text and JSON, images, PDF pages,
+  video first frame + duration, audio waveform + duration, font specimen
+  sheets, archive entry lists, compressed text files
+- Compress/extract (`ca` / `cx`) with traversal-safe extraction
+- File info dialog (`i`), clipboard copy (`c …`), open-with dialog,
+  drag & drop, editable location bar (`<C-l>`)
+- English and German UI, light/dark theme, CI and Xvfb smoke tested
