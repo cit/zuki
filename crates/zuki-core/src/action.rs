@@ -198,6 +198,13 @@ pub enum Action {
     /// executed on Enter as `Action::Shell` with
     /// `command = entered text`.
     ShellPrompt,
+    /// Yazi `seek N` (keymap `J`/`K`): scroll the preview pane by N
+    /// lines (N>0 down, N<0 up). The preview widget is UI-owned, so
+    /// the core only forwards the amount; the image preview is a
+    /// silent no-op (yazi parity).
+    Seek {
+        amount: i32,
+    },
     /// `ca`: open the archive name prompt (prefilled: cursor name without
     /// extension). Enter commits the name as `Action::Compress`.
     /// (Current yazi has no compress binding; `ca` is zuki's
@@ -348,6 +355,13 @@ pub enum Effect {
     /// prompt). Enter takes the entered text as
     /// `Action::Shell` (yazi `;` / `shell --interactive`).
     ShellPrompt,
+    /// Yazi `seek N` (keymap `J`/`K`): scroll the preview pane by N
+    /// lines (N>0 down, N<0 up). The preview widget is UI-owned, so
+    /// the core only forwards the amount; the image preview is a
+    /// silent no-op (yazi parity).
+    Seek {
+        amount: i32,
+    },
     /// Request to the UI to open the archive name prompt (`?` inline
     /// prompt respectively compress prefix) prefilled with the cursor name without
     /// extension. Enter dispatches `Action::Compress`.
@@ -482,6 +496,11 @@ pub(crate) fn map_action(
             },
             None => None,
         },
+        // Yazi `seek N` (keymap `J`/`K`): scroll the preview N lines
+        // (N>0 down, N<0 up). Missing/invalid number = no action.
+        "seek" => first
+            .and_then(|a| a.parse::<i32>().ok())
+            .map(|amount| Action::Seek { amount }),
         // `g n`: jump the cursor to the visible entry with the
         // newest modification time.
         "jump" if first == Some("newest") => Some(Action::JumpNewest),
@@ -940,6 +959,21 @@ mod tests {
         let cwd = Path::new("/work");
         let mapped = actions_from_binding(&binding(&[("empty_trash", &[])]), cwd, None);
         assert_eq!(mapped, [Action::EmptyTrashRequest]);
+    }
+
+    #[test]
+    fn seek_maps_to_seek_with_amount() {
+        // Yazi `J`/`K`: `seek 5` / `seek -5` scroll the preview.
+        let cwd = Path::new("/work");
+        let mapped = actions_from_binding(&binding(&[("seek", &["5"])]), cwd, None);
+        assert_eq!(mapped, [Action::Seek { amount: 5 }]);
+        let mapped = actions_from_binding(&binding(&[("seek", &["-5"])]), cwd, None);
+        assert_eq!(mapped, [Action::Seek { amount: -5 }]);
+        // No amount / non-numeric = no action.
+        let mapped = actions_from_binding(&binding(&[("seek", &[])]), cwd, None);
+        assert_eq!(mapped, []);
+        let mapped = actions_from_binding(&binding(&[("seek", &["abc"])]), cwd, None);
+        assert_eq!(mapped, []);
     }
 
     #[test]

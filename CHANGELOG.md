@@ -7,7 +7,11 @@ All notable changes to zuki are documented in this file.
 ### Added
 - Help screen (`~`): keybinding overview of the loaded keymap —
   defaults plus the yazi import and the user's own `keymap.toml`,
-  grouped by context, custom bindings marked.
+  grouped by context, custom bindings marked. Scroll with
+  `<C-n>`/`<C-p>` (Emacs) or `j`/`k`/`J`/`K` (Vi/shifted).
+- Preview seek (`J`/`K`): scroll the text preview by 5 lines (yazi
+  parity) — previously reported as "Not implemented: seek". The image
+  preview is a silent no-op, like yazi.
 
 ## [0.2.0] – 2026-12-05
 

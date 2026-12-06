@@ -166,6 +166,9 @@ struct Controller {
     preview_title: gtk::Label,
     preview_subtitle: gtk::Label,
     preview_buffer: sourceview::Buffer,
+    /// SourceView of the text preview page — the `seek` action
+    /// (yazi `J`/`K`) scrolls its vadjustment by N lines.
+    preview_view: sourceview::View,
     /// GtkSourceView language id applied to `preview_buffer` ("none"
     /// in the smoke report when there is no highlighting).
     preview_language: Option<String>,
@@ -984,6 +987,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_title,
         preview_subtitle,
         preview_buffer,
+        preview_view,
         preview_language: None,
         preview_scheme: None,
         preview_stack,
@@ -1560,18 +1564,21 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 }
                 return;
             }
-            // <C-n>/<C-p> (Emacs) and j/k (Vi) scroll the list.
+            // <C-n>/<C-p> (Emacs) and j/k + J/K (Vi/shifted) scroll the list.
             let help_scroll_key = {
                 let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
                 (matches!(keyval, gdk::Key::n | gdk::Key::p) && ctrl)
-                    || (matches!(keyval, gdk::Key::j | gdk::Key::k) && !ctrl)
+                    || (matches!(
+                        keyval,
+                        gdk::Key::j | gdk::Key::k | gdk::Key::J | gdk::Key::K
+                    ) && !ctrl)
             };
             if help_active && help_scroll_key {
                 let adj = controller_lock
                     .try_borrow()
                     .ok()
                     .and_then(|c| c.help_scroll_adj.clone());
-                let delta = if matches!(keyval, gdk::Key::n | gdk::Key::j) {
+                let delta = if matches!(keyval, gdk::Key::n | gdk::Key::j | gdk::Key::J) {
                     HELP_SCROLL_STEP
                 } else {
                     -HELP_SCROLL_STEP
@@ -2159,7 +2166,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2206,6 +2213,13 @@ impl Controller {
             // empty when no scheme resolved (plain default).
             self.preview_scheme.as_deref().unwrap_or("<none>"),
             self.preview_stack.visible_child_name().as_deref(),
+            // Text-preview scroll offset (yazi `seek` smoke check);
+            // `<none>` on the image page (nothing to scroll).
+            self.preview_view
+                .vadjustment()
+                .map(|adj| format!("{:.0}", adj.value()))
+                .filter(|_| { self.preview_stack.visible_child_name().as_deref() == Some("text") })
+                .unwrap_or_else(|| "<none>".into()),
             preview_bytes,
             self.state.tabs.len(),
             self.state.active_tab,
@@ -3157,6 +3171,8 @@ impl Controller {
                 self.inline_prompt_kind = PromptKind::Shell;
                 self.inline_prompt.open(PromptKind::Shell);
             }
+            // Yazi `seek` (J/K): scroll the text preview N lines.
+            Effect::Seek { amount } => self.seek_preview(amount),
             // F1 / header menu: present the about dialog.
             Effect::About => self.open_about(),
             // `~`: present the help screen (keybinding overview).
@@ -3216,6 +3232,33 @@ impl Controller {
             }
             Effect::Quit => self.window.close(),
         }
+    }
+
+    /// Yazi `seek` (keymap `J`/`K`): scroll the TEXT preview by N
+    /// lines (N>0 down, N<0 up). The image preview has nothing to
+    /// seek — silent no-op, like yazi. The line height comes from
+    /// `line_yrange` (the on-screen height of one line; valid even
+    /// mid-scroll, since the height is layout-derived, not position).
+    fn seek_preview(&self, amount: i32) {
+        if amount == 0 {
+            return;
+        }
+        if self.preview_stack.visible_child_name().as_deref() != Some("text") {
+            return;
+        }
+        let Some(adj) = self.preview_view.vadjustment() else {
+            return;
+        };
+        // One on-screen line's height (layout-derived, valid even
+        // mid-scroll): the y-range of line 0.
+        let iter = self
+            .preview_buffer
+            .iter_at_line(0)
+            .expect("line 0 always exists");
+        let (y0, y1) = self.preview_view.line_yrange(&iter);
+        let line = ((y1 - y0) as f64).max(1.0);
+        let max = (adj.upper() - adj.page_size()).max(0.0);
+        adj.set_value((adj.value() + amount as f64 * line).clamp(0.0, max));
     }
 
     /// `c …`: writes the reducer-built text to the system clipboard
@@ -6712,11 +6755,12 @@ impl Controller {
             };
             let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let delta = match keyval {
-                // Emacs: <C-n>/<C-p>; Vi: plain j/k.
+                // Emacs: <C-n>/<C-p>; Vi: plain j/k — and the shifted
+                // J/K (yazi's preview-seek keys, common muscle memory).
                 gdk::Key::n if ctrl => HELP_SCROLL_STEP,
                 gdk::Key::p if ctrl => -HELP_SCROLL_STEP,
-                gdk::Key::j if !ctrl => HELP_SCROLL_STEP,
-                gdk::Key::k if !ctrl => -HELP_SCROLL_STEP,
+                gdk::Key::j | gdk::Key::J if !ctrl => HELP_SCROLL_STEP,
+                gdk::Key::k | gdk::Key::K if !ctrl => -HELP_SCROLL_STEP,
                 _ => return glib::Propagation::Proceed,
             };
             let adj = scrolled.vadjustment();
