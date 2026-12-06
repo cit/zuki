@@ -221,6 +221,7 @@ pub(crate) fn video_preview(
         }),
         truncated: false,
         language: None,
+        pdf: None,
     })
 }
 

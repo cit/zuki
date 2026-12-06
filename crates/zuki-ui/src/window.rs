@@ -33,7 +33,7 @@ use zuki_fs::{
     FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
     read_directory_incremental, remove_entry, rename_entry, trash,
 };
-use zuki_preview::{Preview, PreviewLimits, preview_path};
+use zuki_preview::{PdfPage, Preview, PreviewLimits, preview_path_page};
 use zuki_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
 
 use crate::UiOptions;
@@ -177,6 +177,11 @@ struct Controller {
     preview_scheme: Option<String>,
     preview_stack: gtk::Stack,
     preview_picture: gtk::Picture,
+    /// Page position of the PDF in the preview pane (`None` for every
+    /// other preview). Set from the preview result; `seek_preview`
+    /// (yazi `J`/`K`) advances it optimistically when it requests
+    /// another page, so quick repeated presses keep counting.
+    preview_pdf: Option<PdfPage>,
     /// Toast overlay for non-intrusive success/error messages of file ops.
     toast_overlay: adw::ToastOverlay,
     pending_keys: Vec<KeyEvent>,
@@ -992,6 +997,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_scheme: None,
         preview_stack,
         preview_picture,
+        preview_pdf: None,
         toast_overlay,
         pending_keys: Vec::new(),
         pending_at: None,
@@ -2158,7 +2164,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2211,6 +2217,14 @@ impl Controller {
                 .vadjustment()
                 .map(|adj| format!("{:.0}", adj.value()))
                 .filter(|_| { self.preview_stack.visible_child_name().as_deref() == Some("text") })
+                .unwrap_or_else(|| "<none>".into()),
+            // PDF page position (`page/pages`, yazi `seek` smoke check);
+            // `<none>` when the preview is not a PDF.
+            self.preview_pdf
+                .map(|pdf| match pdf.pages {
+                    Some(pages) => format!("{}/{}", pdf.page, pages),
+                    None => format!("{}/?", pdf.page),
+                })
                 .unwrap_or_else(|| "<none>".into()),
             preview_bytes,
             self.state.tabs.len(),
@@ -3227,12 +3241,27 @@ impl Controller {
     }
 
     /// Yazi `seek` (keymap `J`/`K`): scroll the TEXT preview by N
-    /// lines (N>0 down, N<0 up). The image preview has nothing to
-    /// seek — silent no-op, like yazi. The line height comes from
-    /// `line_yrange` (the on-screen height of one line; valid even
-    /// mid-scroll, since the height is layout-derived, not position).
-    fn seek_preview(&self, amount: i32) {
+    /// lines (N>0 down, N<0 up), or turn ONE page of a PDF preview per
+    /// key press (yazi's pdf previewer clamps the seek units to ±1 the
+    /// same way). Other image previews have nothing to seek — silent
+    /// no-op, like yazi. The line height comes from `line_yrange` (the
+    /// on-screen height of one line; valid even mid-scroll, since the
+    /// height is layout-derived, not position).
+    fn seek_preview(&mut self, amount: i32) {
         if amount == 0 {
+            return;
+        }
+        if let Some(pdf) = self.preview_pdf {
+            let target = pdf_seek_target(pdf, amount);
+            if target != pdf.page {
+                // Optimistic: a second press before the render lands
+                // must continue from the requested page.
+                self.preview_pdf = Some(PdfPage {
+                    page: target,
+                    pages: pdf.pages,
+                });
+                self.request_preview_page(Some(target));
+            }
             return;
         }
         if self.preview_stack.visible_child_name().as_deref() != Some("text") {
@@ -5778,11 +5807,24 @@ impl Controller {
     }
 
     fn request_preview(&mut self) {
+        self.request_preview_page(None);
+    }
+
+    /// Requests the preview of the cursor entry. `pdf_page = None` is
+    /// the regular request (fresh entry: the pane is reset to the
+    /// loading state, PDFs start at page 1). `Some(page)` re-renders
+    /// the SAME entry at another PDF page (page seek): the current
+    /// page stays on screen until the new one arrives — no flicker
+    /// through the loading state on every page turn.
+    fn request_preview_page(&mut self, pdf_page: Option<u64>) {
         if let Some(job) = self.preview_job.take() {
             job.cancel();
         }
         self.preview_generation += 1;
         let generation = self.preview_generation;
+        if pdf_page.is_none() {
+            self.preview_pdf = None;
+        }
 
         let Some(entry) = self.state.current().cloned() else {
             self.preview_title.set_text(&t0("y-no-selection"));
@@ -5793,12 +5835,15 @@ impl Controller {
             return;
         };
 
-        self.preview_title.set_text(&entry.name);
-        self.preview_subtitle.set_text(&t0("y-preview-loading"));
-        self.preview_buffer.set_text("");
-        self.preview_picture.set_paintable(None::<&gdk::Paintable>);
-        self.preview_stack.set_visible_child_name("text");
+        if pdf_page.is_none() {
+            self.preview_title.set_text(&entry.name);
+            self.preview_subtitle.set_text(&t0("y-preview-loading"));
+            self.preview_buffer.set_text("");
+            self.preview_picture.set_paintable(None::<&gdk::Paintable>);
+            self.preview_stack.set_visible_child_name("text");
+        }
 
+        let page = pdf_page.unwrap_or(1);
         let path = entry.path;
         let show_hidden = self.state.show_hidden;
         // Effective color scheme for the font specimen palette; captured
@@ -5812,7 +5857,8 @@ impl Controller {
                 if token.is_cancelled() {
                     return false;
                 }
-                let preview = preview_path(&path, show_hidden, &PreviewLimits::default(), dark);
+                let preview =
+                    preview_path_page(&path, show_hidden, &PreviewLimits::default(), dark, page);
                 let _ = tx.send(WorkerMsg::Preview {
                     path: request_path,
                     generation,
@@ -6178,6 +6224,9 @@ impl Controller {
             subtitle.push_str(&t0("y-preview-output-truncated"));
         }
         self.preview_subtitle.set_text(&subtitle);
+        // The page actually rendered (clamped by the preview crate);
+        // `None` for everything that is not a PDF.
+        self.preview_pdf = preview.pdf;
 
         if let Some(image) = preview.image {
             let format = if image.has_alpha {
@@ -6794,6 +6843,22 @@ impl Controller {
     }
 }
 
+/// The PDF page a `seek` lands on: one page per key press in the
+/// direction of `amount` (yazi parity — its pdf previewer clamps the
+/// seek units to ±1), clamped to the document. Without a known page
+/// count there is nothing to turn to.
+fn pdf_seek_target(pdf: PdfPage, amount: i32) -> u64 {
+    let Some(pages) = pdf.pages else {
+        return pdf.page;
+    };
+    let last = pages.max(1);
+    match amount.signum() {
+        1 => pdf.page.saturating_add(1).min(last),
+        -1 => pdf.page.saturating_sub(1).max(1),
+        _ => pdf.page,
+    }
+}
+
 /// Builds the `sh -c` command with the spawn environment contract:
 /// - `PWD`/`CWD` = active cwd (additionally as working directory)
 /// - `SELECTED` = marked paths, shell-quoted (empty if none)
@@ -7121,6 +7186,32 @@ mod highlight_tests {
     fn scheme_none_available() {
         assert_eq!(preferred_scheme_id(true, &["tango"]), None);
         assert_eq!(preferred_scheme_id(false, &["tango"]), None);
+    }
+}
+
+#[cfg(test)]
+mod pdf_seek_tests {
+    use super::{PdfPage, pdf_seek_target};
+
+    #[test]
+    fn pdf_seek_turns_one_page_and_clamps() {
+        let at = |page| PdfPage {
+            page,
+            pages: Some(120),
+        };
+        // yazi `J`/`K` are `seek 5` / `seek -5`: one page per press.
+        assert_eq!(pdf_seek_target(at(1), 5), 2);
+        assert_eq!(pdf_seek_target(at(7), -5), 6);
+        assert_eq!(pdf_seek_target(at(7), 1), 8);
+        // Clamped at both ends.
+        assert_eq!(pdf_seek_target(at(1), -5), 1);
+        assert_eq!(pdf_seek_target(at(120), 5), 120);
+        // Unknown page count: stay put.
+        let unknown = PdfPage {
+            page: 1,
+            pages: None,
+        };
+        assert_eq!(pdf_seek_target(unknown, 5), 1);
     }
 }
 

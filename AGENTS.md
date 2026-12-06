@@ -545,9 +545,25 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   UI-owned, so the core only forwards the amount — no state change).
   The scroll step is N × one on-screen line, measured via
   `line_yrange` (line 0's y-range; layout-derived, valid mid-scroll).
-  The IMAGE preview is a silent no-op (nothing to seek, like yazi).
+  Other IMAGE previews are a silent no-op (nothing to seek, like yazi).
+  **PDF pages (since feat/pdf-seek):** on a PDF preview `J`/`K` turn
+  ONE page per key press (yazi parity: its pdf previewer clamps the
+  seek units to ±1), clamped to the document. `Preview.pdf`
+  (`PdfPage { page, pages }`) carries the page actually rendered;
+  `preview_path_page(.., page)` renders a given page (`preview_path` =
+  page 1) and clamps it via `resolve_pdf_page` — without a page count
+  (`pdfinfo` failed) only page 1 is rendered, because pdftoppm fails
+  past the end and would drop to the hex dump. The UI keeps the
+  position in `preview_pdf`, advanced optimistically in `seek_preview`
+  (pure target: `pdf_seek_target`) so quick repeated presses keep
+  counting, and re-requests via `request_preview_page(Some(page))`,
+  which leaves the current page on screen until the new one arrives
+  (no loading flicker). A regular `request_preview` (cursor move,
+  real reload) resets to page 1. The subtitle keys
+  `y-preview-pdf`/`y-preview-pdf-paged` take a `$page` argument.
   Smoke report: `preview_scroll=` (text-preview vadjustment value,
-  `<none>` on the image page). The help dialog also scrolls on shifted
+  `<none>` on the image page) and `pdf_page=` (`page/pages`, `<none>`
+  when the preview is not a PDF). The help dialog also scrolls on shifted
   `J`/`K` (see its bullet) so the yazi seek keys don't leak through
   there.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
@@ -822,4 +838,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 371).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 373).

@@ -173,6 +173,7 @@ pub(crate) fn audio_preview(
         }),
         truncated: false,
         language: None,
+        pdf: None,
     })
 }
 

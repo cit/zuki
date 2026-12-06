@@ -165,6 +165,7 @@ pub fn font_preview(
         }),
         truncated: false,
         language: None,
+        pdf: None,
     })
 }
 
