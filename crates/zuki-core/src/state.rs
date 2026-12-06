@@ -664,6 +664,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
             // presentation, no state change.
             vec![Effect::Help]
         }
+        Action::Seek { amount } => {
+            // Yazi `seek` (J/K): scroll the preview pane. The preview
+            // widget is UI-owned, so this is a pure signal — no core
+            // state change.
+            vec![Effect::Seek { amount }]
+        }
         Action::CompressPrompt => {
             // `ca`: archive name prompt. Default = cursor file name
             // without extension (`a.txt` → `a`; the UI appends `.zip`
@@ -2814,6 +2820,15 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("/work"));
         let effects = reduce(&mut state, Action::Help);
         assert_eq!(effects, vec![Effect::Help]);
+    }
+
+    #[test]
+    fn seek_action_emits_seek_effect() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        let effects = reduce(&mut state, Action::Seek { amount: 5 });
+        assert_eq!(effects, vec![Effect::Seek { amount: 5 }]);
+        let effects = reduce(&mut state, Action::Seek { amount: -5 });
+        assert_eq!(effects, vec![Effect::Seek { amount: -5 }]);
     }
 
     #[test]

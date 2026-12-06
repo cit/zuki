@@ -541,6 +541,18 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   Highlighting runs on the UI thread over the already display-truncated
   text (≤ 512 KiB) — keep it that way; SourceView's regex highlighting
   is fast enough for that size.
+- **Preview seek (`J`/`K`, yazi parity — since feat/preview-seek):**
+  the yazi `seek N` action was a keymap placeholder that reported
+  "Not implemented" — now `J`/`K` (`seek ±5`) scroll the TEXT preview
+  by N lines. `Action::Seek` → `Effect::Seek` (the preview widget is
+  UI-owned, so the core only forwards the amount — no state change).
+  The scroll step is N × one on-screen line, measured via
+  `line_yrange` (line 0's y-range; layout-derived, valid mid-scroll).
+  The IMAGE preview is a silent no-op (nothing to seek, like yazi).
+  Smoke report: `preview_scroll=` (text-preview vadjustment value,
+  `<none>` on the image page). The help dialog also scrolls on shifted
+  `J`/`K` (see its bullet) so the yazi seek keys don't leak through
+  there.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =
@@ -673,12 +685,14 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   under smoke the injector routes Esc explicitly via idle, because the
   dialog's built-in Esc handler never sees injected keys — same pattern
   as the file-info dialog). **Scrolling:** `<C-n>`/`<C-p>` (Emacs
-  convention, project standard for modal dialogs) and `j`/`k` (Vi
-  convention) adjust the list vadjustment by `HELP_SCROLL_STEP` (52 px
-  ≈ 2 rows) via a capture-phase `EventControllerKey` on the dialog; the
-  smoke injector routes the same keys (scrolling must NOT close the
-  dialog — that bug was real: the first version's merged branch closed
-  on every key). Smoke report: `help_bindings=` / `help_custom=` (loaded
+  convention, project standard for modal dialogs), `j`/`k` (Vi) and the
+  shifted `J`/`K` (yazi's preview-seek keys — without the explicit
+  match they would leak to the main keymap and report "seek" as not
+  implemented) all adjust the list vadjustment by `HELP_SCROLL_STEP`
+  (52 px ≈ 2 rows) via a capture-phase `EventControllerKey` on the
+  dialog; the smoke injector routes the same keys (scrolling must NOT
+  close the dialog — that bug was real: the first version's merged
+  branch closed on every key). Smoke report: `help_bindings=` / `help_custom=` (loaded
   keymap counts, noop excluded) and `help_scroll=` (vadjustment
   value, `<none>` while closed) — so a user keymap change and the
   scrolling are both smoke visible. Keymap merge gotcha: a plain
@@ -811,4 +825,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 362).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 371).
