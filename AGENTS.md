@@ -802,4 +802,13 @@ Every change WITH unit tests. UI behavior is **always** additionally verified by
 on stderr (the `zuki-smoke:` line). Smoke tests only under `xvfb-run`; do not kill the user's
 unrelated zuki processes.
 
+**Smoke flakes under `xvfb-run` (pre-existing, environment-level):** a small fraction of
+runs misbehaves without any code change: no report line at all, a silently dropped
+injected key (e.g. `help_scroll=0` after an injected scroll step — a transient
+`try_borrow` conflict in the injector swallows the key; real GTK key events are not
+affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`,
+`visible=0`). Longer `--smoke-ms` and spacing runs apart reduces the rate. Re-run a
+flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
+disputes about the actual rendered state.
+
 Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 362).
