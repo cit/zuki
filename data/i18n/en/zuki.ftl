@@ -616,3 +616,14 @@ y-about-menu = About Zuki
 y-about-license = MIT License
 y-tooltip-about = Open the about dialog
 y-about-comments = A native GTK4/libadwaita file manager with a yazi workflow.
+
+y-help-title = Keybindings
+y-help-custom = custom
+y-help-ctx-mgr = Keybindings
+y-help-ctx-tasks = Task manager
+y-help-ctx-spot = Spotlight
+y-help-ctx-pick = Pick
+y-help-ctx-input = Input
+y-help-ctx-confirm = Confirm
+y-help-ctx-cmp = Compare
+y-help-ctx-help = Help

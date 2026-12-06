@@ -19,7 +19,8 @@ use sourceview5 as sourceview;
 use sourceview5::prelude::BufferExt;
 
 use zuki_config::{
-    Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval, to_keyval,
+    BindingSource, Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval,
+    to_keyval,
 };
 use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
@@ -45,6 +46,10 @@ const SEQUENCE_TIMEOUT: Duration = Duration::from_millis(3_000);
 const MAX_DISPLAY_CHARS: usize = 512 * 1024;
 const LIST_PAGE_NAMES: [&str; 2] = ["list-0", "list-1"];
 const LIST_TRANSITION: Duration = Duration::from_millis(140);
+/// One `<C-n>`/`<C-p>` step in the help dialog (~2 list rows at the
+/// default theme row height). Shared by the dialog's key controller
+/// (real keys) and the smoke injector (injected keys).
+const HELP_SCROLL_STEP: f64 = 52.0;
 
 /// One of the two list surfaces for the crossfade on directory change.
 #[derive(Clone)]
@@ -217,6 +222,14 @@ struct Controller {
     /// Tracked so a second trigger cannot open a second dialog and
     /// the open/close is visible in the smoke report.
     about_dialog: Option<adw::Dialog>,
+    /// The open help dialog (`~`); `None` while closed. Same tracking
+    /// as `about_dialog`; the smoke injector routes Esc to it (the
+    /// adw::Dialog's built-in Esc handler never sees injected keys).
+    help_dialog: Option<adw::Dialog>,
+    /// The help dialog's list vadjustment, for `<C-n>`/`<C-p>`
+    /// scrolling (real keys via the dialog's key controller, smoke
+    /// keys via the injector) and the smoke report's `help_scroll=`.
+    help_scroll_adj: Option<gtk::Adjustment>,
     /// Location bar in editing mode (entered via Ctrl+L or
     /// `Action::CwdPrompt`). Under smoke (Xvfb without a window
     /// manager) GTK never applies real widget focus, so the mode is
@@ -994,6 +1007,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         drag_press_pos: None,
         open_dialogs: 0,
         about_dialog: None,
+        help_dialog: None,
+        help_scroll_adj: None,
         location_active: false,
         active_search: None,
         active_fileinfo: None,
@@ -1524,6 +1539,49 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.active_fileinfo.is_some())
                 .unwrap_or(false);
+            // Help screen (`~`) open? Then Esc closes the dialog and
+            // <C-n>/<C-p> scroll it (Emacs convention). The dialog's
+            // own handlers never see the injected keys, so route both
+            // explicitly (via idle, so the `connect_closed` cleanup
+            // can `try_borrow_mut`).
+            let help_active = controller_lock
+                .try_borrow()
+                .map(|c| c.help_dialog.is_some())
+                .unwrap_or(false);
+            if help_active && keyval == gdk::Key::Escape {
+                let dialog = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.help_dialog.clone());
+                if let Some(dialog) = dialog {
+                    glib::idle_add_local_once(move || {
+                        dialog.close();
+                    });
+                }
+                return;
+            }
+            let help_scroll_key = {
+                let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+                matches!(keyval, gdk::Key::n | gdk::Key::p) && ctrl
+            };
+            if help_active && help_scroll_key {
+                let adj = controller_lock
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.help_scroll_adj.clone());
+                let delta = if keyval == gdk::Key::n {
+                    HELP_SCROLL_STEP
+                } else {
+                    -HELP_SCROLL_STEP
+                };
+                if let Some(adj) = adj {
+                    glib::idle_add_local_once(move || {
+                        let max = (adj.upper() - adj.page_size()).max(0.0);
+                        adj.set_value((adj.value() + delta).clamp(0.0, max));
+                    });
+                }
+                return;
+            }
             if fileinfo_active
                 && (keyval == gdk::Key::Escape
                     || keyval == gdk::Key::Return
@@ -2028,6 +2086,27 @@ impl Controller {
             .current()
             .map(|entry| icon_names(entry).join(","))
             .unwrap_or_else(|| "<none>".into());
+        // Help screen: how many bindings the dialog renders (the LOADED
+        // keymap — defaults + yazi import + the user's own keymap) and
+        // how many of them are user-originated (non-preset source).
+        // Noop bindings (yazi unbinds) are not shown and not counted.
+        let (help_bindings, help_custom) = self.keymap.keymap.bindings.values().flatten().fold(
+            (0usize, 0usize),
+            |(total, custom), binding| {
+                if binding.is_noop() {
+                    return (total, custom);
+                }
+                let custom = custom + usize::from(!matches!(binding.source, BindingSource::Preset));
+                (total + 1, custom)
+            },
+        );
+        // Help dialog scroll position (0 = top); `<none>` while the
+        // dialog is closed. Smoke-assertable proof for <C-n>/<C-p>.
+        let help_scroll = self
+            .help_scroll_adj
+            .as_ref()
+            .map(|adj| format!("{:.0}", adj.value()))
+            .unwrap_or_else(|| "<none>".into());
         // Symlink target of the cursor entry (smoke check for the
         // `name -> target` listing display); `<none>` if not a symlink.
         let cursor_target = self
@@ -2078,7 +2157,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2135,6 +2214,9 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            help_bindings,
+            help_custom,
+            help_scroll,
             self.noop_reloads,
             cursor_icon,
             self.path_entry.text().to_string(),
@@ -3075,6 +3157,8 @@ impl Controller {
             }
             // F1 / header menu: present the about dialog.
             Effect::About => self.open_about(),
+            // `~`: present the help screen (keybinding overview).
+            Effect::Help => self.open_help(),
             Effect::CompressPrompt { default_name } => {
                 // `ca`: archive-name prompt prefilled with the cursor name
                 // without extension (preselected → overwrite).
@@ -6514,6 +6598,131 @@ impl Controller {
         });
         self.about_dialog = Some(about.clone());
         about.present(Some(&self.window));
+    }
+
+    /// Opens the help screen (`~`): a modal dialog listing every
+    /// binding of the LOADED keymap — defaults plus the yazi import
+    /// and the user's own `keymap.toml` — grouped by context.
+    /// Non-preset bindings are marked so custom keys stand out. Esc
+    /// closes (adw::Dialog default; under smoke the injector routes
+    /// it, see the smoke key loop). Tracked in `help_dialog` (no
+    /// double dialogs) and counted in `open_dialogs` (keyboard guard
+    /// + `dialogs_open=` in the smoke report).
+    fn open_help(&mut self) {
+        if self.help_dialog.is_some() {
+            return;
+        }
+        let list_box = gtk::ListBox::builder().build();
+        for (context, bindings) in self.keymap.keymap.bindings.iter() {
+            // Friendly section label (the raw context keys like "mgr"
+            // are config-file terms, not UI text).
+            let header_label = match context {
+                Context::Mgr => t0("y-help-ctx-mgr"),
+                Context::Tasks => t0("y-help-ctx-tasks"),
+                Context::Spot => t0("y-help-ctx-spot"),
+                Context::Pick => t0("y-help-ctx-pick"),
+                Context::Input => t0("y-help-ctx-input"),
+                Context::Confirm => t0("y-help-ctx-confirm"),
+                Context::Cmp => t0("y-help-ctx-cmp"),
+                Context::Help => t0("y-help-ctx-help"),
+            };
+            let header = gtk::Label::builder().label(header_label).build();
+            header.add_css_class("title-3");
+            header.set_xalign(0.0);
+            header.set_margin_top(8);
+            header.set_margin_bottom(4);
+            // Non-selectable row: a plain appended label becomes a
+            // selectable ListBoxRow and the first one carries the
+            // selection highlight (the blue bar on the header).
+            let header_row = gtk::ListBoxRow::builder().child(&header).build();
+            header_row.set_selectable(false);
+            list_box.append(&header_row);
+            for binding in bindings {
+                if binding.is_noop() {
+                    // `noop` unbinds a key (yazi); nothing to show.
+                    continue;
+                }
+                let is_custom = !matches!(binding.source, BindingSource::Preset);
+                let key = gtk::Label::builder().label(binding.chord_string()).build();
+                key.add_css_class("monospace");
+                key.set_xalign(0.0);
+                key.set_width_chars(12);
+                let desc = gtk::Label::builder()
+                    .label(binding.desc.clone().unwrap_or_else(|| "–".to_string()))
+                    .build();
+                desc.add_css_class("dim-label");
+                desc.set_xalign(0.0);
+                desc.set_hexpand(true);
+                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                row_box.append(&key);
+                row_box.append(&desc);
+                if is_custom {
+                    let tag = gtk::Label::builder().label(t0("y-help-custom")).build();
+                    tag.add_css_class("dim-label");
+                    row_box.append(&tag);
+                }
+                let row = gtk::ListBoxRow::builder().child(&row_box).build();
+                row.set_selectable(false);
+                list_box.append(&row);
+            }
+        }
+        let scrolled = gtk::ScrolledWindow::builder().child(&list_box).build();
+        // Breathing room: the dialog's own padding is thin, so the
+        // list sat flush against the edges ("eingequetscht" report).
+        scrolled.set_margin_start(16);
+        scrolled.set_margin_end(16);
+        scrolled.set_margin_top(8);
+        scrolled.set_margin_bottom(12);
+        // Size negotiation: the adw::Dialog takes the child's MINIMUM
+        // size (a vexpand ScrolledWindow collapses its natural height,
+        // which squeezed the dialog to one row — that was the
+        // "only shows Enter" bug). So clamp with a near-fixed content
+        // height: min 440 (the default keymap has ~265 bindings, so
+        // scrolling is unavoidable anyway; ~17 rows visible), max 480.
+        scrolled.set_min_content_height(440);
+        scrolled.set_max_content_height(480);
+        let help = adw::Dialog::builder()
+            .title(t0("y-help-title"))
+            .content_width(620)
+            .child(&scrolled)
+            .build();
+        self.open_dialogs += 1;
+        let myself = self.myself_weak();
+        help.connect_closed(move |_| {
+            if let Some(lock) = myself.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.open_dialogs = this.open_dialogs.saturating_sub(1);
+                this.help_dialog = None;
+                this.help_scroll_adj = None;
+            }
+        });
+        // Emacs scrolling (project convention for modal dialogs):
+        // <C-n> / <C-p> move the list one step. The capture-phase
+        // controller sees real key events; smoke keys are routed by
+        // the injector instead (same step constant).
+        let key = gtk::EventControllerKey::new();
+        key.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let scrolled_weak = scrolled.downgrade();
+        key.connect_key_pressed(move |_, keyval, _, modifiers| {
+            let Some(scrolled) = scrolled_weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+            let delta = match keyval {
+                gdk::Key::n if ctrl => HELP_SCROLL_STEP,
+                gdk::Key::p if ctrl => -HELP_SCROLL_STEP,
+                _ => return glib::Propagation::Proceed,
+            };
+            let adj = scrolled.vadjustment();
+            let max = (adj.upper() - adj.page_size()).max(0.0);
+            adj.set_value((adj.value() + delta).clamp(0.0, max));
+            glib::Propagation::Stop
+        });
+        help.add_controller(key);
+        self.help_dialog = Some(help.clone());
+        self.help_scroll_adj = Some(scrolled.vadjustment());
+        help.present(Some(&self.window));
     }
 
     /// Runs an external command (yazi `spawn`) detached via `sh -c`.

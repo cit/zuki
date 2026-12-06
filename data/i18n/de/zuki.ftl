@@ -615,3 +615,14 @@ y-about-menu = Über Zuki
 y-about-license = MIT-Lizenz
 y-tooltip-about = Über-Dialog öffnen
 y-about-comments = Ein natives GTK4/libadwaita-Dateimanager mit yazi-Workflow.
+
+y-help-title = Tastenkürzel
+y-help-custom = eigene
+y-help-ctx-mgr = Tastenkürzel
+y-help-ctx-tasks = Aufgaben-Manager
+y-help-ctx-spot = Spotlight
+y-help-ctx-pick = Auswahl
+y-help-ctx-input = Eingabe
+y-help-ctx-confirm = Bestätigung
+y-help-ctx-cmp = Vergleich
+y-help-ctx-help = Hilfe

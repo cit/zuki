@@ -654,6 +654,37 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   license label (dim, i18n `y-about-license`). The bundled logo
   `data/zuki-logo.png` (512 px, `include_bytes!`) is decoded via
   `gdk_pixbuf::Pixbuf::from_stream` → `gdk::Texture::for_pixbuf`.
+- **Help screen (`~`, `since feat/help-screen`):** the `run = "help"`
+  bindings that sat in all seven keymap contexts without a core action
+  now work: `Action::Help` → `Effect::Help` → `open_help()`. The dialog
+  is a plain `adw::Dialog` (title i18n `y-help-title`) with a
+  `ScrolledWindow` (max 480 px, margins 16/8/12) over a `ListBox`:
+  every binding of the LOADED keymap — defaults plus the yazi import
+  and the user's own `~/.config/zuki/keymap.toml` — grouped by context
+  (section header = friendly i18n label, e.g. `y-help-ctx-mgr` =
+  "Keybindings"; the raw context keys like `mgr` are config-file terms
+  and not UI text). All rows are non-selectable (reference list; a
+  selectable first row would carry the selection highlight). Rows: monospace chord (`chord_string()`),
+  dim `desc` (or `–`), and a dim `y-help-custom` tag when the binding's
+  `source` is not `BindingSource::Preset` — so the user's own keys stand
+  out. `noop` bindings (yazi unbinds) are skipped. Tracked in
+  `help_dialog` (no double dialogs) and counted in `open_dialogs`
+  (keyboard guard + `dialogs_open=`). Esc closes (adw::Dialog default;
+  under smoke the injector routes Esc explicitly via idle, because the
+  dialog's built-in Esc handler never sees injected keys — same pattern
+  as the file-info dialog). **`<C-n>`/`<C-p>` scroll** (Emacs
+  convention, project standard for modal dialogs): a capture-phase
+  `EventControllerKey` on the dialog adjusts the list vadjustment by
+  `HELP_SCROLL_STEP` (52 px ≈ 2 rows); the smoke injector routes
+  C-n/C-p the same way (scrolling must NOT close the dialog — that
+  bug was real: the first version's merged branch closed on every
+  key). Smoke report: `help_bindings=` / `help_custom=` (loaded
+  keymap counts, noop excluded) and `help_scroll=` (vadjustment
+  value, `<none>` while closed) — so a user keymap change and the
+  scrolling are both smoke visible. Keymap merge gotcha: a plain
+  `keymap` section in a user file REPLACES the context's base bindings
+  (yazi parity, SPIKE-REPORT-keymap.md) — additions belong in
+  `append_keymap`/`prepend_keymap`.
 - **Smoke report**: `zuki-smoke: cwd=…` at the end of the run on stderr. All keys that
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline
