@@ -1175,14 +1175,6 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             if sources.is_empty() {
                 return false;
             }
-            // Debug trace for the SwayFX drop-in SIGSEGV investigation
-            // (from the parked fix/drop-in-segv branch): keep the
-            // `zuki-dbg-drop:` prefix so reproduction logs stay greppable.
-            eprintln!(
-                "zuki-dbg-drop: drop of {} source(s) into {}",
-                sources.len(),
-                ctl.state.cwd.display()
-            );
             // Drop-in is a copy of the dropped files into the current
             // directory — exactly what yank/paste does, so it runs as
             // the same FileOps task (directory drops work via

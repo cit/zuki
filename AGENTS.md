@@ -120,10 +120,7 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   mid-drag). Dropping in is a **copy** of the dropped files into the
   current tab's cwd — routed through `run_paste` (same FileOps task as
   yank/paste: `copy_tree` so directory drops work, the main loop never
-  blocks, skips/errors surface as toast + task record). Kept from the
-  parked `fix/drop-in-segv` WIP: an `eprintln!` trace with the
-  `zuki-dbg-drop:` prefix on every drop for the SwayFX drop-in SIGSEGV
-  investigation (remove once the crash is understood).
+  blocks, skips/errors surface as toast + task record).
 - **Zoxide prompt (`Z`, async since fix/ui-freezes):** `zoxide query
   --list --score` runs on a worker thread (120 ms input debounce, 20 ms
   mpsc poll, one generation id per query — superseded results are
