@@ -14,8 +14,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
 ./target/debug/zuki --path /some/directory
 
-# UI smoke test (xvfb-run; LC_ALL pins the English strings):
-LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes zuki-smoke: … to stderr
+# UI smoke test (xvfb-run; LC_ALL pins the English strings; GDK_BACKEND=x11
+# is REQUIRED in a desktop session — with WAYLAND_DISPLAY set GTK ignores
+# Xvfb and the run lands on the real Wayland desktop, see `backend=`):
+GDK_BACKEND=x11 LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --smoke-ms 4000 --smoke-keys "s,h,e,l,l,o,<Enter>"  # writes zuki-smoke: … to stderr
 # Screenshot under Xvfb: GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 (amdgpu-GPP blocks the default renderer)
 ```
 
@@ -569,6 +571,40 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   when the preview is not a PDF). The help dialog also scrolls on shifted
   `J`/`K` (see its bullet) so the yazi seek keys don't leak through
   there.
+- **Context menu (right click, `Shift+F10`/Menu key — since feat/context-menu):**
+  the pure part lives in `zuki_core::context_menu`: `context_menu(state,
+  target)` yields the sections (`MenuTarget::Item` / `Background`),
+  `command_action` maps a `MenuCommand` to the core `Action` (`None` for
+  `Rename`/`NewEntry`, whose prompts live in the UI:
+  `open_rename_prompt`/`open_create_prompt`, shared with `r`/`a`), and
+  `prepare_item_target` applies the Nautilus selection rule (right
+  click inside the marks/visual range keeps them, elsewhere drops them
+  and moves the cursor; status reset to "Selection cleared"). Item
+  menu: Open / Open With… / Extract Here (single cursor entry; no Open
+  With for directories, Extract only for archives), Copy / Cut / Paste
+  (Paste only with a yank), Rename… (single) / Compress…, Copy Path /
+  File Info, Move to Trash… / Delete Permanently…; trash view: Restore,
+  Copy Path / File Info, Delete Permanently…. Background menu: New File
+  or Folder… (+ Paste), Show/Hide Hidden Files; trash view: Empty
+  Trash…. UI: a `GestureClick` (button 3) per ListPage (active-page
+  guard) finds the row via `row_position_at` (pick + walk up to the
+  `ROW_POS_KEY` qdata); `gtk::PopoverMenu` from a `gio::Menu` whose
+  items target `win.ctx-run(id)`, which calls `run_context_command` →
+  `run_action` (= the key-binding path: confirm dialogs and trash-view
+  interception included). The popover is parented to `list_stack`
+  (point translated from list-view coordinates) and unparented in an
+  idle after `closed`. Smoke: `<S-F10>` opens the item menu; report
+  fields `context_menu=item|background|<none>` and `context_items=`
+  (sections `|`, ids `,`); the injector closes on Esc and activates the
+  n-th item on a digit 1–9 through the real `win.ctx-run` (smoke-only).
+  **Must run with `GDK_BACKEND=x11`:** on Wayland the compositor
+  dismisses a popup that was not triggered by a real input event, so a
+  smoke-injected `<S-F10>` closes again within ~0.7 s. Under
+  Xvfb/X11 without a window manager GTK caps the popover at 302 px and
+  makes the rest scrollable (also observed with a taller screen and a
+  different parent widget) — an artifact of that environment: on the
+  real desktop (SwayFX/Wayland, user-verified 2026-12-12) the menu is
+  shown at full height.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -882,4 +918,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 380).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 389).

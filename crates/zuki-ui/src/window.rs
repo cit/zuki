@@ -22,6 +22,9 @@ use zuki_config::{
     BindingSource, Context, Key, KeyEvent, KeymapConfig, Modifiers, format_chord, from_keyval,
     to_keyval,
 };
+use zuki_core::context_menu::{
+    MenuCommand, MenuTarget, command_action, context_menu, prepare_item_target,
+};
 use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
 use zuki_core::{
@@ -55,6 +58,14 @@ const HELP_SCROLL_STEP: f64 = 52.0;
 const PREVIEW_SPINNER_DELAY: Duration = Duration::from_millis(200);
 
 /// One of the two list surfaces for the crossfade on directory change.
+/// The open context menu: its popover, where it was opened and the
+/// offered commands (grouped in sections as shown).
+struct ContextMenuHandle {
+    popover: gtk::PopoverMenu,
+    target: MenuTarget,
+    sections: Vec<Vec<MenuCommand>>,
+}
+
 #[derive(Clone)]
 struct ListPage {
     store: gio::ListStore,
@@ -241,6 +252,10 @@ struct Controller {
     /// as `about_dialog`; the smoke injector routes Esc to it (the
     /// adw::Dialog's built-in Esc handler never sees injected keys).
     help_dialog: Option<adw::Dialog>,
+    /// The open right-click / `Shift+F10` context menu, `None` while
+    /// closed. Holds the sections so the smoke report and the smoke
+    /// injector (digit = n-th item) can see what is offered.
+    context_menu: Option<ContextMenuHandle>,
     /// The help dialog's list vadjustment, for `<C-n>`/`<C-p>`
     /// scrolling (real keys via the dialog's key controller, smoke
     /// keys via the injector) and the smoke report's `help_scroll=`.
@@ -1035,6 +1050,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         open_dialogs: 0,
         about_dialog: None,
         help_dialog: None,
+        context_menu: None,
         help_scroll_adj: None,
         location_active: false,
         active_search: None,
@@ -1076,6 +1092,24 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 && let Ok(mut this) = lock.try_borrow_mut()
             {
                 this.dispatch_noteless(Action::About);
+            }
+        });
+        window.add_action(&action);
+    }
+
+    // `win.ctx-run(id)`: activated by the context menu items; runs the
+    // command through the controller (see `run_context_command`).
+    {
+        let controller_weak = Rc::downgrade(&controller);
+        let action = gio::SimpleAction::new("ctx-run", Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_action, param| {
+            let Some(id) = param.and_then(|p| p.str().map(str::to_owned)) else {
+                return;
+            };
+            if let Some(lock) = controller_weak.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+            {
+                this.run_context_command(&id);
             }
         });
         window.add_action(&action);
@@ -1212,6 +1246,31 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         // A CSS indicator style in .zuki-drop-hover would be a nice-to-have;
         // we trust GTK's default highlight.
         page.view.add_controller(drop_target);
+
+        // ---- Context menu (right click) ----
+        // On a row: item menu for that entry (or the selection it is
+        // part of); on the empty area: background menu. Same
+        // active-page guard as the drag controllers.
+        let ctx_click = gtk::GestureClick::new();
+        ctx_click.set_button(gdk::BUTTON_SECONDARY);
+        let controller_weak = Rc::downgrade(&controller);
+        ctx_click.connect_pressed(move |gesture, _n_press, x, y| {
+            let Some(ctl_lock) = controller_weak.upgrade() else {
+                return;
+            };
+            let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                return;
+            };
+            if ctl.active_page != page_idx {
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            let pos = gesture
+                .widget()
+                .and_then(|view| row_position_at(&view, x, y));
+            ctl.open_context_menu(pos, Some((x, y)));
+        });
+        page.view.add_controller(ctx_click);
     }
 
     // Wire the find prompt signals once. Background: `open()` resets
@@ -1558,6 +1617,42 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 .try_borrow()
                 .map(|c| c.active_fileinfo.is_some())
                 .unwrap_or(false);
+            // Context menu open? The popover's own keyboard navigation
+            // never sees injected keys: Esc closes it, a digit 1–9
+            // activates the n-th offered item through the real
+            // `win.ctx-run` action (smoke-only shortcut).
+            let context = controller_lock.try_borrow().ok().and_then(|c| {
+                c.context_menu.as_ref().map(|h| {
+                    (
+                        h.popover.clone(),
+                        h.sections
+                            .iter()
+                            .flatten()
+                            .map(|cmd| cmd.id())
+                            .collect::<Vec<_>>(),
+                        c.window.clone(),
+                    )
+                })
+            });
+            if let Some((popover, ids, window)) = context {
+                let digit = keyval
+                    .to_unicode()
+                    .and_then(|ch| ch.to_digit(10))
+                    .filter(|d| (1..=9).contains(d));
+                if keyval == gdk::Key::Escape {
+                    glib::idle_add_local_once(move || popover.popdown());
+                } else if let Some(id) = digit.and_then(|d| ids.get(d as usize - 1)).copied() {
+                    glib::idle_add_local_once(move || {
+                        popover.popdown();
+                        let _ = gtk::prelude::WidgetExt::activate_action(
+                            &window,
+                            "win.ctx-run",
+                            Some(&id.to_variant()),
+                        );
+                    });
+                }
+                return;
+            }
             // Help screen (`~`) open? Then Esc closes the dialog and
             // <C-n>/<C-p> scroll it (Emacs convention). The dialog's
             // own handlers never see the injected keys, so route both
@@ -2181,7 +2276,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2253,6 +2348,26 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            // Context menu: target + offered commands (sections `|`,
+            // items `,`) — `<none>` while closed.
+            match &self.context_menu {
+                Some(handle) => match handle.target {
+                    MenuTarget::Item => "item",
+                    MenuTarget::Background => "background",
+                },
+                None => "<none>",
+            },
+            self.context_menu
+                .as_ref()
+                .map(|handle| {
+                    handle
+                        .sections
+                        .iter()
+                        .map(|section| section.iter().map(|c| c.id()).collect::<Vec<_>>().join(","))
+                        .collect::<Vec<_>>()
+                        .join("|")
+                })
+                .unwrap_or_else(|| "<none>".into()),
             help_bindings,
             help_custom,
             help_scroll,
@@ -2358,7 +2473,7 @@ impl Controller {
         // While a modal dialog (prompt/alert) or the inline prompt
         // (find/filter) is open, keys belong to it — otherwise Enter
         // etc. lands twice (dialog + listing).
-        if self.open_dialogs > 0 || self.inline_prompt.is_open() {
+        if self.open_dialogs > 0 || self.inline_prompt.is_open() || self.context_menu.is_some() {
             return false;
         }
 
@@ -2394,6 +2509,19 @@ impl Controller {
             self.path_entry.select_region(0, -1);
             // Overwrite a pending Which-Key hint: no action runs here.
             self.set_status(t0("y-prompt-location"));
+            return true;
+        }
+
+        // Context menu from the keyboard (GNOME convention): the Menu key
+        // or Shift+F10 open the item menu for the cursor entry.
+        if keyval == gdk::Key::Menu
+            || (keyval == gdk::Key::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK))
+        {
+            if !self.pending_keys.is_empty() {
+                self.cancel_sequence();
+            }
+            let pos = (!self.state.visible_is_empty()).then_some(self.state.cursor);
+            self.open_context_menu(pos, None);
             return true;
         }
 
@@ -2589,47 +2717,58 @@ impl Controller {
     /// dispatch a real core action after confirmation.
     ///
     /// Returns `true` if the binding was handled.
+    /// `a` / context menu "New File or Folder…": name prompt; a
+    /// trailing `/` creates a directory.
+    fn open_create_prompt(&mut self) {
+        self.prompt_for_path(
+            &t0("y-create-title"),
+            &t0("y-create-subtitle"),
+            "",
+            move |this, raw| {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    this.set_status(t0("y-create-cancelled"));
+                    return;
+                }
+                let is_dir = trimmed.ends_with('/');
+                let name = trimmed.trim_end_matches('/');
+                let path = this.state.cwd.join(name);
+                this.dispatch_noteless(Action::Create { path, is_dir });
+            },
+        );
+    }
+
+    /// `r` / context menu "Rename…": rename prompt for the cursor entry.
+    fn open_rename_prompt(&mut self) {
+        let Some(entry) = self.state.current() else {
+            self.set_status(t0("y-nothing-to-rename"));
+            return;
+        };
+        let existing = entry.name.clone();
+        self.prompt_for_path(
+            &t0("y-rename-title"),
+            &t0("y-rename-subtitle"),
+            &existing,
+            move |this, raw| {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    this.set_status(t0("y-rename-cancelled"));
+                    return;
+                }
+                this.dispatch_noteless(Action::Rename(trimmed.to_string()));
+            },
+        );
+    }
+
     fn run_ui_fallback(&mut self, binding: &zuki_config::Binding) -> bool {
         let primary_action = binding.actions.first().map(|a| a.name.as_str());
         match primary_action {
             Some("create") => {
-                self.prompt_for_path(
-                    &t0("y-create-title"),
-                    &t0("y-create-subtitle"),
-                    "",
-                    move |this, raw| {
-                        let trimmed = raw.trim();
-                        if trimmed.is_empty() {
-                            this.set_status(t0("y-create-cancelled"));
-                            return;
-                        }
-                        let is_dir = trimmed.ends_with('/');
-                        let name = trimmed.trim_end_matches('/');
-                        let path = this.state.cwd.join(name);
-                        this.dispatch_noteless(Action::Create { path, is_dir });
-                    },
-                );
+                self.open_create_prompt();
                 true
             }
             Some("rename") => {
-                let Some(entry) = self.state.current() else {
-                    self.set_status(t0("y-nothing-to-rename"));
-                    return true;
-                };
-                let existing = entry.name.clone();
-                self.prompt_for_path(
-                    &t0("y-rename-title"),
-                    &t0("y-rename-subtitle"),
-                    &existing,
-                    move |this, raw| {
-                        let trimmed = raw.trim();
-                        if trimmed.is_empty() {
-                            this.set_status(t0("y-rename-cancelled"));
-                            return;
-                        }
-                        this.dispatch_noteless(Action::Rename(trimmed.to_string()));
-                    },
-                );
+                self.open_rename_prompt();
                 true
             }
             Some("find") => {
@@ -3254,6 +3393,119 @@ impl Controller {
                     });
             }
             Effect::Quit => self.window.close(),
+        }
+    }
+
+    /// Opens the context menu. `pos` = visible position of the entry
+    /// under the pointer (or the cursor for the keyboard), `None` =
+    /// background menu. `point` = pointer position in list-view
+    /// coordinates; `None` anchors the menu at the cursor row.
+    fn open_context_menu(&mut self, pos: Option<usize>, point: Option<(f64, f64)>) {
+        if let Some(old) = self.context_menu.take() {
+            old.popover.popdown();
+        }
+        let marks_before = (self.state.selected.len(), self.state.visual_anchor);
+        let previous = self.state.current().map(|entry| entry.path.clone());
+        let target = match pos {
+            Some(pos) if prepare_item_target(&mut self.state, pos) => MenuTarget::Item,
+            _ => MenuTarget::Background,
+        };
+        // A right click outside the selection drops it: repaint the
+        // marks and follow the cursor.
+        if (self.state.selected.len(), self.state.visual_anchor) != marks_before {
+            self.refresh_list_in_place();
+        }
+        self.sync_selection();
+        self.sync_ui();
+        if self.state.current().map(|entry| entry.path.clone()) != previous {
+            self.request_preview();
+        }
+
+        let sections = context_menu(&self.state, target);
+        let menu = gio::Menu::new();
+        for section in &sections {
+            let part = gio::Menu::new();
+            for command in section {
+                let label = t0(command.label_key(self.state.show_hidden));
+                let item = gio::MenuItem::new(Some(&label), None);
+                item.set_action_and_target_value(
+                    Some("win.ctx-run"),
+                    Some(&command.id().to_variant()),
+                );
+                part.append_item(&item);
+            }
+            menu.append_section(None, &part);
+        }
+        // Parent = the list stack, not the (scrollable) list view: a
+        // popover inside the scrollable got squeezed to a clipped
+        // height. The point arrives in list-view coordinates.
+        let view = self.list_pages[self.active_page].view.clone();
+        let anchor_parent = self.list_stack.clone();
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_parent(&anchor_parent);
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        let (x, y) = point.unwrap_or_else(|| self.cursor_row_anchor());
+        let (x, y) = view
+            .compute_point(
+                &anchor_parent,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (f64::from(p.x()), f64::from(p.y())))
+            .unwrap_or((x, y));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        let myself = self.myself_weak();
+        popover.connect_closed(move |popover| {
+            if let Some(lock) = myself.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+                && this
+                    .context_menu
+                    .as_ref()
+                    .is_some_and(|handle| &handle.popover == popover)
+            {
+                this.context_menu = None;
+            }
+            // Unparent after the item's action has run (it activates
+            // around the close); never while GTK is still in the signal.
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        self.context_menu = Some(ContextMenuHandle {
+            popover: popover.clone(),
+            target,
+            sections,
+        });
+        popover.popup();
+    }
+
+    /// Point in list-view coordinates next to the cursor row (keyboard
+    /// menu): the list is uniform, so row = upper / rows.
+    fn cursor_row_anchor(&self) -> (f64, f64) {
+        let page = &self.list_pages[self.active_page];
+        let adj = page.scroll.vadjustment();
+        let rows = self.state.visible_len().max(1) as f64;
+        let row_height = (adj.upper() / rows).max(1.0);
+        let y = self.state.cursor as f64 * row_height - adj.value() + row_height;
+        let height = f64::from(page.view.height().max(1));
+        (48.0, y.clamp(0.0, height))
+    }
+
+    /// Runs a context menu command (`win.ctx-run`). Rename and "new"
+    /// open their prompt; everything else goes through `run_action`,
+    /// i.e. exactly the path a key binding takes (confirm dialogs,
+    /// trash-view interception included).
+    fn run_context_command(&mut self, id: &str) {
+        let Some(command) = MenuCommand::from_id(id) else {
+            return;
+        };
+        match command {
+            MenuCommand::Rename => self.open_rename_prompt(),
+            MenuCommand::NewEntry => self.open_create_prompt(),
+            _ => {
+                if let Some(action) = command_action(&self.state, command) {
+                    self.run_action(action);
+                }
+            }
         }
     }
 
@@ -6955,6 +7207,24 @@ const PAGE_TAG_RIGHT: &str = "1";
 /// click handler reads the value without introspection (see crash history
 /// 18f4f96/0216006 with GtkListItemWidget).
 const ROW_POS_KEY: &str = "zuki-position";
+
+/// Visible position of the row under (`x`, `y`) in `view` coordinates,
+/// `None` on the empty area. Walks up from the picked widget to the row
+/// box that carries the `ROW_POS_KEY` qdata (set in `connect_bind`).
+fn row_position_at(view: &gtk::Widget, x: f64, y: f64) -> Option<usize> {
+    let mut widget = view.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(current) = widget {
+        if &current == view {
+            return None;
+        }
+        // SAFETY: only our row boxes carry ROW_POS_KEY, always as u32.
+        if let Some(pos) = unsafe { current.data::<u32>(ROW_POS_KEY) } {
+            return Some(unsafe { *pos.as_ref() } as usize);
+        }
+        widget = current.parent();
+    }
+    None
+}
 
 /// Qdata key on the row widget for the weak RefCell<Controller> ref.
 /// Connect_setup runs before the controller exists; we set the

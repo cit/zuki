@@ -77,6 +77,8 @@ for the corresponding key.
 - Shell search by name (`s` via fd) and by content (`S` via ripgrep)
 - Open-With dialog
 - Drag & drop (dropping files in copies them into the current directory)
+- Context menu: right click on an entry or the empty area, or
+  `Shift+F10` / the Menu key on the cursor entry
 
 **Previews & display**
 

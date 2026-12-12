@@ -1269,7 +1269,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
 }
 
 /// Status line after a selection change: count plus context.
-fn status_selected(state: &AppState) -> Status {
+pub(crate) fn status_selected(state: &AppState) -> Status {
     let n = state.selected.len();
     match n {
         0 => Status::Info(t0("y-selection-cleared")),
