@@ -91,14 +91,15 @@ for the corresponding key.
 - `J` / `K` scroll the text preview or turn the page of a PDF or office
   document; slow previews show a loading spinner
 - File type icons from the icon theme
-- Auto-reload on filesystem changes, task manager (`w`)
+- Auto-reload on filesystem changes — the preview follows edits of the
+  file under the cursor (keeps the page and scroll position); task manager (`w`)
 
 **Platform**
 
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 397 unit tests)
+- CI on every push (fmt, clippy, 398 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 

@@ -685,8 +685,21 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
 - **FS auto-reload:** `gio::FileMonitor::monitor_directory` on the active cwd,
   installed in `load_directory` (RAII: the old monitor drops on tab/navigation change).
   Events → `WorkerMsg::WatchEvent` → 150ms debounce via `watch_generation`
-  (event-storm guard against tar extraction, etc.). Filtered on Create/Delete/Move/Renamed,
-  not AttributeChanged (otherwise chmod every frame). The stale guard ignores watch events
+  (event-storm guard against tar extraction, etc.; `schedule_watch_reload`). Filtered on
+  Create/Delete/Move/Renamed, not AttributeChanged (otherwise chmod every frame).
+  **Preview follows edits (since feat/preview-auto-refresh):** `ChangesDoneHint` (a file
+  finished being written — in-place save, `>` redirection) is reported as
+  `WorkerMsg::WatchFileChanged { path, file }` and only acted on when `file` is the
+  cursor entry (a log growing next door must not rebuild the list). After every
+  in-place reload `zuki_core::preview_refresh(cursor_before, cursor_after, in_place)`
+  decides: `Keep` (same file, unchanged size/mtime/kind/target — no flicker when OTHER
+  files change; before, every non-noop reload re-requested the preview through the
+  loading state), `InPlace` (`refresh_preview_in_place`: no loading state, same PDF/office
+  page via `request_preview_page(Some(page))`, text scroll restored to the same top LINE
+  via a `zuki-keep-line` buffer mark + `scroll_to_mark` — GtkTextView defers it until
+  layout; a plain adjustment value got clamped against the half-built layout) or `Fresh`
+  (navigation, other cursor entry). Office files reconvert by themselves (new mtime = new
+  cache key). Smoke: `preview_refreshes=` counts in-place refreshes. The stale guard ignores watch events
   from other paths — races on fast tab/navigation changes.
   **Tab switch = in-place reload (`since fix/stale-tab-reload`):** `TabSwitch` /
   `TabSwitchRelative` / `TabSwap` emit `Effect::RefreshActiveTab` → the UI sets
@@ -940,4 +953,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 397).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 398).

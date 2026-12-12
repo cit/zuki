@@ -27,6 +27,10 @@ All notable changes to zuki are documented in this file.
 - Mouse multi-selection: Ctrl+click toggles an entry, Shift+click marks
   the range from the cursor. Same marks as `Space`/`v`, so the context
   menu and every operation act on them; a plain click keeps the marks.
+- The preview follows edits of the file under the cursor, also when it
+  is overwritten in place; the PDF/office page and the text scroll
+  position are kept. Changes to other files in the directory no longer
+  reload the preview.
 - Loading spinner in the preview pane for slow previews (shown after
   200 ms, so fast previews never flash it).
 
