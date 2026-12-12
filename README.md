@@ -68,7 +68,8 @@ for the corresponding key.
 
 **File operations**
 
-- Visual mode with multi-selection
+- Visual mode with multi-selection; with the mouse: Ctrl+click toggles,
+  Shift+click selects a range
 - Yank / paste (copy & move; paste selects the pasted entries), rename, create, delete
 - Trash bin view (`g t`), empty trash (`E`), permanent delete (`D`)
 - Compress & extract (`ca` / `cx`; Enter on an archive extracts it)
@@ -97,7 +98,7 @@ for the corresponding key.
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 391 unit tests)
+- CI on every push (fmt, clippy, 397 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 

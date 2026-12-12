@@ -11,6 +11,7 @@ pub mod context_menu;
 pub mod entry;
 pub mod fileinfo;
 pub mod i18n;
+pub mod mouse;
 pub mod state;
 
 pub use action::{Action, CopyType, Effect, actions_from_binding, expand_path};

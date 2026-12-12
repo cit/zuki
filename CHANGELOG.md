@@ -24,6 +24,9 @@ All notable changes to zuki are documented in this file.
   info, trash/delete; restore in the trash view; new file or folder,
   paste and hidden-file toggle on the empty area. A right click outside
   the selection acts on that entry alone (GNOME convention).
+- Mouse multi-selection: Ctrl+click toggles an entry, Shift+click marks
+  the range from the cursor. Same marks as `Space`/`v`, so the context
+  menu and every operation act on them; a plain click keeps the marks.
 - Loading spinner in the preview pane for slow previews (shown after
   200 ms, so fast previews never flash it).
 
