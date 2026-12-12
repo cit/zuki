@@ -18,6 +18,26 @@ pub struct AppConfig {
     /// UI language: `"system"` (default, follows the locale environment),
     /// `"en"` or `"de"`. Resolved by `zuki_core::i18n::resolve_locale`.
     pub language: Option<String>,
+    /// `[preview]` section.
+    pub preview: PreviewConfig,
+}
+
+/// `[preview]` in `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct PreviewConfig {
+    /// Office documents (odt/docx/xlsx/pptx …) are rendered via a
+    /// LibreOffice conversion. `false` turns that off: LibreOffice is
+    /// never started (they show the generic binary view instead) —
+    /// for users who don't want untrusted documents parsed on hover
+    /// (see `docs/SECURITY-REVIEW.md`, SR-8). Default `true`.
+    pub office: bool,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self { office: true }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,6 +94,20 @@ mod tests {
         ));
         assert!(matches!(
             AppConfig::parse("language = 3").unwrap_err(),
+            AppConfigError::Toml(_)
+        ));
+    }
+
+    #[test]
+    fn preview_office_switch() {
+        // Default: on (also with an empty [preview] section).
+        assert!(AppConfig::default().preview.office);
+        assert!(AppConfig::parse("[preview]\n").unwrap().preview.office);
+        let off = AppConfig::parse("language = \"de\"\n[preview]\noffice = false\n").unwrap();
+        assert!(!off.preview.office);
+        assert_eq!(off.language.as_deref(), Some("de"));
+        assert!(matches!(
+            AppConfig::parse("[preview]\noffice = \"no\"\n").unwrap_err(),
             AppConfigError::Toml(_)
         ));
     }

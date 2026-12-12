@@ -24,8 +24,10 @@
 //!   temp dir INSIDE the cache dir and the result is renamed into place
 //!   (same filesystem), so a half-written PDF is never served.
 //! - Any failure (no `soffice`, timeout, unsupported/corrupt file)
-//!   returns `None` — the caller falls back to the previous previews
-//!   (OOXML/ODF files are zips → archive entry list).
+//!   returns `None` — the caller falls back to the binary view (the
+//!   archive listing is extension-gated and does not take odt/docx).
+//! - `[preview] office = false` in `config.toml` (`PreviewLimits::office`)
+//!   turns the whole provider off: LibreOffice is never started.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -326,6 +328,9 @@ pub(crate) fn office_preview(
     root: Option<&Path>,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Option<Preview> {
+    if !limits.office {
+        return None;
+    }
     let format = office_format(path)?;
     if metadata.len() > limits.max_office_bytes || !path.is_absolute() {
         return None;
@@ -458,6 +463,24 @@ mod tests {
         let left: Vec<bool> = paths.iter().map(|p| p.exists()).collect();
         assert_eq!(left, [true, false, false, true, true]);
         assert!(dir.0.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn switched_off_never_converts() {
+        let dir = TempDir::new("off");
+        let doc = dir.0.join("a.odt");
+        fs::write(&doc, b"anything").unwrap();
+        let meta = fs::metadata(&doc).unwrap();
+        let limits = PreviewLimits {
+            office: false,
+            ..PreviewLimits::default()
+        };
+        let cache = dir.0.join("cache");
+        assert!(
+            office_preview(&doc, "a.odt", &meta, &limits, 1, Some(&cache), &|| false).is_none()
+        );
+        // Not even the cache dir is created: soffice was never touched.
+        assert!(!cache.exists());
     }
 
     #[test]

@@ -33,7 +33,9 @@ fn main() -> glib::ExitCode {
     };
 
     let keymap = load_keymap();
-    init_locale();
+    let config = load_config();
+    init_locale(&config);
+    let office_preview = config.preview.office;
 
     let app = adw::Application::builder()
         .application_id("io.github.yazi_gtk.Yzg")
@@ -71,6 +73,7 @@ fn main() -> glib::ExitCode {
                 home,
                 smoke_keys: options.smoke_keys.clone(),
                 smoke_ms: options.smoke_ms,
+                office_preview,
             },
         );
         window.present();
@@ -102,14 +105,18 @@ fn load_keymap() -> KeymapConfig {
     }
 }
 
+/// Loads `config.toml` once; a broken file falls back to the defaults.
+fn load_config() -> AppConfig {
+    AppConfig::load(&ConfigPaths::discover()).unwrap_or_else(|error| {
+        eprintln!("zuki: cannot load config.toml: {error}; using defaults");
+        AppConfig::default()
+    })
+}
+
 /// Selects the UI language before any translated string is produced
 /// (the initial state already carries a status text): the `language`
 /// setting from `config.toml` wins over the locale environment.
-fn init_locale() {
-    let config = AppConfig::load(&ConfigPaths::discover()).unwrap_or_else(|error| {
-        eprintln!("zuki: cannot load config.toml: {error}; using defaults");
-        AppConfig::default()
-    });
+fn init_locale(config: &AppConfig) {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let locale = zuki_core::i18n::resolve_locale(
         config.language.as_deref(),

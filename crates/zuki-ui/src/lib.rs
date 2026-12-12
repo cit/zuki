@@ -22,6 +22,8 @@ pub struct UiOptions {
     pub smoke_keys: Vec<zuki_config::KeyEvent>,
     /// Terminates the application after `n` milliseconds (UI smoke test).
     pub smoke_ms: Option<u64>,
+    /// Office preview switch from `config.toml` (`[preview] office`).
+    pub office_preview: bool,
 }
 
 /// Builds the main window and starts the initial listing.

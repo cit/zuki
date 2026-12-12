@@ -53,6 +53,9 @@ pub struct PreviewLimits {
     /// Office documents larger than this are not handed to LibreOffice
     /// (conversion time grows with the document).
     pub max_office_bytes: u64,
+    /// Office preview switch (`[preview] office` in `config.toml`):
+    /// `false` = LibreOffice is never started.
+    pub office: bool,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
     /// Pixel budget of the decoded image.
@@ -74,6 +77,7 @@ impl Default for PreviewLimits {
             max_compressed_bytes: 4 * 1024 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
             max_office_bytes: 256 * 1024 * 1024,
+            office: true,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
         }
@@ -227,8 +231,10 @@ pub fn preview_path_with(
     }
     // Office documents (odt/docx/xlsx/pptx/…) via a cached LibreOffice
     // PDF conversion, rendered like a PDF (page seek included). MUST
-    // COME BEFORE the archive listing: ODF/OOXML files are zips. No
-    // soffice / failed conversion → the archive listing as before.
+    // come before the text/binary branch. No soffice, switched off
+    // (`[preview] office = false`) or a failed conversion → the
+    // binary view (the archive listing is extension-gated and does not
+    // take odt/docx).
     if let Some(preview) = office::office_preview(
         path,
         &title,
