@@ -606,6 +606,20 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   different parent widget) — an artifact of that environment: on the
   real desktop (SwayFX/Wayland, user-verified 2026-12-12) the menu is
   shown at full height.
+- **Mouse multi-selection (since feat/mouse-multiselect):** Ctrl+click
+  toggles a row's mark, Shift+click marks cursor..=row; both move the
+  cursor there. Pure part: `zuki_core::mouse::apply_click` (commits an
+  active visual range first; returns the entries indices whose mark
+  changed, `None` off the list). Deliberate GNOME difference: a plain
+  click keeps the marks and Shift+click ADDS the range — marks are the
+  same persistent set `Space`/`v` fill and a stray click must not wipe
+  them (`Esc` clears). UI: the existing row `GestureClick` (button 1)
+  reads `current_event_state()` on press (n_press 1) and calls
+  `mouse_select` (patches only the changed rows via
+  `patch_row_selection`); the press is NOT claimed, so the list's own
+  release-time selection (same row) and drag-out keep working. Not
+  smoke-injectable (mouse); verified with `xdotool` clicks under
+  Xvfb (`GDK_BACKEND=x11`, `keydown ctrl` / `click 1`).
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -926,4 +940,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 391).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 397).

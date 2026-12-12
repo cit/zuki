@@ -27,6 +27,7 @@ use zuki_core::context_menu::{
 };
 use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
+use zuki_core::mouse::{ClickSelect, apply_click};
 use zuki_core::{
     Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event,
     entries_unchanged, expand_path, paste_focus, reduce,
@@ -537,7 +538,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         // set AFTER controller init via install_row_click_gesture_in_factory.
         let click = gtk::GestureClick::new();
         click.set_button(1); // linke Maustaste
-        click.connect_pressed(move |gesture, _n_press, _x, _y| {
+        click.connect_pressed(move |gesture, n_press, _x, _y| {
             let Some(row) = gesture.widget().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
                 return;
             };
@@ -590,6 +591,24 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                 return;
             }
             ctl.drag_press_pos = Some(pos);
+            // Mouse multi-selection: Ctrl+click toggles the mark,
+            // Shift+click marks cursor..=row. The press is NOT claimed:
+            // the list still moves its selection to the row on release
+            // (same position we put the cursor on) and a drag can
+            // still start from here.
+            let modifiers = gesture.current_event_state();
+            let mode = if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                Some(ClickSelect::Toggle)
+            } else if modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
+                Some(ClickSelect::Range)
+            } else {
+                None
+            };
+            if n_press == 1
+                && let Some(mode) = mode
+            {
+                ctl.mouse_select(pos, mode);
+            }
         });
         row.add_controller(click);
     });
@@ -3500,6 +3519,24 @@ impl Controller {
         let y = self.state.cursor as f64 * row_height - adj.value() + row_height;
         let height = f64::from(page.view.height().max(1));
         (48.0, y.clamp(0.0, height))
+    }
+
+    /// Mouse multi-selection (Ctrl/Shift+click on a row, see
+    /// `zuki_core::mouse`): updates the marks, repaints only the rows
+    /// whose mark changed and moves the cursor to the clicked row.
+    fn mouse_select(&mut self, pos: usize, mode: ClickSelect) {
+        let previous = self.state.current().map(|entry| entry.path.clone());
+        let Some(changed) = apply_click(&mut self.state, pos, mode) else {
+            return;
+        };
+        for idx in changed {
+            self.patch_row_selection(idx);
+        }
+        self.sync_selection();
+        self.sync_ui();
+        if self.state.current().map(|entry| entry.path.clone()) != previous {
+            self.request_preview();
+        }
     }
 
     /// Runs a context menu command (`win.ctx-run`). Rename and "new"
