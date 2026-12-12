@@ -64,7 +64,7 @@ for the corresponding key.
 - Jump to newest entry (`g n`), find / filter (`/`, `?`, `f`), hidden files
 - Which-Key menu for key hints
 - Help screen with the full keybinding overview, including your own
-  keymap additions (`~`)
+  keymap additions (`~`; scroll with `j`/`k` or `<C-n>`/`<C-p>`)
 
 **File operations**
 
@@ -82,7 +82,11 @@ for the corresponding key.
 
 - Text (syntax-highlighted via GtkSourceView), JSON, image, directory, binary
 - PDF pages, video first frame + duration, audio waveform + duration
+- Office documents (odt/ods/odp, docx/xlsx/pptx, doc/xls/ppt) as rendered
+  pages via LibreOffice — converted once, then served from a cache
 - Font specimen sheets, archive entry lists (zip/tar/7z/rar), compressed text files
+- `J` / `K` scroll the text preview or turn the page of a PDF or office
+  document; slow previews show a loading spinner
 - File type icons from the icon theme
 - Auto-reload on filesystem changes, task manager (`w`)
 
@@ -91,17 +95,19 @@ for the corresponding key.
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 368 unit tests)
+- CI on every push (fmt, clippy, 380 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 
 ## Previews
 
-| PDF page (`pdftoppm`) | First video frame + duration (GStreamer) | Audio waveform + duration (GStreamer) |
+| PDF page (`pdftoppm`, `J`/`K` turn pages) | Office document (LibreOffice, cached) | First video frame + duration (GStreamer) |
 |---|---|---|
-| ![PDF preview](docs/screenshot-pdf.png) | ![Video preview](docs/screenshot-video.png) | ![Audio preview](docs/screenshot-audio.png) |
-| Font specimen sheet (`ttf-parser` + cairo) | Archive entry list (libarchive) | About dialog (`F1` / header menu) |
-| ![Font preview](docs/screenshot-font.png) | ![Archive preview](docs/screenshot-archive.png) | ![About dialog](docs/screenshot-about.png) |
+| ![PDF preview](docs/screenshot-pdf.png) | ![Office preview](docs/screenshot-office.png) | ![Video preview](docs/screenshot-video.png) |
+| Audio waveform + duration (GStreamer) | Font specimen sheet (`ttf-parser` + cairo) | Archive entry list (libarchive) |
+| ![Audio preview](docs/screenshot-audio.png) | ![Font preview](docs/screenshot-font.png) | ![Archive preview](docs/screenshot-archive.png) |
+| Help screen (`~`, your own bindings marked) | About dialog (`F1` / header menu) | |
+| ![Help screen](docs/screenshot-help.png) | ![About dialog](docs/screenshot-about.png) | |
 
 ## Documentation
 
@@ -115,6 +121,8 @@ for the corresponding key.
 | [`docs/adr/0003-yazi-crates.md`](docs/adr/0003-yazi-crates.md) | Clean-room ports instead of embedding the Yazi crates |
 | [`docs/adr/0004-scheduler-cancellation.md`](docs/adr/0004-scheduler-cancellation.md) | Reserved lanes, priorities, and cooperative cancellation |
 | [`docs/adr/0005-i18n-fluent.md`](docs/adr/0005-i18n-fluent.md) | Fluent catalogs, embedded translations, locale selection |
+| [`docs/adr/0006-naming-zuki.md`](docs/adr/0006-naming-zuki.md) | Project name, crate names, configuration directory |
+| [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md) | Threat model, verified protections (shell, archive extraction, previews, file operations), findings |
 | [`docs/SPIKE-REPORT-listview.md`](docs/SPIKE-REPORT-listview.md) | M0 benchmark: `GtkListView` with 10k/100k/500k entries |
 | [`docs/SPIKE-REPORT-keymap.md`](docs/SPIKE-REPORT-keymap.md) | M0 report: Yazi keymap parser, merge rules, Which-Key, GDK keyvals |
 | [`docs/SPIKE-REPORT-preview.md`](docs/SPIKE-REPORT-preview.md) | M0 benchmark: text, image, PDF, archive, video under Wayland and X11 |
@@ -139,7 +147,8 @@ crates/
   zuki-scheduler/ Six reserved lanes, priorities, cooperative cancellation
   zuki-core/      GTK-free state, actions, reducer, history, tab state
   zuki-fs/        Directory listing, sorting, size formatting, ops, file info
-  zuki-preview/   Text/JSON/directory/binary/image + PDF via pdftoppm + archive entries via libarchive + video first frame via GStreamer
+  zuki-preview/   Text/JSON/directory/binary/image, PDF pages via pdftoppm, office documents via LibreOffice,
+                  archive entries via libarchive, video frame + audio waveform via GStreamer, font specimens
   zuki-jump/      Recursive cwd walker with substring filter (z)
   zuki-search/    fd/rg subprocess wrappers (s / S)
   zuki-zoxide/    zoxide query wrapper (Z)
@@ -159,6 +168,9 @@ sudo pacman -S --needed base-devel rust gtk4 libadwaita gdk-pixbuf2 pkgconf \
 # poppler provides pdftoppm; libarchive the archive preview;
 # gstreamer the video preview (first frame + duration);
 # zip/unzip/7zip the compress/extract actions (ca/cx)
+
+# optional: office document preview (odt/docx/xlsx/pptx …)
+sudo pacman -S --needed libreoffice-fresh
 ```
 
 Build and start:

@@ -164,6 +164,7 @@ compatibility for Ratatui-drawing UI plugins.
 | FR-PRV-010 | MUST | M1 | Configurable limits for file size, pixels, archive entries and time. | Exceeding produces a note, no crash. |
 | FR-PRV-011 | SHOULD | M2 | Own previewers from Lua and configurable preview rules. | See FR-PLG-004. |
 | FR-PRV-012 | COULD | M3 | Preview for remote files with opt-in and a size limit. | – |
+| FR-PRV-013 | COULD | M2 | Office document preview (ODF, OOXML, legacy MS formats) via an optional LibreOffice conversion, cached, paging possible. | Cached revisit is instant; missing LibreOffice falls back cleanly. |
 
 ### 2.7 Opening, Openers and Shell
 

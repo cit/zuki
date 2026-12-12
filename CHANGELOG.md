@@ -9,18 +9,21 @@ All notable changes to zuki are documented in this file.
   defaults plus the yazi import and the user's own `keymap.toml`,
   grouped by context, custom bindings marked. Scroll with
   `<C-n>`/`<C-p>` (Emacs) or `j`/`k`/`J`/`K` (Vi/shifted).
-- Preview seek (`J`/`K`): scroll the text preview by 5 lines (yazi
-  parity) — previously reported as "Not implemented: seek". The image
-  preview is a silent no-op, like yazi.
 - Office document preview (odt/ods/odp/odg, doc/docx, xls/xlsx,
   ppt/pptx) via LibreOffice: rendered pages with page count and
   `J`/`K` page seek; conversions are cached under
-  `~/.cache/zuki/office/`. Optional — without LibreOffice these files
-  show the archive entry list as before.
+  `~/.cache/zuki/office/` and redone when the file changes. Optional —
+  without LibreOffice these files show the archive entry list as before.
+- Preview seek (`J`/`K`, yazi parity — previously reported as
+  "Not implemented: seek"): scrolls the text preview by 5 lines and
+  turns one page of a PDF or office preview; the subtitle shows the
+  current page. Other image previews ignore it, like yazi.
 - Loading spinner in the preview pane for slow previews (shown after
   200 ms, so fast previews never flash it).
-- PDF page seek: on a PDF preview `J`/`K` turn one page forward/back;
-  the subtitle shows the current page.
+
+### Removed
+- The `zuki-dbg-drop:` debug line that every drag-and-drop printed to
+  stderr.
 
 ## [0.2.0] – 2026-12-05
 

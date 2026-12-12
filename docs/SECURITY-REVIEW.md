@@ -82,6 +82,17 @@ inline `;` shell prompt (explicit user typing).
   preview (never an empty/broken preview).
 - GStreamer: a malicious media file can at most crash inside a GStreamer C
   plugin (SR-6, residual; mitigated by caps + deadlines).
+- Office preview (added after the review, since `feat/office-preview`):
+  moving the cursor onto an odt/docx/xlsx/… hands the file to
+  LibreOffice (`soffice --headless --convert-to pdf`) without further
+  user action. Containment: separate process in its own process group
+  (killed as a group on cancel or after the 15 s timeout), private
+  per-process profile in the cache dir, 256 MiB input cap, output
+  written to an exclusive 0700 temp dir and renamed into the cache,
+  arguments passed without a shell, absolute input paths only. Not
+  verified with malicious samples: LibreOffice's macro security (no
+  macros on load by default) and whether linked external content is
+  fetched during conversion (SR-8).
 
 ### UI injection — OK
 
@@ -128,6 +139,7 @@ inline `;` shell prompt (explicit user typing).
 | SR-4 | info | 7z: extracting *foreign* archives that contain symlink members is untested locally (the local 7-Zip 26.06 follows links on add, so the payload cannot be produced here) | residual; 7-Zip is on a current release with upstream symlink protections — re-test if the tool changes |
 | SR-5 | info | A malicious local app can drop a URI list onto zuki; GDK decodes it and zuki would **copy** that file into the cwd | accepted (copy only, local threat class) |
 | SR-6 | info | GStreamer C plugins processing malicious media | accepted (caps + deadlines; inherent to the backend choice) |
+| SR-8 | info | Office preview parses untrusted documents with LibreOffice on cursor hover (large C++ parser surface; macro and external-link behaviour during headless conversion not verified with malicious samples) | accepted, optional feature (absent without LibreOffice); mitigated by process isolation, timeout, size cap; candidate: opt-out in `config.toml` |
 | SR-7 | info | `cargo audit` run: 0 vulnerabilities; `ttf-parser` unmaintained warning (no fixed upgrade — accepted); `cargo deny` + CI wiring outstanding | **done** for audit; CI wiring open |
 
 ## Reproducing the symlink-escape tests
