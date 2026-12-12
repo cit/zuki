@@ -50,6 +50,9 @@ const LIST_TRANSITION: Duration = Duration::from_millis(140);
 /// default theme row height). Shared by the dialog's key controller
 /// (real keys) and the smoke injector (injected keys).
 const HELP_SCROLL_STEP: f64 = 52.0;
+/// A preview that takes longer than this shows the loading spinner.
+/// Fast previews (text, images: a few ms) never flash it.
+const PREVIEW_SPINNER_DELAY: Duration = Duration::from_millis(200);
 
 /// One of the two list surfaces for the crossfade on directory change.
 #[derive(Clone)]
@@ -182,6 +185,10 @@ struct Controller {
     /// (yazi `J`/`K`) advances it optimistically when it requests
     /// another page, so quick repeated presses keep counting.
     preview_pdf: Option<PdfPage>,
+    /// A fresh preview request is still waiting for its result; the
+    /// delayed spinner timeout only switches to the loading page while
+    /// this is set (and the generation still matches).
+    preview_waiting: bool,
     /// Toast overlay for non-intrusive success/error messages of file ops.
     toast_overlay: adw::ToastOverlay,
     pending_keys: Vec<KeyEvent>,
@@ -786,6 +793,15 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     preview_stack.set_vexpand(true);
     preview_stack.add_named(&preview_scroll, Some("text"));
     preview_stack.add_named(&preview_picture, Some("image"));
+    // Loading page: a minimal centered spinner (libadwaita's, it honors
+    // the reduced-motion setting). Only shown after
+    // PREVIEW_SPINNER_DELAY, see `request_preview_page`.
+    let preview_spinner = adw::Spinner::new();
+    preview_spinner.set_size_request(32, 32);
+    preview_spinner.set_halign(gtk::Align::Center);
+    preview_spinner.set_valign(gtk::Align::Center);
+    preview_spinner.add_css_class("dim-label");
+    preview_stack.add_named(&preview_spinner, Some("loading"));
     preview_stack.set_visible_child_name("text");
 
     let preview_header = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -998,6 +1014,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_stack,
         preview_picture,
         preview_pdf: None,
+        preview_waiting: false,
         toast_overlay,
         pending_keys: Vec::new(),
         pending_at: None,
@@ -5825,6 +5842,7 @@ impl Controller {
         if pdf_page.is_none() {
             self.preview_pdf = None;
         }
+        self.preview_waiting = false;
 
         let Some(entry) = self.state.current().cloned() else {
             self.preview_title.set_text(&t0("y-no-selection"));
@@ -5841,6 +5859,20 @@ impl Controller {
             self.preview_buffer.set_text("");
             self.preview_picture.set_paintable(None::<&gdk::Paintable>);
             self.preview_stack.set_visible_child_name("text");
+            // Slow previews (office conversion, big PDFs, video probe)
+            // get a spinner after a short delay — fast ones never see
+            // it. Page seeks keep the current page on screen instead.
+            self.preview_waiting = true;
+            let myself = self.myself_weak();
+            glib::timeout_add_local_once(PREVIEW_SPINNER_DELAY, move || {
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(this) = lock.try_borrow()
+                    && this.preview_waiting
+                    && this.preview_generation == generation
+                {
+                    this.preview_stack.set_visible_child_name("loading");
+                }
+            });
         }
 
         let page = pdf_page.unwrap_or(1);
@@ -6225,6 +6257,7 @@ impl Controller {
     }
 
     fn show_preview(&mut self, preview: Preview) {
+        self.preview_waiting = false;
         self.preview_title.set_text(&preview.title);
         let mut subtitle = preview.subtitle.clone();
         if preview.truncated {

@@ -569,6 +569,16 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   when the preview is not a PDF). The help dialog also scrolls on shifted
   `J`/`K` (see its bullet) so the yazi seek keys don't leak through
   there.
+- **Preview loading spinner (since feat/preview-spinner):** the preview
+  stack has a third page `loading` (centered `adw::Spinner`, 32 px,
+  `dim-label`; honors reduced motion). A FRESH preview request sets
+  `preview_waiting` and arms a `PREVIEW_SPINNER_DELAY` (200 ms)
+  one-shot timeout that switches to `loading` only if the request is
+  still waiting and its generation still current — fast previews
+  (text, images) never flash it; `show_preview` clears the flag. Page
+  seeks don't arm it (the current page stays on screen). Smoke:
+  `page=Some("loading")`; deterministic check with a fake slow
+  `soffice` (`exec sleep 10`) first in `PATH`.
 - **Office preview (`zuki-preview/src/office.rs`, since feat/office-preview):**
   odt/ods/odp/odg, doc/docx, xls/xlsx, ppt/pptx (extension gate —
   the OLE formats have no cheap magic) are converted to PDF by
