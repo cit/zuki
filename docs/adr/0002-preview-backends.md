@@ -57,6 +57,11 @@ bundle size will be verified before M2.
 **Open:** The bundle size, ARM64, and Flatpak integration of pdfium will be
 checked before M2. The port remains independent of the specific library.
 
+**Status (0.2):** only the `pdftoppm` subprocess path is implemented
+(first page by default, any page via `J`/`K` seek, page count via
+`pdfinfo`); pdfium is not integrated yet. Running poppler as a separate
+process keeps it outside the MIT binary.
+
 ### 5. Archive: system libarchive with own streaming FFI
 
 Archive listings run through a thin own FFI layer on
@@ -78,6 +83,24 @@ frame copying.
 **Rationale:** GStreamer is LGPL-2.1-or-later, GTK-adjacent and controllable
 in Flatpak. ffmpeg is not linked.
 
+### 7. Office documents: LibreOffice as an optional subprocess
+
+Office formats (odt/ods/odp/odg, doc/docx, xls/xlsx, ppt/pptx) are
+converted to PDF by `soffice --headless --convert-to pdf` and rendered
+through the PDF path (§4), so page count and page seek come for free.
+The PDF is cached under `$XDG_CACHE_HOME/zuki/office/`, keyed by path,
+size and mtime; conversions run with a private per-process LibreOffice
+profile, are serialized, time out after 15 s and are killed (whole
+process group) when the preview is superseded. Without LibreOffice the
+files fall back to the archive entry list (ODF/OOXML are zips).
+
+**Rationale:** no Rust or C library renders office layouts faithfully;
+LibreOffice does, and as a separate process (MPL-2.0) it adds no
+license surface to the binary. A first conversion takes ~1 s, so the
+cache is what makes browsing usable; text extraction from
+`content.xml`/`document.xml` was considered and rejected as the primary
+path (no layout, useless for spreadsheets and slides).
+
 ## Alternatives
 
 | Topic | Rejected | Reason |
@@ -89,6 +112,8 @@ in Flatpak. ffmpeg is not linked.
 | Archive | `compress-tools` | no streaming/cancellation API |
 | Image | `GdkTexture` only | 453 MiB spike at 48 MP |
 | Video | Linking in ffmpeg/libav | additional ABI/license surface, GStreamer suffices |
+| Office | Text extraction from the ODF/OOXML XML | no layout; spreadsheets and slides unreadable |
+| Office | Embedded `Thumbnails/thumbnail.png` | missing in many files, ~256 px only |
 
 ## Consequences
 
