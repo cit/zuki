@@ -7,6 +7,7 @@
 pub mod action;
 pub mod archive;
 pub mod clip;
+pub mod context_menu;
 pub mod entry;
 pub mod fileinfo;
 pub mod i18n;
