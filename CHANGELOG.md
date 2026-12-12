@@ -17,6 +17,8 @@ All notable changes to zuki are documented in this file.
   `J`/`K` page seek; conversions are cached under
   `~/.cache/zuki/office/`. Optional — without LibreOffice these files
   show the archive entry list as before.
+- Loading spinner in the preview pane for slow previews (shown after
+  200 ms, so fast previews never flash it).
 - PDF page seek: on a PDF preview `J`/`K` turn one page forward/back;
   the subtitle shows the current page.
 
