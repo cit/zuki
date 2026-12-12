@@ -4,6 +4,11 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-12
+
+More previews and more mouse: office documents, page-wise PDF/office
+seek, a context menu and mouse multi-selection.
+
 ### Added
 - Help screen (`~`): keybinding overview of the loaded keymap —
   defaults plus the yazi import and the user's own `keymap.toml`,
