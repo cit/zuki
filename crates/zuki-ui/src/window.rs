@@ -200,6 +200,9 @@ struct Controller {
     /// delayed spinner timeout only switches to the loading page while
     /// this is set (and the generation still matches).
     preview_waiting: bool,
+    /// Preview caps and switches (`config.toml` `[preview]`), handed to
+    /// every preview job.
+    preview_limits: PreviewLimits,
     /// Toast overlay for non-intrusive success/error messages of file ops.
     toast_overlay: adw::ToastOverlay,
     pending_keys: Vec<KeyEvent>,
@@ -1007,6 +1010,10 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     let controller = Rc::new(RefCell::new(Controller {
         window: window.clone(),
         state: options.state,
+        preview_limits: PreviewLimits {
+            office: options.office_preview,
+            ..PreviewLimits::default()
+        },
         keymap: options.keymap,
         home: options.home,
         list_stack,
@@ -2276,7 +2283,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2338,6 +2345,11 @@ impl Controller {
                     None => format!("{}/?", pdf.page),
                 })
                 .unwrap_or_else(|| "<none>".into()),
+            if self.preview_limits.office {
+                "on"
+            } else {
+                "off"
+            },
             preview_bytes,
             self.state.tabs.len(),
             self.state.active_tab,
@@ -6128,6 +6140,7 @@ impl Controller {
         }
 
         let page = pdf_page.unwrap_or(1);
+        let limits = self.preview_limits.clone();
         let path = entry.path;
         let show_hidden = self.state.show_hidden;
         // Effective color scheme for the font specimen palette; captured
@@ -6143,14 +6156,9 @@ impl Controller {
                 }
                 // The cancel probe lets the office conversion kill
                 // LibreOffice as soon as the cursor moves on.
-                let preview = preview_path_with(
-                    &path,
-                    show_hidden,
-                    &PreviewLimits::default(),
-                    dark,
-                    page,
-                    &|| token.is_cancelled(),
-                );
+                let preview = preview_path_with(&path, show_hidden, &limits, dark, page, &|| {
+                    token.is_cancelled()
+                });
                 let _ = tx.send(WorkerMsg::Preview {
                     path: request_path,
                     generation,

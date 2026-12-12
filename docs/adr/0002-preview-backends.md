@@ -91,8 +91,10 @@ through the PDF path (§4), so page count and page seek come for free.
 The PDF is cached under `$XDG_CACHE_HOME/zuki/office/`, keyed by path,
 size and mtime; conversions run with a private per-process LibreOffice
 profile, are serialized, time out after 15 s and are killed (whole
-process group) when the preview is superseded. Without LibreOffice the
-files fall back to the archive entry list (ODF/OOXML are zips).
+process group) when the preview is superseded. Without LibreOffice (or
+with `[preview] office = false` in `config.toml`) the files fall back to
+the generic binary view — the archive listing is extension-gated and
+does not take `.odt`/`.docx`.
 
 **Rationale:** no Rust or C library renders office layouts faithfully;
 LibreOffice does, and as a separate process (MPL-2.0) it adds no

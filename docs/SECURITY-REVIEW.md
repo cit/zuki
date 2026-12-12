@@ -139,7 +139,7 @@ inline `;` shell prompt (explicit user typing).
 | SR-4 | info | 7z: extracting *foreign* archives that contain symlink members is untested locally (the local 7-Zip 26.06 follows links on add, so the payload cannot be produced here) | residual; 7-Zip is on a current release with upstream symlink protections — re-test if the tool changes |
 | SR-5 | info | A malicious local app can drop a URI list onto zuki; GDK decodes it and zuki would **copy** that file into the cwd | accepted (copy only, local threat class) |
 | SR-6 | info | GStreamer C plugins processing malicious media | accepted (caps + deadlines; inherent to the backend choice) |
-| SR-8 | info | Office preview parses untrusted documents with LibreOffice on cursor hover (large C++ parser surface; macro and external-link behaviour during headless conversion not verified with malicious samples) | accepted, optional feature (absent without LibreOffice); mitigated by process isolation, timeout, size cap; candidate: opt-out in `config.toml` |
+| SR-8 | info | Office preview parses untrusted documents with LibreOffice on cursor hover (large C++ parser surface; macro and external-link behaviour during headless conversion not verified with malicious samples) | accepted, optional feature (absent without LibreOffice); mitigated by process isolation, timeout, size cap; opt-out `[preview] office = false` in `config.toml` (since `feat/config-office-switch`) |
 | SR-7 | info | `cargo audit` run: 0 vulnerabilities; `ttf-parser` unmaintained warning (no fixed upgrade — accepted); `cargo deny` + CI wiring outstanding | **done** for audit; CI wiring open |
 
 ## Reproducing the symlink-escape tests

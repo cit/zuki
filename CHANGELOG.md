@@ -13,7 +13,8 @@ All notable changes to zuki are documented in this file.
   ppt/pptx) via LibreOffice: rendered pages with page count and
   `J`/`K` page seek; conversions are cached under
   `~/.cache/zuki/office/` and redone when the file changes. Optional —
-  without LibreOffice these files show the archive entry list as before.
+  without LibreOffice these files show the binary view as before. Can be
+  switched off with `[preview] office = false` in `config.toml`.
 - Preview seek (`J`/`K`, yazi parity — previously reported as
   "Not implemented: seek"): scrolls the text preview by 5 lines and
   turns one page of a PDF or office preview; the subtitle shows the

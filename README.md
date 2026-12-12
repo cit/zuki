@@ -42,7 +42,7 @@ inside it. The binary lands in `~/.cargo/bin`.
 | `fd` | name search (`s`) |
 | `ripgrep` | content search (`S`) |
 | `poppler` | PDF preview (`pdftoppm`) |
-| `libreoffice-fresh` (optional) | office document preview (odt/docx/xlsx/pptx …, converted once and cached) |
+| `libreoffice-fresh` (optional) | office document preview (odt/docx/xlsx/pptx …, converted once and cached; off switch: see [Configuration](#office-preview)) |
 | `libarchive` | archive entry lists, compressed text preview |
 | `gstreamer` + `gst-plugins-base`/`-good`/`-bad` | video first frame + duration, audio waveform + duration |
 | `zip`, `unzip`, `7zip` | compress/extract (`ca` / `cx`) |
@@ -97,7 +97,7 @@ for the corresponding key.
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 380 unit tests)
+- CI on every push (fmt, clippy, 391 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 
@@ -199,6 +199,19 @@ language = "de"   # "system" (default) | "en" | "de"
 
 The translations are [Fluent](https://projectfluent.org) catalogs in
 `data/i18n/<locale>/zuki.ftl`, embedded into the binary at build time.
+
+### Office preview
+
+With LibreOffice installed, office documents are converted to PDF for
+the preview as soon as the cursor rests on them — LibreOffice parses
+the file without any further action. To switch that off (LibreOffice is
+then never started and these files show the binary view), add to
+`config.toml`:
+
+```toml
+[preview]
+office = false   # default: true
+```
 
 ### UI smoke test
 

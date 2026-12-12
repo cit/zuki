@@ -32,7 +32,8 @@ GDK_BACKEND=x11 LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --sm
   playbin, isomp4, openh264)
 - `soffice` (LibreOffice, **optional**) — office document preview
   (odt/ods/odp/odg, doc/docx, xls/xlsx, ppt/pptx); without it these
-  files keep the archive entry listing
+  files show the generic binary view; `[preview] office = false` in
+  `config.toml` turns it off
 - `zip`/`unzip`/`7z` (Arch: `zip`, `unzip`, `7zip`) — compress/extract
   actions (`ca`/`cx`), extraction validation (`unzip -Z1`, `7z l -slt`),
   and the zuki-fs end-to-end archive test (CI installs `zip`+`unzip` for
@@ -622,8 +623,15 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   shared `render_pdf_page` (the pdftoppm path of the PDF preview), so
   the page subtitle (`y-preview-office`/`-paged`, `{ $format } · page
   …`) and `J`/`K` page seek work unchanged (`Preview.pdf` is set).
-  Dispatch sits after PDF and **before the archive listing** (ODF/OOXML
-  are zips); any failure returns `None` → archive listing as before.
+  Dispatch sits after PDF, before the text/binary branch; any failure
+  returns `None` → the generic binary view (the archive listing is
+  extension-gated and never took odt/docx — earlier notes claiming an
+  archive-listing fallback were wrong). **Switch:** `[preview] office =
+  false` in `config.toml` (`zuki_config::PreviewConfig` →
+  `UiOptions.office_preview` → `PreviewLimits::office`, held by the
+  controller as `preview_limits` and handed to every preview job):
+  LibreOffice is never started, not even the cache dir is created.
+  Smoke: `office_preview=on|off`.
   **Cache:** `$XDG_CACHE_HOME/zuki/office/` (absolute only, else
   `$HOME/.cache/…`, read at call time), file name = FNV-1a over path +
   size + mtime (s, ns) — stable across builds, unlike `DefaultHasher`;
@@ -918,4 +926,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 389).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 391).
