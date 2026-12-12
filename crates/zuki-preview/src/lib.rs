@@ -17,6 +17,7 @@ use zuki_fs::{EntryKind, ListingOptions, format_size, read_directory_capped};
 mod archive;
 mod audio;
 mod font;
+mod office;
 mod video;
 
 /// Upper limits from ADR-0002. Bytes refer to read file contents.
@@ -49,6 +50,9 @@ pub struct PreviewLimits {
     /// this is only a size sanity cap like the archive one.
     pub max_compressed_bytes: u64,
     pub max_image_bytes: usize,
+    /// Office documents larger than this are not handed to LibreOffice
+    /// (conversion time grows with the document).
+    pub max_office_bytes: u64,
     /// Longest edge of the decoded image in pixels.
     pub max_image_dimension: i32,
     /// Pixel budget of the decoded image.
@@ -69,6 +73,7 @@ impl Default for PreviewLimits {
             max_font_bytes: 32 * 1024 * 1024,
             max_compressed_bytes: 4 * 1024 * 1024 * 1024,
             max_image_bytes: 64 * 1024 * 1024,
+            max_office_bytes: 256 * 1024 * 1024,
             max_image_dimension: 2560,
             max_image_pixels: 40_000_000,
         }
@@ -156,6 +161,20 @@ pub fn preview_path_page(
     dark: bool,
     page: u64,
 ) -> Preview {
+    preview_path_with(path, show_hidden, limits, dark, page, &|| false)
+}
+
+/// Like [`preview_path_page`], with a cancellation probe for the slow
+/// providers (the office conversion polls it and kills LibreOffice when
+/// the preview job is superseded).
+pub fn preview_path_with(
+    path: &Path,
+    show_hidden: bool,
+    limits: &PreviewLimits,
+    dark: bool,
+    page: u64,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Preview {
     let title = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -204,6 +223,21 @@ pub fn preview_path_page(
     // binary PDFs). If pdftoppm is missing or rendering fails,
     // we fall back at the end to the binary/text fallback.
     if let Some(preview) = pdf_preview(path, &title, &metadata, limits, page) {
+        return preview;
+    }
+    // Office documents (odt/docx/xlsx/pptx/…) via a cached LibreOffice
+    // PDF conversion, rendered like a PDF (page seek included). MUST
+    // COME BEFORE the archive listing: ODF/OOXML files are zips. No
+    // soffice / failed conversion → the archive listing as before.
+    if let Some(preview) = office::office_preview(
+        path,
+        &title,
+        &metadata,
+        limits,
+        page,
+        office::cache_root().as_deref(),
+        is_cancelled,
+    ) {
         return preview;
     }
     // Archive contents (zip/tar/7z/rar, with or without compression) via
@@ -655,8 +689,6 @@ fn pdf_preview(
     limits: &PreviewLimits,
     page: u64,
 ) -> Option<Preview> {
-    use std::process::{Command, Stdio};
-
     // 1) Quick exclusions: extension and magic bytes.
     let by_ext = path
         .extension()
@@ -674,6 +706,55 @@ fn pdf_preview(
     if metadata.len() > limits.max_image_bytes as u64 {
         return None;
     }
+
+    let (image, pdf) = render_pdf_page(path, limits, page)?;
+
+    let width = image.width;
+    let height = image.height;
+    let PdfPage { page, pages } = pdf;
+    Some(Preview {
+        mode: PreviewMode::Image,
+        title: title.to_string(),
+        subtitle: match pages {
+            Some(pages) => t(
+                "y-preview-pdf-paged",
+                &[
+                    ("page", Value::num(page as i64)),
+                    ("pages", Value::num(pages as i64)),
+                    ("width", Value::num(width as i64)),
+                    ("height", Value::num(height as i64)),
+                    ("size", Value::str(format_size(metadata.len()).to_string())),
+                ],
+            ),
+            None => t(
+                "y-preview-pdf",
+                &[
+                    ("page", Value::num(page as i64)),
+                    ("width", Value::num(width as i64)),
+                    ("height", Value::num(height as i64)),
+                    ("size", Value::str(format_size(metadata.len()).to_string())),
+                ],
+            ),
+        },
+        body: String::new(),
+        image: Some(image),
+        truncated: false,
+        language: None,
+        pdf: Some(pdf),
+    })
+}
+
+/// Renders page `page` (1-based, clamped via [`resolve_pdf_page`]) of
+/// the PDF at `path` with pdftoppm and decodes it into a preview
+/// image. Shared by the PDF preview and the office preview (which
+/// renders the PDF LibreOffice converted the document to). `None` on
+/// any failure (missing tool, timeout, decode error, over budget).
+fn render_pdf_page(
+    path: &Path,
+    limits: &PreviewLimits,
+    page: u64,
+) -> Option<(PreviewImage, PdfPage)> {
+    use std::process::{Command, Stdio};
 
     // Page count (pdfinfo, same poppler package as pdftoppm): for the
     // subtitle and to clamp the requested page. A failure must never
@@ -799,42 +880,16 @@ fn pdf_preview(
     let rowstride = pixbuf.rowstride() as usize;
     let pixels = pixbuf.read_pixel_bytes().as_ref().to_vec();
 
-    Some(Preview {
-        mode: PreviewMode::Image,
-        title: title.to_string(),
-        subtitle: match pages {
-            Some(pages) => t(
-                "y-preview-pdf-paged",
-                &[
-                    ("page", Value::num(page as i64)),
-                    ("pages", Value::num(pages as i64)),
-                    ("width", Value::num(width as i64)),
-                    ("height", Value::num(height as i64)),
-                    ("size", Value::str(format_size(metadata.len()).to_string())),
-                ],
-            ),
-            None => t(
-                "y-preview-pdf",
-                &[
-                    ("page", Value::num(page as i64)),
-                    ("width", Value::num(width as i64)),
-                    ("height", Value::num(height as i64)),
-                    ("size", Value::str(format_size(metadata.len()).to_string())),
-                ],
-            ),
-        },
-        body: String::new(),
-        image: Some(PreviewImage {
+    Some((
+        PreviewImage {
             width,
             height,
             rowstride,
             has_alpha,
             pixels,
-        }),
-        truncated: false,
-        language: None,
-        pdf: Some(PdfPage { page, pages }),
-    })
+        },
+        PdfPage { page, pages },
+    ))
 }
 
 fn image_preview(

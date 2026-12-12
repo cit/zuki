@@ -42,6 +42,7 @@ inside it. The binary lands in `~/.cargo/bin`.
 | `fd` | name search (`s`) |
 | `ripgrep` | content search (`S`) |
 | `poppler` | PDF preview (`pdftoppm`) |
+| `libreoffice-fresh` (optional) | office document preview (odt/docx/xlsx/pptx …, converted once and cached) |
 | `libarchive` | archive entry lists, compressed text preview |
 | `gstreamer` + `gst-plugins-base`/`-good`/`-bad` | video first frame + duration, audio waveform + duration |
 | `zip`, `unzip`, `7zip` | compress/extract (`ca` / `cx`) |

@@ -33,7 +33,7 @@ use zuki_fs::{
     FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
     read_directory_incremental, remove_entry, rename_entry, trash,
 };
-use zuki_preview::{PdfPage, Preview, PreviewLimits, preview_path_page};
+use zuki_preview::{PdfPage, Preview, PreviewLimits, preview_path_with};
 use zuki_scheduler::{JobHandle, Lane, LaneConfig, Priority, Scheduler};
 
 use crate::UiOptions;
@@ -5857,8 +5857,16 @@ impl Controller {
                 if token.is_cancelled() {
                     return false;
                 }
-                let preview =
-                    preview_path_page(&path, show_hidden, &PreviewLimits::default(), dark, page);
+                // The cancel probe lets the office conversion kill
+                // LibreOffice as soon as the cursor moves on.
+                let preview = preview_path_with(
+                    &path,
+                    show_hidden,
+                    &PreviewLimits::default(),
+                    dark,
+                    page,
+                    &|| token.is_cancelled(),
+                );
                 let _ = tx.send(WorkerMsg::Preview {
                     path: request_path,
                     generation,
