@@ -28,6 +28,9 @@ LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --smoke-ms 4000 --sm
 - `gstreamer` (video preview: first frame + duration; audio preview:
   waveform + duration; plugins `gst-plugins-base/good/bad` provide
   playbin, isomp4, openh264)
+- `soffice` (LibreOffice, **optional**) — office document preview
+  (odt/ods/odp/odg, doc/docx, xls/xlsx, ppt/pptx); without it these
+  files keep the archive entry listing
 - `zip`/`unzip`/`7z` (Arch: `zip`, `unzip`, `7zip`) — compress/extract
   actions (`ca`/`cx`), extraction validation (`unzip -Z1`, `7z l -slt`),
   and the zuki-fs end-to-end archive test (CI installs `zip`+`unzip` for
@@ -566,6 +569,37 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   when the preview is not a PDF). The help dialog also scrolls on shifted
   `J`/`K` (see its bullet) so the yazi seek keys don't leak through
   there.
+- **Office preview (`zuki-preview/src/office.rs`, since feat/office-preview):**
+  odt/ods/odp/odg, doc/docx, xls/xlsx, ppt/pptx (extension gate —
+  the OLE formats have no cheap magic) are converted to PDF by
+  `soffice --headless --convert-to pdf` and rendered through the
+  shared `render_pdf_page` (the pdftoppm path of the PDF preview), so
+  the page subtitle (`y-preview-office`/`-paged`, `{ $format } · page
+  …`) and `J`/`K` page seek work unchanged (`Preview.pdf` is set).
+  Dispatch sits after PDF and **before the archive listing** (ODF/OOXML
+  are zips); any failure returns `None` → archive listing as before.
+  **Cache:** `$XDG_CACHE_HOME/zuki/office/` (absolute only, else
+  `$HOME/.cache/…`, read at call time), file name = FNV-1a over path +
+  size + mtime (s, ns) — stable across builds, unlike `DefaultHasher`;
+  pruned to 200 PDFs (oldest mtime first). Conversion ~0.9 s warm,
+  revisits/page turns are only the pdftoppm step. **Own LibreOffice
+  profile per zuki process** (`profile-<pid>` in the cache dir): a
+  shared profile would hand the job to a running LibreOffice or hit
+  its lock; a fresh profile per call costs ~1 s. Dead processes'
+  profiles are removed once per process (`/proc/<pid>` check).
+  Conversions are **serialized** (static mutex, one profile = one
+  soffice) and **cancellable**: `preview_path_with(.., is_cancelled)`
+  threads the preview job's token down; the lock waiter and the child
+  poll it every 20 ms. The child runs in its own **process group**
+  (`process_group(0)`) and is killed via `kill -KILL -- -<pgid>`,
+  because the `soffice` launcher forks `soffice.bin` (killing only the
+  launcher orphans it). Timeout 15 s, size cap `max_office_bytes`
+  (256 MiB). The output lands in an exclusive 0700 temp dir INSIDE the
+  cache dir and is renamed into place (atomic, same filesystem — no
+  half-written PDF is ever served). Tests build their fixture with
+  soffice itself (plain text with a form feed → 2-page odt) and
+  soft-skip without it; they pass a temp cache root and never touch
+  `~/.cache`.
 - **Location bar (`<C-l>`, `g <Space>` — since feat/location-bar):** the
   header's cwd display is an editable `gtk::Entry` (GNOME/Nautilus
   convention), not a label. Ctrl+L (or `cd --interactive` =
@@ -838,4 +872,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 373).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 380).

@@ -12,6 +12,11 @@ All notable changes to zuki are documented in this file.
 - Preview seek (`J`/`K`): scroll the text preview by 5 lines (yazi
   parity) — previously reported as "Not implemented: seek". The image
   preview is a silent no-op, like yazi.
+- Office document preview (odt/ods/odp/odg, doc/docx, xls/xlsx,
+  ppt/pptx) via LibreOffice: rendered pages with page count and
+  `J`/`K` page seek; conversions are cached under
+  `~/.cache/zuki/office/`. Optional — without LibreOffice these files
+  show the archive entry list as before.
 - PDF page seek: on a PDF preview `J`/`K` turn one page forward/back;
   the subtitle shows the current page.
 

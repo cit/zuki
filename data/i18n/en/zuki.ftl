@@ -568,6 +568,10 @@ y-preview-pdf = pdf · page { $page } · { $width }×{ $height } · { $size }
 
 y-preview-pdf-paged = pdf · page { $page } of { $pages } · { $width }×{ $height } · { $size }
 
+y-preview-office = { $format } · page { $page } · { $size }
+
+y-preview-office-paged = { $format } · page { $page } of { $pages } · { $size }
+
 y-preview-image = { $format } · { $width }×{ $height } · { $size }
 
 y-preview-video = { $format } · { $duration } · { $width }×{ $height } · { $size }
