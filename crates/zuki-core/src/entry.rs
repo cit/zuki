@@ -110,9 +110,91 @@ pub fn entries_unchanged(old: &[FileEntry], new: &[FileEntry]) -> bool {
         })
 }
 
+/// What an in-place listing reload means for the preview of the
+/// cursor entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewRefresh {
+    /// Same file, unchanged (size, mtime, kind, link target): keep the
+    /// preview as it is — no flicker when OTHER files in the directory
+    /// change.
+    Keep,
+    /// Same file, changed on disk: re-render it in place, keeping the
+    /// PDF page and the text scroll position.
+    InPlace,
+    /// Another entry (or a navigation reload): a fresh preview.
+    Fresh,
+}
+
+/// Decides how the preview follows a listing reload. `old`/`new` are
+/// the cursor entry before and after; `in_place` = FS-watch / tab
+/// refresh reload (navigation reloads always get a fresh preview).
+pub fn preview_refresh(
+    old: Option<&FileEntry>,
+    new: Option<&FileEntry>,
+    in_place: bool,
+) -> PreviewRefresh {
+    match (old, new) {
+        (Some(a), Some(b)) if in_place && a.path == b.path => {
+            if a.kind == b.kind
+                && a.size == b.size
+                && a.modified == b.modified
+                && a.symlink_target == b.symlink_target
+            {
+                PreviewRefresh::Keep
+            } else {
+                PreviewRefresh::InPlace
+            }
+        }
+        _ => PreviewRefresh::Fresh,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_follows_only_a_changed_cursor_file() {
+        let t0 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(10);
+        let t1 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(11);
+        let file = |name: &str, size, modified| {
+            FileEntry::bare(
+                name.to_string(),
+                PathBuf::from("/w").join(name),
+                EntryKind::File,
+                size,
+                Some(modified),
+                None,
+            )
+        };
+        let a = file("a.log", 10, t0);
+        // Unchanged cursor file (another file changed): keep.
+        assert_eq!(
+            preview_refresh(Some(&a), Some(&a), true),
+            PreviewRefresh::Keep
+        );
+        // Grown or touched: re-render in place.
+        assert_eq!(
+            preview_refresh(Some(&a), Some(&file("a.log", 20, t0)), true),
+            PreviewRefresh::InPlace
+        );
+        assert_eq!(
+            preview_refresh(Some(&a), Some(&file("a.log", 10, t1)), true),
+            PreviewRefresh::InPlace
+        );
+        // Cursor landed on another entry (the old one was deleted).
+        assert_eq!(
+            preview_refresh(Some(&a), Some(&file("b.log", 10, t0)), true),
+            PreviewRefresh::Fresh
+        );
+        // Navigation reloads are always fresh, empty listings too.
+        assert_eq!(
+            preview_refresh(Some(&a), Some(&a), false),
+            PreviewRefresh::Fresh
+        );
+        assert_eq!(preview_refresh(None, Some(&a), true), PreviewRefresh::Fresh);
+        assert_eq!(preview_refresh(Some(&a), None, true), PreviewRefresh::Fresh);
+    }
 
     fn entry(name: &str, target: Option<&str>) -> FileEntry {
         FileEntry::bare(

@@ -29,8 +29,8 @@ use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
 use zuki_core::mouse::{ClickSelect, apply_click};
 use zuki_core::{
-    Action, AppState, CoreEvent, Effect, FileEntry, actions_from_binding, apply_event,
-    entries_unchanged, expand_path, paste_focus, reduce,
+    Action, AppState, CoreEvent, Effect, FileEntry, PreviewRefresh, actions_from_binding,
+    apply_event, entries_unchanged, expand_path, paste_focus, preview_refresh, reduce,
 };
 use zuki_fs::archive::{compress, extract};
 use zuki_fs::{
@@ -113,6 +113,10 @@ enum WorkerMsg {
     /// FS watch: file in the watched dir was created/deleted/moved.
     /// Controller debounced + re-loads via `Effect::ReloadCurrentDir`.
     WatchEvent { path: PathBuf },
+    /// A file in the watched directory finished being written
+    /// (`ChangesDoneHint`). Only acted on when it is the cursor entry:
+    /// then the listing reloads in place and the preview follows.
+    WatchFileChanged { path: PathBuf, file: PathBuf },
     /// Progress of a file op: `done` units of `total` finished.
     /// Sent per processed item (Copy/Move/Delete are chunked).
     TaskProgress {
@@ -201,6 +205,13 @@ struct Controller {
     /// delayed spinner timeout only switches to the loading page while
     /// this is set (and the generation still matches).
     preview_waiting: bool,
+    /// Top visible text line to scroll back to after an in-place
+    /// preview refresh (the cursor file changed on disk); consumed by
+    /// `show_preview`.
+    preview_keep_line: Option<i32>,
+    /// In-place preview refreshes so far (smoke report
+    /// `preview_refreshes=`).
+    preview_refreshes: u64,
     /// Preview caps and switches (`config.toml` `[preview]`), handed to
     /// every preview job.
     preview_limits: PreviewLimits,
@@ -1056,6 +1067,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_picture,
         preview_pdf: None,
         preview_waiting: false,
+        preview_keep_line: None,
+        preview_refreshes: 0,
         toast_overlay,
         pending_keys: Vec::new(),
         pending_at: None,
@@ -2302,7 +2315,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} preview_refreshes={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2364,6 +2377,7 @@ impl Controller {
                     None => format!("{}/?", pdf.page),
                 })
                 .unwrap_or_else(|| "<none>".into()),
+            self.preview_refreshes,
             if self.preview_limits.office {
                 "on"
             } else {
@@ -3519,6 +3533,39 @@ impl Controller {
         let y = self.state.cursor as f64 * row_height - adj.value() + row_height;
         let height = f64::from(page.view.height().max(1));
         (48.0, y.clamp(0.0, height))
+    }
+
+    /// Debounced in-place reload after an FS-watch event for `path`
+    /// (`WatchEvent`, or `WatchFileChanged` on the cursor entry).
+    fn schedule_watch_reload(&mut self, path: PathBuf) {
+        // An event has arrived via the monitor callback.
+        // Debounce: bump the generation, and via a 150 ms timeout
+        // reload if the generation stayed stable until then (no
+        // new event). This leads to a reload even
+        // when path != state.cwd (tab swap) — the reload
+        // then decides by cwd consistency itself.
+        if path != self.state.cwd {
+            return; // stale: watch on an old cwd
+        }
+        self.watch_generation = self.watch_generation.wrapping_add(1);
+        let gen_now = self.watch_generation;
+        let myself = self.myself_weak();
+        let cwd_clone = self.state.cwd.clone();
+        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            let Some(ctl_lock) = myself.upgrade() else {
+                return;
+            };
+            let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                return;
+            };
+            if ctl.watch_generation == gen_now && ctl.state.cwd == cwd_clone {
+                // In-place reload: no page flip, so the
+                // ScrolledWindow viewport (scroll offset) and
+                // the cursor position stay stable.
+                ctl.pending_reload_in_place = true;
+                ctl.load_directory(cwd_clone);
+            }
+        });
     }
 
     /// Mouse multi-selection (Ctrl/Shift+click on a row, see
@@ -6128,6 +6175,22 @@ impl Controller {
         self.request_preview_page(None);
     }
 
+    /// The cursor file changed on disk: re-render it without the
+    /// loading state, at the same PDF page, and restore the text
+    /// scroll position once the new text is in (`show_preview`).
+    fn refresh_preview_in_place(&mut self) {
+        let page = self.preview_pdf.map(|pdf| pdf.page).unwrap_or(1);
+        self.preview_keep_line = None;
+        if self.preview_stack.visible_child_name().as_deref() == Some("text")
+            && let Some(adj) = self.preview_view.vadjustment()
+        {
+            let (iter, _) = self.preview_view.line_at_y(adj.value() as i32);
+            self.preview_keep_line = Some(iter.line());
+        }
+        self.preview_refreshes += 1;
+        self.request_preview_page(Some(page));
+    }
+
     /// Requests the preview of the cursor entry. `pdf_page = None` is
     /// the regular request (fresh entry: the pane is reset to the
     /// loading state, PDFs start at page 1). `Some(page)` re-renders
@@ -6228,6 +6291,7 @@ impl Controller {
             self.noop_reloads += 1;
             return;
         }
+        let cursor_before = self.state.current().cloned();
         let event = CoreEvent::DirectoryLoaded {
             path: path.clone(),
             entries: converted,
@@ -6257,7 +6321,14 @@ impl Controller {
         }
         self.sync_ui();
         self.request_parent_list();
-        self.request_preview();
+        // The preview only follows a reload when the cursor entry is
+        // new or changed on disk — a file appearing next door must not
+        // reset the preview (flicker, lost PDF page / scroll).
+        match preview_refresh(cursor_before.as_ref(), self.state.current(), in_place) {
+            PreviewRefresh::Keep => {}
+            PreviewRefresh::InPlace => self.refresh_preview_in_place(),
+            PreviewRefresh::Fresh => self.request_preview(),
+        }
         for effect in effects {
             self.handle_effect(effect);
         }
@@ -6394,36 +6465,14 @@ impl Controller {
                 // `apply_directory_batch` when its batch arrives.
                 self.pending_paste_focus = Some((path, targets));
             }
-            WorkerMsg::WatchEvent { path } => {
-                // An event has arrived via the monitor callback.
-                // Debounce: bump the generation, and via a 150 ms timeout
-                // reload if the generation stayed stable until then (no
-                // new event). This leads to a reload even
-                // when path != state.cwd (tab swap) — the reload
-                // then decides by cwd consistency itself.
-                if path != self.state.cwd {
-                    return; // stale: Watch auf altem cwd
+            WorkerMsg::WatchFileChanged { path, file } => {
+                if path == self.state.cwd
+                    && self.state.current().is_some_and(|entry| entry.path == file)
+                {
+                    self.schedule_watch_reload(path);
                 }
-                self.watch_generation = self.watch_generation.wrapping_add(1);
-                let gen_now = self.watch_generation;
-                let myself = self.myself_weak();
-                let cwd_clone = self.state.cwd.clone();
-                glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                    let Some(ctl_lock) = myself.upgrade() else {
-                        return;
-                    };
-                    let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
-                        return;
-                    };
-                    if ctl.watch_generation == gen_now && ctl.state.cwd == cwd_clone {
-                        // In-place reload: no page flip, so the
-                        // ScrolledWindow viewport (scroll offset) and
-                        // the cursor position stay stable.
-                        ctl.pending_reload_in_place = true;
-                        ctl.load_directory(cwd_clone);
-                    }
-                });
             }
+            WorkerMsg::WatchEvent { path } => self.schedule_watch_reload(path),
             WorkerMsg::TaskProgress {
                 task_id,
                 done,
@@ -6596,7 +6645,28 @@ impl Controller {
             // dark theme.
             self.apply_preview_style();
             self.preview_stack.set_visible_child_name("text");
+            // In-place refresh: back to the line the user was reading.
+            // scroll_to_mark is deferred by GtkTextView until the new
+            // text is laid out (a plain adjustment value would be
+            // clamped against the old/half-built layout).
+            if let Some(line) = self.preview_keep_line.take() {
+                let iter = self
+                    .preview_buffer
+                    .iter_at_line(line)
+                    .unwrap_or_else(|| self.preview_buffer.end_iter());
+                let mark = match self.preview_buffer.mark("zuki-keep-line") {
+                    Some(mark) => {
+                        self.preview_buffer.move_mark(&mark, &iter);
+                        mark
+                    }
+                    None => self
+                        .preview_buffer
+                        .create_mark(Some("zuki-keep-line"), &iter, true),
+                };
+                self.preview_view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
+            }
         }
+        self.preview_keep_line = None;
     }
 
     fn on_selection(&mut self, position: u32) {
@@ -7499,7 +7569,20 @@ fn monitor_directory(path: &PathBuf, tx: Sender<WorkerMsg>) -> Option<gio::FileM
         .ok()?;
     let path_captured = path.clone();
     let tx_captured = tx.clone();
-    monitor.connect_changed(move |_monitor, _changed_file, _other, event| {
+    monitor.connect_changed(move |_monitor, changed_file, _other, event| {
+        // Content written and closed (an editor saving in place, `>`
+        // redirection, a finished download): report the file — the
+        // controller only reloads when it is the cursor entry, so a
+        // log growing next door does not rebuild the list every time.
+        if event == gio::FileMonitorEvent::ChangesDoneHint {
+            if let Some(file) = changed_file.path() {
+                let _ = tx_captured.send(WorkerMsg::WatchFileChanged {
+                    path: path_captured.clone(),
+                    file,
+                });
+            }
+            return;
+        }
         if !matches!(
             event,
             gio::FileMonitorEvent::Created
