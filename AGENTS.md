@@ -602,8 +602,9 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   smoke-injected `<S-F10>` closes again within ~0.7 s. Under
   Xvfb/X11 without a window manager GTK caps the popover at 302 px and
   makes the rest scrollable (also observed with a taller screen and a
-  different parent widget) — real-desktop height not verified from the
-  agent side.
+  different parent widget) — an artifact of that environment: on the
+  real desktop (SwayFX/Wayland, user-verified 2026-12-12) the menu is
+  shown at full height.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
