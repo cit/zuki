@@ -11,6 +11,14 @@ All notable changes to zuki are documented in this file.
   longer shown sheared.
 - Binary files are only sniffed for the hex view instead of being read
   up to 16 MiB; mp4/mov/m4a are no longer first tried as images.
+- After Ctrl+L, clicking into the list returns the keys to the list
+  (they were typed into the hidden location bar).
+- Renaming selects the name without its extension, so typing keeps
+  `.txt` (works for non-ASCII names too).
+- `J`/`K` right after a text preview appeared could jump to the end of
+  the file instead of scrolling 5 lines.
+- Closing the search dialog right after typing no longer starts a
+  search in the background.
 - The PDF preview no longer leaves empty temp folders in /tmp when
   `pdftoppm` is missing; PDFs with very large metadata keep their page
   count.
