@@ -279,8 +279,12 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   its own `glib::MainContext` pushed as thread default
   (`MainContext::with_thread_default`, RAII) because GStreamer schedules
   async state changes on the thread-default context; a deadline
-  `timeout_source_new` (5 s) quits the `MainLoop`, bus watch quits on
-  Error/EOS, the appsink callback quits on the first *visible*
+  `timeout_source_new` (5 s) quits the `MainLoop`, a bus watch quits on
+  Error/EOS — **`bus.add_watch_local`** on the worker's thread-default
+  context (since fix/preview-robustness; the former
+  `bus.connect_message` never fired without `add_signal_watch()`, so
+  every corrupt/undecodable file waited out the full 5 s — the corrupt
+  tests now assert < 2 s), the appsink callback quits on the first *visible*
   `pull_sample()`. The probe seeks to the **middle** of the video
   (`preview_seek_time`, 50 % of the duration — a middle frame is
   (nearly) always visible content, so leading black intros, fade-ins
@@ -296,11 +300,15 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   races the async Playing transition otherwise and returns None.
   Regression fixtures: `video-black-start.mp4` (2 s black + testsrc)
   and `video-long-intro.mp4` (4 s black + testsrc). The caller waits
-  `recv_timeout(8 s)` on an mpsc channel and **joins the worker
-  afterwards** (since fix/stability): the join is bounded because the
-  worker's internal budget (5 s + two ~0.5 s state waits) is below the
-  recv timeout — it reaps the thread and its GStreamer resources
-  instead of leaking them. The worker body is wrapped in
+  `recv_timeout(8 s)` on an mpsc channel and **joins the worker only
+  when it answered** (since fix/preview-robustness): then it is done and
+  the join reaps it and its GStreamer resources; a worker that missed
+  the timeout is stuck (plugin deadlock) and is detached — joining it
+  would block the preview lane forever. RGB frames without a `stride`
+  caps field (raw caps never carry one) use `rgb_row_stride`: rows are
+  padded to a multiple of 4 bytes (854 px → 2564, not 2562 — the old
+  `width * 3` sheared such videos; fixture `video-854-bars.mp4`, SMPTE
+  bars must stay vertical). The worker body is wrapped in
   `catch_unwind` (a panic degrades to the default probe result);
   panics inside GStreamer-called-back closures are impossible by
   construction (the callback bodies stay panic-free — an unwind
@@ -681,6 +689,22 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
     free space of the cwd's file system (`query_filesystem_info_async`
     on every applied listing, dropped if the cwd changed meanwhile).
     Pure text: `status_info_text` (unit-tested). Smoke: `status_info=`.
+- **Preview robustness (since fix/preview-robustness):** the text/binary
+  branch reads `BINARY_SNIFF_BYTES` (8 KiB) first and returns the hex
+  view when it holds a NUL — binaries are no longer read up to the
+  16 MiB text limit per cursor move. `sniff_image` accepts an ISO-BMFF
+  `ftyp` box only with an image major brand (`is_image_brand`: avif,
+  heic, mif1, …) — mp4/mov/m4a were read whole into the pixbuf loader
+  first. `render_pdf_page`'s temp dir is a `RemoveOnDrop` guard (an
+  early return — pdftoppm missing — left `zuki-pdfpreview-*` in /tmp;
+  test `tests/pdf_tool_missing.rs`, own binary because it changes
+  `PATH`). `pdf_page_count` drains pdfinfo's stdout on a thread (huge
+  metadata filled the pipe → timeout) and every subprocess error path
+  reaps the child. libarchive: `ARCHIVE_WARN` counts as success
+  (`succeeded()`), `ARCHIVE_RETRY` is retried — per archive.h; not
+  reproduced as a user-visible bug (a non-ASCII zip name does not warn
+  on libarchive 3.7). Not done yet: a time/decompressed-bytes budget
+  for listing big compressed tars, a decompression-bomb guard for PNG.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -1014,4 +1038,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 419).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 425).

@@ -252,12 +252,14 @@ fn probe_first_frame(path: &Path) -> Option<ProbeResult> {
         return None;
     };
     let result = rx.recv_timeout(PROBE_TIMEOUT).ok();
-    // Join: the worker is bounded by its internal budget (PROBE_BUDGET
-    // + two ~0.5 s state waits < PROBE_TIMEOUT), so the join returns
-    // promptly — in the normal case the worker already finished. This
-    // reaps the thread (its GStreamer resources) before the preview
-    // lane moves on, instead of leaking a zombie until process exit.
-    let _ = handle.join();
+    // Join only when the worker answered: then it is done (or about to
+    // return) and the join reaps it and its GStreamer resources. If it
+    // did NOT answer within PROBE_TIMEOUT it is stuck (e.g. a plugin
+    // deadlock in a state change) — joining would block the preview
+    // lane forever, so it is detached instead.
+    if result.is_some() {
+        let _ = handle.join();
+    }
     result
 }
 
@@ -373,14 +375,21 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
 
     // 3) Bus: error (undecodable file, missing plugin) and EOS quit the
     //    loop as soon as they arrive.
+    //    A bus WATCH on the thread-default context (this worker's
+    //    `ctx`): `connect_message` alone never fired — it needs
+    //    `add_signal_watch()`, which was missing, so every corrupt or
+    //    undecodable file waited out the whole probe budget (5 s).
+    //    The guard removes the watch when the probe returns.
     let bus_loop = loop_.clone();
-    if let Some(bus) = playbin.bus() {
-        bus.connect_message(None, move |_, message| {
+    let _bus_watch = playbin.bus().and_then(|bus| {
+        bus.add_watch_local(move |_, message| {
             if matches!(message.type_(), MessageType::Error | MessageType::Eos) {
                 bus_loop.quit();
             }
-        });
-    }
+            glib::ControlFlow::Continue
+        })
+        .ok()
+    });
 
     // 4) Start, then read the duration — it feeds the subtitle and the
     //    seek target (step 2).
@@ -443,16 +452,33 @@ fn caps_dimension(structure: &gstreamer::StructureRef, name: &str) -> Option<u32
         .or_else(|| structure.get::<i32>(name).ok().map(|value| value as u32))
 }
 
+/// Row stride of a packed-RGB frame whose caps carry no `stride`
+/// (raw video caps never do). GStreamer's default layout pads every
+/// RGB row to a multiple of 4 bytes, so `width * 3` is only right when
+/// it is already a multiple of 4 — for e.g. 854 px it would be 2562
+/// instead of 2564 and every row would shift (a sheared picture). The
+/// buffer size decides between padded and tight rows.
+fn rgb_row_stride(width: u32, height: u32, buffer_len: usize) -> u32 {
+    let tight = width * 3;
+    let padded = tight.div_ceil(4) * 4;
+    let rows = height as usize;
+    if buffer_len >= padded as usize * rows || buffer_len != tight as usize * rows {
+        padded
+    } else {
+        tight
+    }
+}
+
 /// Extracts one RGB frame from an appsink sample.
 fn frame_from_sample(sample: &gstreamer::Sample) -> Option<VideoFrame> {
     let structure = sample.caps()?.structure(0)?;
     let width = caps_dimension(structure, "width")?;
     let height = caps_dimension(structure, "height")?;
-    let stride = caps_dimension(structure, "stride").unwrap_or(width * 3);
-
     let buffer = sample.buffer()?;
     let mapped = buffer.map_readable().ok()?;
     let bytes = mapped.as_slice();
+    let stride = caps_dimension(structure, "stride")
+        .unwrap_or_else(|| rgb_row_stride(width, height, bytes.len()));
 
     // The buffer must hold the whole frame.
     let frame_size =
@@ -560,9 +586,17 @@ mod tests {
         std::fs::write(&path, b"this is not an mp4 container at all").unwrap();
         let metadata = std::fs::metadata(&path).unwrap();
         let limits = PreviewLimits::default();
+        let started = std::time::Instant::now();
         assert!(
             video_preview(&path, "corrupt.mp4", &metadata, &limits).is_none(),
             "a corrupt .mp4 must fall back to the binary preview"
+        );
+        // The bus error must end the probe at once. Without a working
+        // bus watch every corrupt file waited out the 5 s budget.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "corrupt file took {:?}",
+            started.elapsed()
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -615,6 +649,59 @@ mod tests {
             "subtitle: {}",
             preview.subtitle
         );
+    }
+
+    #[test]
+    fn rgb_rows_are_padded_to_four_bytes() {
+        // 1920 * 3 is already a multiple of 4: no padding.
+        assert_eq!(rgb_row_stride(1920, 2, 1920 * 3 * 2), 5760);
+        // 854 * 3 = 2562 -> 2564 per row.
+        assert_eq!(rgb_row_stride(854, 2, 2564 * 2), 2564);
+        // A tightly packed buffer (exactly width*3*height) is honoured.
+        assert_eq!(rgb_row_stride(854, 2, 2562 * 2), 2562);
+        // Unknown size: the GStreamer default (padded).
+        assert_eq!(rgb_row_stride(5, 3, 999), 16);
+    }
+
+    #[test]
+    fn odd_width_frame_is_not_sheared() {
+        // 854 px RGB rows are padded to 2564 bytes (multiple of 4), not
+        // 2562: reading them with width*3 shifted every row by 2 bytes
+        // and sheared the picture. SMPTE bars are vertical, so a column
+        // must keep its colour from top to bottom of the bar area.
+        let path = fixture("video-854-bars.mp4");
+        if !path.exists() {
+            eprintln!("note: video fixture missing, skipping probe test");
+            return;
+        }
+        if gstreamer::init().is_err() {
+            eprintln!("note: GStreamer unavailable, skipping probe test");
+            return;
+        }
+        let metadata = std::fs::metadata(&path).unwrap();
+        let limits = PreviewLimits::default();
+        let Some(preview) = video_preview(&path, "bars.mp4", &metadata, &limits) else {
+            eprintln!("note: no H.264 decoder available, skipping frame assertions");
+            return;
+        };
+        let image = preview.image.expect("frame");
+        assert_eq!((image.width, image.height), (854, 480));
+        let pixel = |x: usize, y: usize| {
+            let i = y * image.rowstride + x * 3;
+            [image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]]
+        };
+        // Centres of the 7 top bars, compared near the top and near the
+        // bottom of the bar area (the bars cover ~2/3 of the height).
+        for bar in 0..7 {
+            let x = bar * 854 / 7 + 854 / 14;
+            let (top, bottom) = (pixel(x, 20), pixel(x, 280));
+            for c in 0..3 {
+                assert!(
+                    top[c].abs_diff(bottom[c]) < 40,
+                    "bar {bar} at x={x}: top {top:?} vs bottom {bottom:?} (sheared)"
+                );
+            }
+        }
     }
 
     #[test]

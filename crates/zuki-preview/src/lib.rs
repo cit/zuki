@@ -287,6 +287,18 @@ pub fn preview_path_with(
         return preview;
     }
 
+    // Sniff the head first: a binary file (NUL byte early on) only
+    // needs the few KiB the hex view shows. Before, ISOs, VM images and
+    // every unknown binary were read up to the full text limit (16 MiB)
+    // on each cursor move just to show 4 KiB of hex.
+    let head = match read_prefix(path, BINARY_SNIFF_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) => return Preview::error(title, error.to_string()),
+    };
+    if head[..head.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
+        return binary_preview(title, &metadata, &head, limits);
+    }
+
     let use_json = looks_like_json(path);
     let limit = if use_json {
         limits.max_json_bytes.min(limits.max_text_bytes)
@@ -347,6 +359,10 @@ pub fn preview_path_with(
         pdf: None,
     }
 }
+
+/// How much of a file is read to decide "binary" (NUL byte) before the
+/// full text read. Larger than the hex view (`max_binary_bytes`).
+const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 
 fn read_prefix(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
     let file = fs::File::open(path)?;
@@ -645,6 +661,15 @@ fn pdf_page_count(path: &Path) -> Option<u64> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Drain stdout while waiting: a PDF with huge metadata fills the
+    // pipe, and pdfinfo would block until the timeout on every preview.
+    // Lossy text, so odd bytes in the metadata cannot lose the page count.
+    let mut pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
     let start = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(2);
     let status = loop {
@@ -660,15 +685,16 @@ fn pdf_page_count(path: &Path) -> Option<u64> {
             }
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 break None;
             }
         }
     };
+    // The child is gone, so the pipe is closed and the reader ends.
+    let stdout = reader.join().unwrap_or_default();
     if !matches!(status, Some(s) if s.success()) {
         return None;
     }
-    let mut stdout = String::new();
-    child.stdout.as_mut()?.read_to_string(&mut stdout).ok()?;
     parse_pdfinfo_pages(&stdout)
 }
 
@@ -755,6 +781,15 @@ fn pdf_preview(
 /// image. Shared by the PDF preview and the office preview (which
 /// renders the PDF LibreOffice converted the document to). `None` on
 /// any failure (missing tool, timeout, decode error, over budget).
+/// A temp directory that is removed when the guard goes out of scope.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn render_pdf_page(
     path: &Path,
     limits: &PreviewLimits,
@@ -797,8 +832,10 @@ fn render_pdf_page(
             Err(_) => return None,
         }
     }
-    let tmp_dir = tmp_dir?;
-    let tmp_prefix = tmp_dir.join("render");
+    // Removed on EVERY return path (the early `?` returns — e.g.
+    // pdftoppm not installed — used to leave the directory behind).
+    let tmp_dir = RemoveOnDrop(tmp_dir?);
+    let tmp_prefix = tmp_dir.0.join("render");
     let tmp_prefix_str = tmp_prefix.to_str()?.to_string();
 
     let mut child = Command::new("pdftoppm")
@@ -839,12 +876,12 @@ fn render_pdf_page(
             }
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 break None;
             }
         }
     };
     if !matches!(status, Some(s) if s.success()) {
-        let _ = std::fs::remove_dir_all(&tmp_dir);
         return None;
     }
 
@@ -852,7 +889,7 @@ fn render_pdf_page(
     //    data in memory as the preview image payload).
     let jpeg_path = tmp_prefix.with_extension("jpg");
     let jpeg_buf = std::fs::read(&jpeg_path).ok();
-    let _ = std::fs::remove_dir_all(&tmp_dir);
+    drop(tmp_dir);
     let jpeg_buf = jpeg_buf?;
 
     if jpeg_buf.is_empty() || jpeg_buf.len() > limits.max_image_bytes {
@@ -1036,7 +1073,18 @@ fn sniff_image(header: &[u8]) -> bool {
         || header.starts_with(b"BM")
         || header.starts_with(b"II*\0")
         || header.starts_with(b"MM\0*")
-        || header.get(4..8) == Some(b"ftyp")
+        || (header.get(4..8) == Some(b"ftyp") && is_image_brand(header.get(8..12)))
+}
+
+/// ISO-BMFF major brands of image formats (AVIF, HEIF/HEIC). The `ftyp`
+/// box alone also starts every mp4/mov/m4a/3gp — those used to be read
+/// whole (up to 64 MiB) into the pixbuf loader before the video/audio
+/// preview even ran.
+fn is_image_brand(brand: Option<&[u8]>) -> bool {
+    matches!(
+        brand,
+        Some(b"avif" | b"avis" | b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1")
+    )
 }
 
 fn image_format_name(path: &Path) -> String {
@@ -1173,6 +1221,44 @@ fn language_for(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(language.to_string())
+}
+
+#[cfg(test)]
+mod sniff_tests {
+    use super::*;
+
+    #[test]
+    fn ftyp_counts_as_image_only_for_image_brands() {
+        let ftyp = |brand: &[u8; 4]| {
+            let mut header = vec![0, 0, 0, 0x18];
+            header.extend_from_slice(b"ftyp");
+            header.extend_from_slice(brand);
+            header
+        };
+        assert!(sniff_image(&ftyp(b"avif")));
+        assert!(sniff_image(&ftyp(b"heic")));
+        assert!(sniff_image(&ftyp(b"mif1")));
+        // Video/audio containers share the ftyp box.
+        assert!(!sniff_image(&ftyp(b"isom")));
+        assert!(!sniff_image(&ftyp(b"mp42")));
+        assert!(!sniff_image(&ftyp(b"qt  ")));
+        assert!(!sniff_image(&ftyp(b"M4A ")));
+        assert!(!sniff_image(b"\0\0\0\x18ftyp"));
+    }
+
+    #[test]
+    fn a_large_binary_shows_the_hex_view() {
+        // 2 MiB of zeros named like nothing in particular: the preview
+        // must be the hex view, built from the first KiB only.
+        let dir = std::env::temp_dir().join(format!("zuki-sniff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("blob.dat");
+        std::fs::write(&path, vec![0u8; 2 * 1024 * 1024]).unwrap();
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(preview.mode, PreviewMode::Binary);
+        assert!(preview.truncated);
+    }
 }
 
 #[cfg(test)]
@@ -1662,6 +1748,31 @@ mod tests {
         assert!(
             preview.subtitle.contains("2 entries"),
             "subtitle: {}",
+            preview.subtitle
+        );
+    }
+
+    #[test]
+    fn zip_with_a_non_ascii_name_still_lists() {
+        // No UTF-8 flag + a non-ASCII name (common for Windows zips) must
+        // still list. (Suspected to raise ARCHIVE_WARN in a C locale; it
+        // does not on libarchive 3.7 — kept as a regression guard.)
+        let dir = TempDir::new("zipwarn");
+        let path = dir.write(
+            "umlaut.zip",
+            &make_zip(&[("Ärger.txt", b"x"), ("plain.txt", b"y")]),
+        );
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        assert_eq!(
+            preview.mode,
+            PreviewMode::Archive,
+            "subtitle: {}",
+            preview.subtitle
+        );
+        assert!(preview.body.contains("plain.txt"), "body: {}", preview.body);
+        assert!(
+            preview.subtitle.contains("2 entries"),
+            "{}",
             preview.subtitle
         );
     }
