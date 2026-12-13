@@ -9,7 +9,7 @@
 //! whole selection; a right click on any other entry drops the
 //! selection and acts on that entry alone ([`prepare_item_target`]).
 
-use crate::action::{Action, CopyType};
+use crate::action::{Action, CopyType, actions_from_binding};
 use crate::archive::ArchiveKind;
 use crate::state::{AppState, status_selected};
 
@@ -231,6 +231,29 @@ pub fn command_action(state: &AppState, command: MenuCommand) -> Option<Action> 
     })
 }
 
+/// Whether `binding` (from the loaded keymap) runs `command` — used to
+/// show the key next to the menu item, so user remaps are reflected.
+/// Rename and "new" are UI prompts (no core action): matched by the
+/// keymap action name. Every other command matches when the binding
+/// maps to exactly the command's action.
+pub fn binding_runs(
+    state: &AppState,
+    command: MenuCommand,
+    binding: &zuki_config::Binding,
+) -> bool {
+    let first = binding.actions.first().map(|action| action.name.as_str());
+    match command {
+        MenuCommand::Rename => binding.actions.len() == 1 && first == Some("rename"),
+        MenuCommand::NewEntry => binding.actions.len() == 1 && first == Some("create"),
+        _ => {
+            let Some(wanted) = command_action(state, command) else {
+                return false;
+            };
+            actions_from_binding(binding, &state.cwd, None) == [wanted]
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +413,49 @@ mod tests {
         assert!(!state.visual_active());
         // Not a visible entry.
         assert!(!prepare_item_target(&mut state, 9));
+    }
+
+    fn bound(on: &str, run: &str) -> zuki_config::Binding {
+        zuki_config::Binding {
+            chord: vec![zuki_config::parse_key(on).unwrap()],
+            actions: vec![zuki_config::Action::parse(run).unwrap()],
+            desc: None,
+            source: zuki_config::BindingSource::Preset,
+        }
+    }
+
+    #[test]
+    fn menu_items_find_their_keymap_binding() {
+        let state = state_with(&[("a", false)]);
+        assert!(binding_runs(&state, Copy, &bound("y", "yank")));
+        assert!(!binding_runs(&state, Copy, &bound("x", "yank --cut")));
+        assert!(binding_runs(&state, Cut, &bound("x", "yank --cut")));
+        assert!(binding_runs(&state, Paste, &bound("p", "paste")));
+        assert!(!binding_runs(&state, Paste, &bound("P", "paste --force")));
+        assert!(binding_runs(&state, Trash, &bound("d", "remove")));
+        assert!(binding_runs(
+            &state,
+            DeletePermanently,
+            &bound("D", "remove --permanently")
+        ));
+        assert!(binding_runs(&state, Open, &bound("o", "open")));
+        assert!(binding_runs(
+            &state,
+            OpenWith,
+            &bound("O", "open --interactive")
+        ));
+        assert!(binding_runs(
+            &state,
+            ToggleHidden,
+            &bound(".", "hidden toggle")
+        ));
+        assert!(binding_runs(
+            &state,
+            Rename,
+            &bound("r", "rename --cursor=before_ext")
+        ));
+        assert!(binding_runs(&state, NewEntry, &bound("a", "create")));
+        assert!(!binding_runs(&state, Open, &bound("l", "enter")));
     }
 
     #[test]

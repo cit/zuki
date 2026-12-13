@@ -655,3 +655,12 @@ y-ctx-new = Neue Datei oder neuer Ordner …
 y-ctx-show-hidden = Versteckte Dateien anzeigen
 y-ctx-hide-hidden = Versteckte Dateien ausblenden
 y-ctx-empty-trash = Papierkorb leeren …
+
+# Status bar facts (marked size, free space)
+y-status-marked-size = { $size } markiert{ $folders ->
+    [0] {""}
+    [one] {" "}(+ { $folders } Ordner)
+   *[other] {" "}(+ { $folders } Ordner)
+}
+
+y-status-free = { $size } frei

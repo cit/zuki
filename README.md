@@ -60,7 +60,8 @@ for the corresponding key.
 - Tabs (multiple views, rename via `t r`)
 - Editable location bar (`<C-l>`)
 - zoxide integration (`z` / `Z`) and jump prompt (cwd walk, `Ctrl-Space`)
-- Two-finger touchpad swipes for history (swipe left = back, right = forward)
+- Two-finger touchpad swipes and the mouse side buttons for history;
+  middle click opens a folder in a new tab
 - Jump to newest entry (`g n`), find / filter (`/`, `?`, `f`), hidden files
 - Which-Key menu for key hints
 - Help screen with the full keybinding overview, including your own
@@ -79,7 +80,9 @@ for the corresponding key.
 - Open-With dialog
 - Drag & drop (dropping files in copies them into the current directory)
 - Context menu: right click on an entry or the empty area, or
-  `Shift+F10` / the Menu key on the cursor entry
+  `Shift+F10` / the Menu key on the cursor entry; it shows the matching
+  key of your keymap next to each item
+- Status bar: size of the marked files and free space
 
 **Previews & display**
 
@@ -99,7 +102,7 @@ for the corresponding key.
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 415 unit tests)
+- CI on every push (fmt, clippy, 419 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 

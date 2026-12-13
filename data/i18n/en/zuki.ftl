@@ -656,3 +656,12 @@ y-ctx-new = New File or Folder…
 y-ctx-show-hidden = Show Hidden Files
 y-ctx-hide-hidden = Hide Hidden Files
 y-ctx-empty-trash = Empty Trash…
+
+# Status bar facts (marked size, free space)
+y-status-marked-size = { $size } selected{ $folders ->
+    [0] {""}
+    [one] {" "}(+ { $folders } folder)
+   *[other] {" "}(+ { $folders } folders)
+}
+
+y-status-free = { $size } free

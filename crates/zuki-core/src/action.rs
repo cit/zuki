@@ -128,6 +128,9 @@ pub enum Action {
     /// Create a new tab (yazi `t t`). cwd comes from the current active tab
     /// (yazi default: "create a new tab in CWD").
     TabNew,
+    /// Middle click on a folder: open it in a new tab (appended after
+    /// the existing ones) and switch to it — browser/Nautilus habit.
+    TabOpen(PathBuf),
     /// Close a tab. If only one tab would remain, that is
     /// "Quit" (yazi parity: close active tab, otherwise nothing).
     TabClose,

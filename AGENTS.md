@@ -648,6 +648,34 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   release-time selection (same row) and drag-out keep working. Not
   smoke-injectable (mouse); verified with `xdotool` clicks under
   Xvfb (`GDK_BACKEND=x11`, `keydown ctrl` / `click 1`).
+- **UI polish (since feat/ui-polish):**
+  - **Sticky errors:** a reload (core `DirectoryLoaded` without a pending
+    navigation; UI `is_reload` in `apply_directory_batch`, same
+    definition — NOT the watch-only `in_place` flag, a task's
+    `ReloadDirectory` is not in place) keeps an `Status::Error`; a
+    navigation or a status-setting action replaces it. Before, the
+    failing task's reload overwrote its own error right away.
+  - **Error lists in toasts** name files by `display_name` (file name),
+    not the full path, which pushed the actual error out of the line.
+  - **Mouse:** side buttons 8/9 = `Back`/`Forward` (window-level
+    capture `GestureClick`, button 0; every other button is DENIED so
+    it never competes with normal clicks; skipped while a dialog is
+    open). Middle click on a folder = `Action::TabOpen(path)` (new tab
+    at that folder, activated); on a file nothing. Verified with
+    `xdotool click 2/8/9` under Xvfb (not smoke-injectable).
+  - **Context menu shows keys:** `menu_accel` finds the single-key
+    `[mgr]` binding that runs the command (`context_menu::binding_runs`
+    — same mapping as dispatch via `actions_from_binding`; Rename/New
+    by action name) in the LOADED keymap, skipping shadowed bindings,
+    and sets the `accel` attribute. Upper-case letters are rendered
+    `Shift+<lower>` (GTK draws every letter upper-case, `o`/`O` looked
+    identical). Key sequences (`c a`, `c c`) cannot be accelerators and
+    are omitted.
+  - **Status bar facts** (`info_label`, left of the version): marked
+    file size (folders counted, not walked: `(+ N folders)`) and the
+    free space of the cwd's file system (`query_filesystem_info_async`
+    on every applied listing, dropped if the cwd changed meanwhile).
+    Pure text: `status_info_text` (unit-tested). Smoke: `status_info=`.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -981,4 +1009,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 415).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 419).
