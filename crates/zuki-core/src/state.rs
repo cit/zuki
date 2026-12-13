@@ -395,10 +395,21 @@ impl AppState {
         self.history_pos + 1 < self.history.len()
     }
 
-    /// Effect to (re)load the current directory.
+    /// The directory a reload must load: the pending navigation target
+    /// if one is in flight, else the cwd. Reloading the cwd while a
+    /// navigation is pending would be dropped as stale by
+    /// `apply_event` and leave the tab stuck in "Loading…".
+    pub fn reload_target(&self) -> PathBuf {
+        self.pending
+            .as_ref()
+            .map(|pending| pending.path.clone())
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    /// Effect to (re)load the current directory (see `reload_target`).
     pub fn reload_effect(&self) -> Effect {
         Effect::LoadDirectory {
-            path: self.cwd.clone(),
+            path: self.reload_target(),
         }
     }
 
@@ -1368,14 +1379,59 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
             });
 
             let old_cursor = state.cursor;
+            // A reload (FS watch, tab switch, toggles) keeps what the user
+            // built: the filter, the marks and the visual range — remapped
+            // by path onto the new listing (yazi keys its selection by URL
+            // too). Before, every reload wiped them: a download landing in
+            // the folder silently turned "trash these 20 marked files"
+            // into "trash the cursor file". A navigation starts clean
+            // (and leaves visual mode instead of carrying an anchor into
+            // another directory).
+            let reload = !matched;
+            let marked: std::collections::HashSet<PathBuf> = state
+                .selected
+                .iter()
+                .filter_map(|&i| state.entries.get(i).map(|e| e.path.clone()))
+                .collect();
+            let old_anchor = state.visual_anchor;
+            let anchor_path = old_anchor
+                .and_then(|anchor| state.visible_entry(anchor))
+                .map(|entry| entry.path.clone());
             state.cwd = path;
             state.entries = entries;
-            // Reload/switch: filter and persistent selection are bound to the
-            // previous listing — they are reset
-            // (yazi parity), then recomputed.
-            state.filter_query = None;
-            state.selected.clear();
+            if !reload {
+                state.filter_query = None;
+            }
             state.recompute_visible();
+            state.selected = if reload {
+                state
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| marked.contains(&e.path))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                Default::default()
+            };
+            state.visual_anchor = if reload {
+                // Follow the anchor entry; if it is gone (deleted), keep
+                // the old position clamped to the new list.
+                anchor_path
+                    .and_then(|path| {
+                        state
+                            .visible_indices
+                            .iter()
+                            .position(|&i| state.entries[i].path == path)
+                    })
+                    .or_else(|| {
+                        old_anchor
+                            .filter(|_| state.visible_len() > 0)
+                            .map(|anchor| anchor.min(state.visible_len() - 1))
+                    })
+            } else {
+                None
+            };
             state.cursor = wanted
                 .as_ref()
                 .and_then(|name| {
@@ -2450,7 +2506,118 @@ mod tests {
     }
 
     #[test]
-    fn filter_reset_on_reload() {
+    fn reload_keeps_marks_and_filter_by_path() {
+        // A download landing in the folder used to wipe the marks
+        // (and the filter): "trash 2 marked files" became "trash the
+        // cursor file".
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.log", false),
+            ],
+        );
+        state.selected.extend([0, 2]); // a.txt, c.log
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("0-download.txt", false),
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.log", false),
+            ],
+        );
+        let marked: Vec<_> = state
+            .focused_paths()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(marked, ["a.txt", "c.log"]);
+        // Filter survives a reload too.
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("txt".into()),
+            },
+        );
+        assert_eq!(state.visible_len(), 3);
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("a.txt", false),
+                entry("b.txt", false),
+                entry("c.log", false),
+            ],
+        );
+        assert_eq!(state.filter_query.as_deref(), Some("txt"));
+        assert_eq!(state.visible_len(), 2);
+    }
+
+    #[test]
+    fn reload_drops_marks_of_deleted_entries() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b", false), entry("c", false)],
+        );
+        state.selected.extend([0, 1]);
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("b", false), entry("c", false)],
+        );
+        assert_eq!(state.selected.iter().copied().collect::<Vec<_>>(), [0]);
+        assert_eq!(state.entries[0].name, "b");
+    }
+
+    #[test]
+    fn navigation_leaves_visual_mode_and_drops_marks() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", true), entry("b", false)],
+        );
+        state.selected.insert(1);
+        reduce(&mut state, Action::VisualToggle);
+        assert!(state.visual_active());
+        reduce(&mut state, Action::Jump(PathBuf::from("/other")));
+        loaded(
+            &mut state,
+            "/other",
+            vec![entry("x", false), entry("y", false)],
+        );
+        assert!(!state.visual_active(), "visual mode carried into /other");
+        assert!(state.selected.is_empty());
+    }
+
+    #[test]
+    fn reload_during_a_pending_navigation_targets_it() {
+        // Tab stuck in "Loading…": the reload of the OLD cwd was dropped
+        // as stale while the navigation stayed pending forever.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a", false)]);
+        reduce(&mut state, Action::Jump(PathBuf::from("/slow")));
+        assert_eq!(
+            state.reload_effect(),
+            Effect::LoadDirectory {
+                path: PathBuf::from("/slow")
+            }
+        );
+        loaded(&mut state, "/slow", vec![entry("z", false)]);
+        assert_eq!(state.cwd, PathBuf::from("/slow"));
+        assert!(!state.loading);
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn filter_reset_on_navigation() {
         let mut state = AppState::new(PathBuf::from("/work"));
         loaded(
             &mut state,

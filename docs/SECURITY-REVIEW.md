@@ -113,8 +113,16 @@ inline `;` shell prompt (explicit user typing).
   loops, no amplification).
 - Trash restore: percent-decoded `Path=`, `..` components rejected as a
   whole, fallback-directory rules unit-tested (see AGENTS.md, trash bullet).
-- Destructive ops (remove/empty trash/overwrite) all sit behind
-  confirmation dialogs.
+- Remove and empty-trash sit behind confirmation dialogs. **Overwrite
+  is NOT confirmed:** `P` (`paste --force`, yazi parity) overwrites
+  without a dialog — the earlier claim here was wrong. Since
+  `fix/data-safety` (code review 2026-12-13, SR-9) the overwrite itself
+  is safe: atomic replace (old target renamed aside, restored on
+  failure), target = source → numbered copy / no-op, a folder into
+  itself → refused, special files → refused, collision checks never
+  follow symlinks.
+- Trash: a refused trash never falls back to a permanent delete
+  (SR-10).
 
 ### Requirements mapping
 
@@ -140,6 +148,8 @@ inline `;` shell prompt (explicit user typing).
 | SR-5 | info | A malicious local app can drop a URI list onto zuki; GDK decodes it and zuki would **copy** that file into the cwd | accepted (copy only, local threat class) |
 | SR-6 | info | GStreamer C plugins processing malicious media | accepted (caps + deadlines; inherent to the backend choice) |
 | SR-8 | info | Office preview parses untrusted documents with LibreOffice on cursor hover (large C++ parser surface; macro and external-link behaviour during headless conversion not verified with malicious samples) | accepted, optional feature (absent without LibreOffice); mitigated by process isolation, timeout, size cap; opt-out `[preview] office = false` in `config.toml` (since `feat/config-office-switch`) |
+| SR-9 | high | Paste/move with `force` onto the source deleted the source; a folder copied into its own subfolder nested until ENAMETOOLONG; an overwrite deleted the target before writing (lost on failure); a dangling symlink at the target was written through (outside the destination); a FIFO in a copied tree blocked the worker; compress deleted an existing file with the archive name (also on a failing request) | **fixed** in `fix/data-safety` (`zuki_fs` copy/move/rename rework + 13 regression tests, 3 of them confirmed failing on the old code) |
+| SR-10 | high | `d` (trash) fell back to a **permanent delete** whenever the trash failed (removable drive without trash, permissions) — silently, with a success toast | **fixed** in `fix/data-safety` (`zuki_fs::move_to_trash`, no fallback; error toast says nothing was deleted) |
 | SR-7 | info | `cargo audit` run: 0 vulnerabilities; `ttf-parser` unmaintained warning (no fixed upgrade — accepted); `cargo deny` + CI wiring outstanding | **done** for audit; CI wiring open |
 
 ## Reproducing the symlink-escape tests
