@@ -4,6 +4,24 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] – 2026-12-13
+
+Robustness release (second part of the code review of 2026-12-13)
+plus small UI improvements.
+
+### Added
+- Mouse side buttons go back/forward in the history; a middle click on
+  a folder opens it in a new tab.
+- The context menu shows the key for each item, taken from your keymap
+  (user remaps included).
+- The status bar shows the size of the marked files and the free space
+  of the current file system.
+
+### Changed
+- An error in the status bar is no longer overwritten by the reload
+  that follows a failed operation; error messages name the file instead
+  of its full path.
+
 ### Fixed
 - Corrupt or undecodable video/audio files no longer block the preview
   for 5 seconds.
@@ -33,23 +51,8 @@ All notable changes to zuki are documented in this file.
 - The PDF preview no longer leaves empty temp folders in /tmp when
   `pdftoppm` is missing; PDFs with very large metadata keep their page
   count.
-
-### Added
-- Mouse side buttons go back/forward in the history; a middle click on
-  a folder opens it in a new tab.
-- The context menu shows the key for each item, taken from your keymap
-  (user remaps included).
-
-### Fixed
 - The context menu opens at its full height; before, it came out a bit
   too short (more so with more sections) and had to be scrolled.
-- The status bar shows the size of the marked files and the free space
-  of the current file system.
-
-### Changed
-- An error in the status bar is no longer overwritten by the reload
-  that follows a failed operation; error messages name the file instead
-  of its full path.
 
 ## [0.3.1] – 2026-12-13
 
