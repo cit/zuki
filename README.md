@@ -102,7 +102,7 @@ for the corresponding key.
 - Native GTK4 / libadwaita (GNOME look, light & dark)
 - English and German UI
 - About dialog (`F1` / header menu)
-- CI on every push (fmt, clippy, 425 unit tests)
+- CI on every push (fmt, clippy, 433 unit tests)
 
 *Still missing: bulk rename in visual mode, parent hover preview, and sort by clicking column headers.*
 
@@ -217,6 +217,9 @@ then never started and these files show the binary view), add to
 [preview]
 office = false   # default: true
 ```
+
+Unknown keys (e.g. a typo like `[previw]`) and keymap problems are
+reported in a message when zuki starts.
 
 ### UI smoke test
 

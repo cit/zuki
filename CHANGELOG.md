@@ -17,6 +17,17 @@ All notable changes to zuki are documented in this file.
   `.txt` (works for non-ASCII names too).
 - `J`/`K` right after a text preview appeared could jump to the end of
   the file instead of scrolling 5 lines.
+- Clearing a filter with Esc keeps the cursor on the same file; a
+  filter change no longer stretches a visual selection over other files.
+- Content search no longer fails when one matching file is not UTF-8;
+  name searches starting with `-` work.
+- A crashed file operation no longer stays "running" in the task
+  manager.
+- Restoring from the trash uses the original file name.
+- `zuki /some/folder` while zuki is already running opens that folder
+  (it opened the first instance's folder).
+- Typos and errors in `config.toml` or the keymap are shown at startup
+  instead of being silently ignored.
 - Closing the search dialog right after typing no longer starts a
   search in the background.
 - The PDF preview no longer leaves empty temp folders in /tmp when

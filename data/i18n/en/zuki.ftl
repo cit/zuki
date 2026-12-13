@@ -665,3 +665,13 @@ y-status-marked-size = { $size } selected{ $folders ->
 }
 
 y-status-free = { $size } free
+
+# Startup configuration problems
+y-config-problems = { $n ->
+    [one] Configuration problem
+   *[other] { $n } configuration problems
+}: { $first }
+
+y-config-unknown-key = config.toml: unknown key “{ $key }” (ignored)
+
+y-config-unreadable = config.toml could not be read, using defaults: { $error }

@@ -96,6 +96,8 @@ fn query_list_program(
     }
     let mut cmd = Command::new(program);
     cmd.arg("query").arg("--list").arg("--score");
+    // `--`: a keyword starting with `-` is a keyword, not an option.
+    cmd.arg("--");
     for kw in keywords {
         cmd.arg(kw);
     }
@@ -111,10 +113,29 @@ fn query_list_program(
     // is silent.
     let (line_tx, line_rx) = std::sync::mpsc::channel::<Result<String, std::io::Error>>();
     let stdout_thread = std::thread::spawn(move || {
-        let reader = BufReader::new(stdout).lines();
-        for line in reader {
-            if line_tx.send(line).is_err() {
-                break;
+        // Byte lines + lossy UTF-8: one non-UTF-8 line (a Latin-1 file
+        // name or file content) used to end `lines()` with an error that
+        // was taken as EOF — the child was killed and the whole search
+        // reported as failed.
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                        buf.pop();
+                    }
+                    let line = String::from_utf8_lossy(&buf).into_owned();
+                    if line_tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = line_tx.send(Err(error));
+                    break;
+                }
             }
         }
     });
@@ -127,6 +148,7 @@ fn query_list_program(
 
     let mut text = String::new();
     let mut cancelled = false;
+    let mut ended = false;
     loop {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
@@ -137,12 +159,33 @@ fn query_list_program(
                 text.push_str(&line);
                 text.push('\n');
             }
-            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                ended = true;
+                break;
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
-    let _ = child.kill();
-    let status = child.wait().expect("child wait");
+    // At EOF let zoxide exit on its own (its real status); killing first
+    // raced it into SIGKILL = a reported failure. Cancelled: kill.
+    let mut status = None;
+    if ended && !cancelled {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    status = Some(exit);
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+    }
+    if status.is_none() {
+        let _ = child.kill();
+        status = child.wait().ok();
+    }
     let stderr = stderr_thread.join().unwrap_or_default();
     let _ = stdout_thread.join();
     if cancelled {
@@ -154,12 +197,13 @@ fn query_list_program(
     // 0.10.0), so there is no "no hits" code to tolerate here — a
     // non-zero exit is a real failure (crash, bad DB, …) and must not
     // surface as a silent "no matches".
-    if !status.success() {
+    if !status.is_some_and(|status| status.success()) {
         let detail = if stderr.trim().is_empty() {
             String::new()
         } else {
             format!(": {}", stderr.trim())
         };
+        let status = status.map_or_else(|| "without status".to_string(), |s| s.to_string());
         return Err(format!("zoxide query exited {status}{detail}"));
     }
     Ok(parse_query_output(&text))

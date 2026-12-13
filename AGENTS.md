@@ -729,6 +729,33 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   local, and GObject destroys signal handlers on dispose, so the cycle
   breaks when the window goes away — making them weak would drop the
   controller right after `build()`.
+- **Core/infra robustness (since fix/core-robustness):**
+  - `set_filter` keeps the cursor ENTRY (by name); when it is filtered
+    out the cursor goes to the nearest visible entry BEFORE it (a clamped
+    position landed on an unrelated file). Esc-clearing a filter goes
+    through `set_filter` (it only clamped). The visual anchor follows
+    its entry across filter changes; filtered out → visual mode ends.
+  - zuki-search / zuki-zoxide read child stdout as byte lines + lossy
+    UTF-8 (`lines()` stopped at the first non-UTF-8 line → child killed
+    → whole search "failed"); at EOF the child may exit on its own
+    (`finish_child`, ≤ 2 s) so its real status is reported instead of
+    the SIGKILL of the old kill-first. `fd -- <query>` and `zoxide
+    query … -- <keywords>` (a leading `-` was an option: `-H` searched
+    everything). Non-UTF-8 FILE NAMES still come back lossy (shown, but
+    may not open).
+  - File tasks hold a `TaskFinishGuard` (sends `TaskFinished` on drop,
+    also during a panic's unwind) instead of a send at the end of the
+    body — a panicking job left its task "running" forever.
+  - Trash restore uses the ORIGINAL name from the `.trashinfo`
+    (`a.txt.2` came back as `a.txt.2`).
+  - The app is always `NON_UNIQUE` (id `io.github.cit.Zuki`): as a
+    unique GApplication a second `zuki /dir` only forwarded "activate"
+    and opened a window at the FIRST instance's start path.
+  - `config.toml`: `AppConfig::load_checked`/`unknown_keys` report keys
+    zuki does not use (`[previw]`); config and keymap problems are
+    collected in `main.rs` (`UiOptions.startup_problems`) and shown as an
+    error toast + sticky status at startup (`y-config-problems`) — a
+    desktop launch never shows stderr. Smoke: `config_problems=`.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -1065,4 +1092,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 425).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 433).

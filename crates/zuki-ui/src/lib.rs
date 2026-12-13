@@ -24,6 +24,9 @@ pub struct UiOptions {
     pub smoke_ms: Option<u64>,
     /// Office preview switch from `config.toml` (`[preview] office`).
     pub office_preview: bool,
+    /// Configuration/keymap problems found at startup (already printed
+    /// to stderr); shown as an error message once the window is up.
+    pub startup_problems: Vec<String>,
 }
 
 /// Builds the main window and starts the initial listing.

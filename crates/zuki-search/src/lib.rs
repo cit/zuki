@@ -102,7 +102,8 @@ pub fn search_files_by_name(
     if hidden {
         cmd.arg("--hidden");
     }
-    cmd.arg(query);
+    // `--`: a query starting with `-` is a pattern, not an option.
+    cmd.arg("--").arg(query);
 
     let result = run_streaming(&mut cmd, "fd", max, cancel, |line| {
         let path = PathBuf::from(line.trim());
@@ -237,10 +238,29 @@ fn run_streaming(
     // by the main loop: `lines()` blocks, which would mask `cancel`.
     let (line_tx, line_rx) = std::sync::mpsc::channel::<Result<String, std::io::Error>>();
     let stdout_thread = std::thread::spawn(move || {
-        let reader = BufReader::new(stdout).lines();
-        for line in reader {
-            if line_tx.send(line).is_err() {
-                break;
+        // Byte lines + lossy UTF-8: one non-UTF-8 line (a Latin-1 file
+        // name or file content) used to end `lines()` with an error that
+        // was taken as EOF — the child was killed and the whole search
+        // reported as failed.
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                        buf.pop();
+                    }
+                    let line = String::from_utf8_lossy(&buf).into_owned();
+                    if line_tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = line_tx.send(Err(error));
+                    break;
+                }
             }
         }
     });
@@ -282,19 +302,39 @@ fn run_streaming(
     // The child may still be running (cap reached / aborting): kill it,
     // then reap so no zombie is left behind. The reader threads finish
     // as soon as the pipes close.
-    let _ = child.kill();
-    let status = child.wait().expect("child wait");
+    // At EOF the child is about to exit on its own: let it, so its REAL
+    // status is reported (killing first raced it and turned a normal end
+    // into SIGKILL = "failed"). Otherwise (cap reached, cancelled) kill.
+    let status = finish_child(&mut child, saw_eof && !cancelled);
     let stderr = stderr_thread.join().unwrap_or_default();
     let _ = stdout_thread.join();
     if cancelled {
         return Err(SearchError::Cancelled);
     }
-    let status = if saw_eof { Some(status) } else { None };
     Ok(StreamingResult {
         status,
         stderr,
         hits,
     })
+}
+
+/// Reaps the child. `ended`: it closed stdout and should exit on its
+/// own — wait up to 2 s for its real status (then kill). Otherwise kill
+/// it right away and report no status.
+fn finish_child(child: &mut std::process::Child, ended: bool) -> Option<std::process::ExitStatus> {
+    if ended {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 #[cfg(test)]
@@ -415,6 +455,37 @@ mod tests {
         assert_eq!(gamma_hits[0].line, 1);
         assert_eq!(gamma_hits[1].line, 2);
         assert!(gamma_hits[0].text.contains("hello from python"));
+    }
+
+    #[test]
+    fn rg_survives_a_non_utf8_line() {
+        // A Latin-1 file among UTF-8 ones: one non-UTF-8 output line used
+        // to end the read with an error -> child killed -> the whole
+        // search failed (unix_wait_status 9).
+        let dir = std::env::temp_dir().join(format!("zuki-rg-latin1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("latin1.txt"), b"needle caf\xe9\n").unwrap();
+        std::fs::write(dir.join("utf8.txt"), "needle café\n").unwrap();
+        let result = search_files_by_content(&dir, "needle", 100, &idle_cancel());
+        let _ = std::fs::remove_dir_all(&dir);
+        let hits = result.expect("search must not fail on non-UTF-8 output");
+        assert_eq!(hits.len(), 2, "{hits:?}");
+    }
+
+    #[test]
+    fn fd_takes_a_dash_query_as_pattern() {
+        let dir = std::env::temp_dir().join(format!("zuki-fd-dash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("-H-notes.txt"), "").unwrap();
+        // Without `--`, fd read "-H" as its --hidden flag, searched with
+        // no pattern and listed this file too.
+        std::fs::write(dir.join("other.txt"), "").unwrap();
+        let result = search_files_by_name(&dir, "-H", false, 100, &idle_cancel());
+        let _ = std::fs::remove_dir_all(&dir);
+        let hits = result.expect("a leading dash is a pattern");
+        assert_eq!(hits.len(), 1, "{hits:?}");
     }
 
     #[test]

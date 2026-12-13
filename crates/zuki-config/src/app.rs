@@ -1,8 +1,9 @@
 //! Application settings (`config.toml` in the configuration folder).
 //!
 //! The file is optional; a missing file yields the defaults. Unknown keys
-//! are tolerated so newer configuration files keep working with older
-//! binaries.
+//! are tolerated (newer configuration files keep working with older
+//! binaries) but reported by [`AppConfig::unknown_keys`], so a typo like
+//! `[previw]` does not silently leave a setting at its default.
 
 use std::fs;
 use std::io;
@@ -58,6 +59,44 @@ impl AppConfig {
         }
     }
 
+    /// Like [`AppConfig::load`], plus the keys of the file zuki does not
+    /// know (see [`AppConfig::unknown_keys`]).
+    pub fn load_checked(paths: &ConfigPaths) -> Result<(Self, Vec<String>), AppConfigError> {
+        match fs::read_to_string(paths.config_file()) {
+            Ok(text) => Ok((Self::parse(&text)?, Self::unknown_keys(&text))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok((Self::default(), Vec::new()))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Dotted names of the keys in `text` that zuki does not use
+    /// (`previw`, `preview.ofice`). Empty for unparseable text — the
+    /// parse error is reported on its own.
+    pub fn unknown_keys(text: &str) -> Vec<String> {
+        let Ok(table) = toml::from_str::<toml::Table>(text) else {
+            return Vec::new();
+        };
+        let mut unknown = Vec::new();
+        for (key, value) in &table {
+            match key.as_str() {
+                "language" => {}
+                "preview" => {
+                    if let Some(section) = value.as_table() {
+                        for inner in section.keys() {
+                            if inner != "office" {
+                                unknown.push(format!("preview.{inner}"));
+                            }
+                        }
+                    }
+                }
+                _ => unknown.push(key.clone()),
+            }
+        }
+        unknown
+    }
+
     /// Parses the contents of a `config.toml`.
     pub fn parse(text: &str) -> Result<Self, AppConfigError> {
         Ok(toml::from_str(text)?)
@@ -110,6 +149,23 @@ mod tests {
             AppConfig::parse("[preview]\noffice = \"no\"\n").unwrap_err(),
             AppConfigError::Toml(_)
         ));
+    }
+
+    #[test]
+    fn unknown_keys_are_reported() {
+        assert!(
+            AppConfig::unknown_keys("language = \"de\"\n[preview]\noffice = false\n").is_empty()
+        );
+        assert_eq!(
+            AppConfig::unknown_keys("[previw]\noffice = false\n"),
+            ["previw"]
+        );
+        assert_eq!(
+            AppConfig::unknown_keys("languag = \"de\"\n[preview]\nofice = false\n"),
+            ["languag", "preview.ofice"]
+        );
+        // Unparseable text: the parse error is the report.
+        assert!(AppConfig::unknown_keys("language = ").is_empty());
     }
 
     #[test]
