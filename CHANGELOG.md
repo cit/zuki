@@ -4,6 +4,28 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `d` (move to trash) no longer deletes permanently when the trash is
+  unavailable (removable drive, permissions) — the entry stays and an
+  error says so.
+- `P` (paste with overwrite) in the item's own folder no longer deletes
+  the source; it makes a numbered copy (moving is a no-op).
+- Copying or moving a folder into itself or one of its subfolders is
+  refused instead of nesting endlessly.
+- Overwriting is atomic: if the new copy or move fails, the old target
+  is restored instead of being lost.
+- A dangling symlink at the target is no longer written through;
+  FIFOs, sockets and devices are refused instead of blocking the copy.
+- Compressing never deletes an existing file with the archive name; the
+  new archive gets a free name (`a-1.tar.gz`).
+- Extracting 7z and RAR archives works (it always failed).
+- Marks, filter and visual range survive a reload of the folder (e.g.
+  when a file appears); visual mode no longer carries over into another
+  folder.
+- A tab no longer gets stuck in "Loading…" after switching tabs during
+  a slow navigation.
+- Messages with `&` or `<` in a file name are shown correctly.
+
 ## [0.3.0] – 2026-12-12
 
 More previews and more mouse: office documents, page-wise PDF/office

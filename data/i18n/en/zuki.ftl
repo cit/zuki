@@ -616,6 +616,12 @@ y-err-unsafe-archive-entry = unsafe archive entry: { $entry }
 
 y-err-trash-unavailable = trash unavailable, { $error }
 
+y-err-into-itself = cannot copy or move a folder into itself: { $path }
+
+y-err-special-file = special file not copied (FIFO, socket or device): { $path }
+
+y-err-trash-failed = cannot move to trash ({ $error }) — nothing was deleted; use D to delete permanently
+
 y-about-menu = About Zuki
 y-about-license = MIT License
 y-tooltip-about = Open the about dialog

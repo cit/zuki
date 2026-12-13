@@ -34,7 +34,7 @@ use zuki_core::{
 };
 use zuki_fs::archive::{compress, extract};
 use zuki_fs::{
-    FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry,
+    FsEntry, ListingOptions, copy_tree, create_entry, format_size, move_entry, move_to_trash,
     read_directory_incremental, remove_entry, rename_entry, trash,
 };
 use zuki_preview::{PdfPage, Preview, PreviewLimits, preview_path_with};
@@ -3355,8 +3355,14 @@ impl Controller {
             // no-op skip in `apply_directory_batch` makes the common
             // "nothing changed" case free.
             Effect::RefreshActiveTab => {
-                self.pending_reload_in_place = true;
-                self.load_directory(self.state.cwd.clone());
+                // A navigation still pending in this tab (its result was
+                // dropped by the generation guard while another tab was
+                // active) is resumed as a navigation; otherwise the cwd
+                // is re-read in place. Re-reading the old cwd instead
+                // left the tab stuck in "Loading…".
+                let target = self.state.reload_target();
+                self.pending_reload_in_place = self.state.pending.is_none();
+                self.load_directory(target);
             }
             // Zoxide prompt need: the UI shows the dialog with a live query.
             Effect::ZoxidePrompt => self.open_zoxide_prompt(),
@@ -4234,7 +4240,9 @@ impl Controller {
                     let result = if permanently {
                         remove_entry(path).map_err(|error| error.to_string())
                     } else {
-                        trash_entry(path)
+                        // Never a silent permanent delete: a refused
+                        // trash leaves the entry in place (error toast).
+                        move_to_trash(path).map_err(|error| error.to_string())
                     };
                     match result {
                         Ok(()) => removed += 1,
@@ -7011,8 +7019,12 @@ impl Controller {
         } else {
             text.to_string()
         };
+        // No Pango markup: titles carry raw file names and OS errors —
+        // `Tom & Jerry.mp4` or a `<` would break the markup parse and
+        // leave an empty toast (libadwaita parses titles by default).
         let toast = adw::Toast::builder()
             .title(title)
+            .use_markup(false)
             .timeout(if error { 6 } else { 3 })
             .priority(if error {
                 adw::ToastPriority::High
@@ -7458,22 +7470,6 @@ fn op_result_message(verb: &str, done: usize, total: usize, errors: &[String]) -
         ));
     }
     (message, true)
-}
-
-/// Moves the path to the trash (Gio/GVFS trash). Falls back to
-/// permanent removal if the trash is not available
-/// (e.g. a removable drive under Linux without trash support).
-fn trash_entry(path: &std::path::Path) -> Result<(), String> {
-    let file = gio::File::for_path(path);
-    if file.trash(None::<&gio::Cancellable>).is_ok() {
-        return Ok(());
-    }
-    remove_entry(path).map_err(|error| {
-        t(
-            "y-err-trash-unavailable",
-            &[("error", Value::str(error.to_string()))],
-        )
-    })
 }
 
 fn mods_to_gdk(mods: Modifiers) -> gdk::ModifierType {

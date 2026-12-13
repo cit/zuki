@@ -70,10 +70,11 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
         ));
     }
 
-    // Replace an existing target archive (no mixed archives).
-    if archive.exists() {
-        fs::remove_file(archive)?;
-    }
+    // Never touch an existing file: an occupied name gets a numbered
+    // one (`a-1.tar.gz`). Before, the old file was deleted first — even
+    // when the request then failed its own checks.
+    let target = free_archive_path(archive, &name);
+    let target_arg = target.to_string_lossy().into_owned();
 
     match kind {
         // Pure file compression: only for ONE file.
@@ -92,15 +93,34 @@ pub fn compress(sources: &[PathBuf], dst: &Path, archive: &Path) -> Result<PathB
                 )));
             }
             let (program, args) = compress_single_file_command(kind, &basenames[0], &name)?;
-            run_with_stdout(&program, &args, Some(dst), archive)?;
+            run_with_stdout(&program, &args, Some(dst), &target)?;
         }
-        // Collection formats: zip / tar / 7z.
+        // Collection formats: zip / tar / 7z. The output is the full
+        // target path (the sources are relative to `dst`), so an archive
+        // name with a folder part lands where the message says.
         _ => {
-            let (program, args) = compress_many_command(&basenames, &name, kind)?;
+            let (program, args) = compress_many_command(&basenames, &target_arg, kind)?;
             run_tool(&program, &args, dst)?;
         }
     }
-    Ok(archive.to_path_buf())
+    Ok(target)
+}
+
+/// `archive` if nothing is there, else the first free `base-N.ext`
+/// where `.ext` is the WHOLE archive extension (`a.tar.gz` →
+/// `a-1.tar.gz`, not `a.tar-1.gz`, which would be a different format).
+fn free_archive_path(archive: &Path, name: &str) -> PathBuf {
+    let occupied = |p: &Path| fs::symlink_metadata(p).is_ok();
+    if !occupied(archive) {
+        return archive.to_path_buf();
+    }
+    let base = trim_archive_ext(name);
+    let ext = &name[base.len()..];
+    let parent = archive.parent().unwrap_or_else(|| Path::new("."));
+    (1u32..)
+        .map(|i| parent.join(format!("{base}-{i}{ext}")))
+        .find(|candidate| !occupied(candidate))
+        .expect("an unbounded counter always finds a free name")
 }
 
 /// Extracts `src` (an archive in `dst`) into `dst` according to yazi-`tidy` rules.
@@ -329,7 +349,12 @@ fn list_entry_names(src: &Path, kind: ArchiveKind) -> Result<Vec<String>, OpErro
         // tar auto-detects the gzip/xz/bz2/zstd wrapper
         _ => ("tar", vec!["-tf".to_string(), s]),
     };
-    let output = Command::new(program).args(&args).output()?;
+    // stdin closed: an encrypted archive must fail, not wait for a
+    // password on the terminal zuki was started from.
+    let output = Command::new(program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(OpError::ToolFailed {
@@ -444,7 +469,7 @@ pub(crate) fn primary_extract_command(src: &Path, into: &Path) -> (String, Vec<S
         ArchiveKind::Zip => ("unzip".into(), vec!["-q".into(), s, "-d".into(), i]),
         ArchiveKind::SevenZip | ArchiveKind::Rar => (
             "7z".into(),
-            vec!["x".into(), "-y".into(), "-o".into(), i, s],
+            vec!["x".into(), "-y".into(), format!("-o{i}"), "--".into(), s],
         ),
         _ => (
             "tar".into(),
@@ -456,9 +481,12 @@ pub(crate) fn primary_extract_command(src: &Path, into: &Path) -> (String, Vec<S
 fn sevenzip_extract_command(src: &Path, into: &Path) -> (String, Vec<String>) {
     let s = src.to_string_lossy().into_owned();
     let i = into.to_string_lossy().into_owned();
+    // `-o` takes the directory glued on (`-o<dir>`); as a separate
+    // argument 7z fails with "Too short switch". `--` ends the
+    // switches, so an archive path can never be read as one.
     (
         "7z".into(),
-        vec!["x".into(), "-y".into(), "-o".into(), i, s],
+        vec!["x".into(), "-y".into(), format!("-o{i}"), "--".into(), s],
     )
 }
 
@@ -478,24 +506,45 @@ fn run_tool(program: &str, args: &[String], cwd: &Path) -> Result<(), OpError> {
     run_tool_prog(program, args, Some(cwd))
 }
 
+/// Runs an archive tool with stdin closed (a password prompt must fail,
+/// not hang), stdout discarded, stderr collected on a side thread (no
+/// pipe stall) and the same 10-minute backstop as `run_with_stdout`.
 fn run_tool_prog(program: &str, args: &[String], cwd: Option<&Path>) -> Result<(), OpError> {
-    let output = Command::new(program)
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = Command::new(program)
         .args(args)
         .current_dir(cwd.unwrap_or_else(|| Path::new(".")))
-        .output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        return Err(OpError::ToolFailed {
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stderr_pipe = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    });
+    let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(600))?;
+    let stderr = reader.join().unwrap_or_default();
+    let stderr = stderr.trim();
+    match status {
+        Some(status) if status.success() => Ok(()),
+        Some(status) => Err(OpError::ToolFailed {
             program: program.to_string(),
             detail: if stderr.is_empty() {
-                output.status.to_string()
+                status.to_string()
             } else {
                 stderr.to_string()
             },
-        });
+        }),
+        None => Err(OpError::ToolFailed {
+            program: program.to_string(),
+            detail: "timed out".to_string(),
+        }),
     }
-    Ok(())
 }
 
 /// Runs `program args` and writes the stdout to `out`. A backstop
@@ -511,6 +560,7 @@ fn run_with_stdout(
     let mut child = Command::new(program)
         .args(args)
         .current_dir(cwd.unwrap_or_else(|| Path::new(".")))
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(file))
         .spawn()?;
     let success = wait_with_timeout(&mut child, std::time::Duration::from_secs(600))?
@@ -677,6 +727,12 @@ mod tests {
         let (p, a) = primary_extract_command(Path::new("/d/a.rar"), tmp);
         assert_eq!(p, "7z");
         assert!(a.contains(&"-y".to_string()));
+        // 7z wants the output dir glued to the switch (`-o<dir>`); a
+        // separate `-o` failed every 7z/RAR extraction ("Too short
+        // switch"). `--` ends the switches before the archive path.
+        assert_eq!(a, ["x", "-y", "-o/tmp/x", "--", "/d/a.rar"]);
+        let (_, a) = sevenzip_extract_command(Path::new("/d/a.zip"), tmp);
+        assert_eq!(a, ["x", "-y", "-o/tmp/x", "--", "/d/a.zip"]);
     }
 
     #[test]
@@ -916,6 +972,86 @@ Date/Time = 2026.01.01 00:00:00
         assert!(target.join("x.txt").exists());
         assert!(target.join("y.txt").exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn tool(name: &str) -> bool {
+        Command::new(name)
+            .arg("--help")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+    }
+
+    #[test]
+    fn end_to_end_7z_extract() {
+        // Every 7z/RAR extraction used to fail (`-o` as its own arg).
+        if !tool("7z") {
+            eprintln!("7z missing — skipping 7z extraction test");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("zuki-fs-7z-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/a.txt"), "alpha").unwrap();
+        fs::write(dir.join("src/b.txt"), "beta").unwrap();
+        let sources = vec![dir.join("src/a.txt"), dir.join("src/b.txt")];
+        compress(&sources, &dir.join("src"), &dir.join("pack.7z")).unwrap();
+        assert!(dir.join("pack.7z").exists());
+        let target = extract(&dir.join("pack.7z"), &dir).unwrap();
+        assert!(target.is_dir(), "expected dir, got {target:?}");
+        assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "alpha");
+        assert_eq!(fs::read_to_string(target.join("b.txt")).unwrap(), "beta");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_never_deletes_an_existing_file() {
+        // The old code removed an existing file with the archive name
+        // first — also when the request then failed its own checks.
+        if !tool("zip") || !tool("gzip") {
+            eprintln!("zip/gzip missing — skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("zuki-fs-keep-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), "alpha").unwrap();
+        fs::write(dir.join("b.txt"), "beta").unwrap();
+        fs::write(dir.join("out.zip"), "precious").unwrap();
+        let made = compress(&[dir.join("a.txt")], &dir, &dir.join("out.zip")).unwrap();
+        assert_eq!(made, dir.join("out-1.zip"));
+        assert_eq!(fs::read_to_string(dir.join("out.zip")).unwrap(), "precious");
+        // A request that fails its checks (two files into .gz) leaves
+        // the existing file alone.
+        fs::write(dir.join("x.gz"), "precious too").unwrap();
+        let sources = vec![dir.join("a.txt"), dir.join("b.txt")];
+        assert!(compress(&sources, &dir, &dir.join("x.gz")).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.join("x.gz")).unwrap(),
+            "precious too"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn free_archive_name_keeps_the_whole_extension() {
+        let dir = std::env::temp_dir().join(format!("zuki-fs-free-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let wanted = dir.join("a.tar.gz");
+        assert_eq!(free_archive_path(&wanted, "a.tar.gz"), wanted);
+        fs::write(&wanted, "").unwrap();
+        assert_eq!(
+            free_archive_path(&wanted, "a.tar.gz"),
+            dir.join("a-1.tar.gz")
+        );
+        fs::write(dir.join("a-1.tar.gz"), "").unwrap();
+        assert_eq!(
+            free_archive_path(&wanted, "a.tar.gz"),
+            dir.join("a-2.tar.gz")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

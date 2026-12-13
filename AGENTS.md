@@ -175,6 +175,34 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   (same actions as `H`/`L`). Plain `<Left>`/`<Right>` keep their
   leave/enter meaning — the Alt modifier is what distinguishes a swipe
   from a key. Without the binding a swipe shows "No binding for A-Left".
+- **File operation safety (since fix/data-safety, code review 2026-12-13):**
+  `zuki_fs::copy_tree`/`move_entry`/`rename_entry` share these rules —
+  keep them when touching the ops: target = source → copy makes a
+  numbered copy, move/rename are no-ops (before: the "old target" = the
+  source was deleted first); a directory into itself or a subfolder →
+  `OpError::IntoItself`; overwriting goes through `replace_atomically`
+  (old target renamed aside to `.<name>.zuki-replaced-<pid>-<n>`,
+  removed after success, restored on failure); collision checks use
+  `exists_nofollow` (a dangling symlink counts as occupied — `fs::copy`
+  would write through it); FIFOs/sockets/devices → `OpError::SpecialFile`
+  (opening a FIFO blocks forever); directory copies take the source
+  listing before the first write. Trash = `zuki_fs::move_to_trash` with
+  **no** permanent-delete fallback (`y-err-trash-failed`). Compress never
+  deletes: an occupied archive name gets `base-N<full ext>`
+  (`a-1.tar.gz`, `free_archive_path`) and the tools get the full output
+  path. Archive tools run with stdin closed (an encrypted archive must
+  fail, not wait for a password) and a 10-minute backstop; 7z takes
+  `-o<dir>` glued (separate `-o` failed every 7z/RAR extraction) and
+  `--` before the archive. Toasts are `use_markup(false)` (titles carry
+  raw file names; libadwaita parses markup by default) — task-manager
+  labels DO render markup, keep `markup_escape_text` there.
+  **Reload semantics (core):** `DirectoryLoaded` for the current cwd
+  without a pending navigation is a reload and keeps the filter, the
+  marks (remapped by path) and the visual anchor (by path, else clamped);
+  a navigation clears all three. `reload_target()` = pending navigation
+  target or cwd — `reload_effect()` and the UI's `RefreshActiveTab` use
+  it (reloading the old cwd during a pending navigation left a tab stuck
+  in "Loading…").
 - **Rename (`r`):** the reducer validates the new name — empty, `/`
   separators and the literal names `.`/`..` are rejected
   (`y-invalid-name`): `.`/`..` resolve OUTSIDE the entry's parent
@@ -953,4 +981,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 398).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 415).

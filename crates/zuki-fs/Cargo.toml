@@ -7,4 +7,5 @@ license.workspace = true
 description = "Directory listing and filesystem helpers"
 
 [dependencies]
+gio.workspace = true
 zuki-core.workspace = true

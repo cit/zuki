@@ -615,6 +615,12 @@ y-err-unsafe-archive-entry = ungesicherer Archiv-Eintrag: { $entry }
 
 y-err-trash-unavailable = Papierkorb nicht verfügbar, { $error }
 
+y-err-into-itself = ein Ordner kann nicht in sich selbst kopiert oder verschoben werden: { $path }
+
+y-err-special-file = Spezialdatei nicht kopiert (FIFO, Socket oder Gerät): { $path }
+
+y-err-trash-failed = Papierkorb nicht möglich ({ $error }) — nichts wurde gelöscht; mit D endgültig löschen
+
 y-about-menu = Über Zuki
 y-about-license = MIT-Lizenz
 y-tooltip-about = Über-Dialog öffnen
