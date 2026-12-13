@@ -4,6 +4,17 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Corrupt or undecodable video/audio files no longer block the preview
+  for 5 seconds.
+- Videos with a width that is not a multiple of 4 (e.g. 854 px) are no
+  longer shown sheared.
+- Binary files are only sniffed for the hex view instead of being read
+  up to 16 MiB; mp4/mov/m4a are no longer first tried as images.
+- The PDF preview no longer leaves empty temp folders in /tmp when
+  `pdftoppm` is missing; PDFs with very large metadata keep their page
+  count.
+
 ### Added
 - Mouse side buttons go back/forward in the history; a middle click on
   a folder opens it in a new tab.

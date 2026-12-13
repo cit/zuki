@@ -44,6 +44,17 @@ unsafe extern "C" {
 // EOF = 1 ("found end of archive"), anything negative is a failure.
 const ARCHIVE_OK: c_int = 0;
 const ARCHIVE_EOF: c_int = 1;
+/// "Partial success: the operation succeeded, but a non-critical error
+/// was encountered" (archive.h) — e.g. a name that cannot be converted
+/// to the locale. NOT a failure; it used to be treated as one.
+const ARCHIVE_WARN: c_int = -20;
+/// "Retry might succeed" (archive.h).
+const ARCHIVE_RETRY: c_int = -10;
+
+/// libarchive status: success, possibly with a warning.
+fn succeeded(status: c_int) -> bool {
+    status == ARCHIVE_OK || status == ARCHIVE_WARN
+}
 // A sane read block size; 0 disables libarchive's size detection and
 // breaks format probing (observed: the 7z reader runs first and swallows
 // the stream).
@@ -92,11 +103,15 @@ impl ArchiveReader {
         // calls only register readers/filters and take no ownership.
         let ok = unsafe {
             (if all_formats {
-                archive_read_support_format_all(handle) == ARCHIVE_OK
+                succeeded(archive_read_support_format_all(handle))
             } else {
-                archive_read_support_format_raw(handle) == ARCHIVE_OK
-            }) && archive_read_support_filter_all(handle) == ARCHIVE_OK
-                && archive_read_open_fd(handle, file.as_raw_fd(), READ_BLOCK_SIZE) == ARCHIVE_OK
+                succeeded(archive_read_support_format_raw(handle))
+            }) && succeeded(archive_read_support_filter_all(handle))
+                && succeeded(archive_read_open_fd(
+                    handle,
+                    file.as_raw_fd(),
+                    READ_BLOCK_SIZE,
+                ))
         };
         if !ok {
             unsafe { archive_read_free(handle) };
@@ -116,9 +131,16 @@ impl ArchiveReader {
         let mut raw: *mut c_void = std::ptr::null_mut();
         // SAFETY: `handle` is a live archive; `raw` is a writable slot that
         // libarchive fills with an entry valid until the next call.
-        let status = unsafe { archive_read_next_header(self.handle, &mut raw) };
+        let mut status = unsafe { archive_read_next_header(self.handle, &mut raw) };
+        for _ in 0..3 {
+            if status != ARCHIVE_RETRY {
+                break;
+            }
+            // SAFETY: as above.
+            status = unsafe { archive_read_next_header(self.handle, &mut raw) };
+        }
         match status {
-            ARCHIVE_OK => {
+            ARCHIVE_OK | ARCHIVE_WARN => {
                 if raw.is_null() {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "null entry"));
                 }
@@ -195,11 +217,21 @@ pub(crate) fn read_single_compressed(path: &Path, limit: usize) -> Option<Compre
     let mut data: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut block = [0u8; 65536];
+    let mut warnings = 0u32;
     loop {
         // SAFETY: `handle` is live, `block` is a writable buffer of
         // exactly `block.len()` bytes, offset 0.
         let read =
             unsafe { archive_read_data(reader.handle, block.as_mut_ptr().cast(), block.len(), 0) };
+        if read == ARCHIVE_WARN as isize || read == ARCHIVE_RETRY as isize {
+            // Not fatal (see the constants); try the next block, but
+            // never loop forever on a stream that keeps warning.
+            warnings += 1;
+            if warnings > 8 {
+                return None;
+            }
+            continue;
+        }
         if read < 0 {
             return None;
         }

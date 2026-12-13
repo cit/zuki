@@ -244,12 +244,14 @@ fn probe_waveform(path: &Path) -> Option<ProbeResult> {
         return None;
     };
     let result = rx.recv_timeout(PROBE_TIMEOUT).ok();
-    // Join: the worker is bounded by its internal budget (PROBE_BUDGET
-    // + two ~0.5 s state waits < PROBE_TIMEOUT), so the join returns
-    // promptly — in the normal case the worker already finished. This
-    // reaps the thread (its GStreamer resources) before the preview
-    // lane moves on, instead of leaking a zombie until process exit.
-    let _ = handle.join();
+    // Join only when the worker answered: then it is done (or about to
+    // return) and the join reaps it and its GStreamer resources. If it
+    // did NOT answer within PROBE_TIMEOUT it is stuck (e.g. a plugin
+    // deadlock in a state change) — joining would block the preview
+    // lane forever, so it is detached instead.
+    if result.is_some() {
+        let _ = handle.join();
+    }
     result
 }
 
@@ -388,14 +390,21 @@ fn run_probe_inner(ctx: &glib::MainContext, uri: &str) -> ProbeResult {
 
     // 3) Bus: error (undecodable file, missing plugin) and EOS quit the
     //    loop as soon as they arrive.
+    //    A bus WATCH on the thread-default context (this worker's
+    //    `ctx`): `connect_message` alone never fired — it needs
+    //    `add_signal_watch()`, which was missing, so every corrupt or
+    //    undecodable file waited out the whole probe budget (5 s).
+    //    The guard removes the watch when the probe returns.
     let bus_loop = loop_.clone();
-    if let Some(bus) = playbin.bus() {
-        bus.connect_message(None, move |_, message| {
+    let _bus_watch = playbin.bus().and_then(|bus| {
+        bus.add_watch_local(move |_, message| {
             if matches!(message.type_(), MessageType::Error | MessageType::Eos) {
                 bus_loop.quit();
             }
-        });
-    }
+            glib::ControlFlow::Continue
+        })
+        .ok()
+    });
 
     // 4) Start, then read the duration — it feeds the subtitle, and a
     //    track shorter than the 5 s window is folded back to its real
@@ -733,9 +742,17 @@ mod tests {
         std::fs::write(&path, b"this is not an mp3 stream at all").unwrap();
         let metadata = std::fs::metadata(&path).unwrap();
         let limits = PreviewLimits::default();
+        let started = std::time::Instant::now();
         assert!(
             audio_preview(&path, "corrupt.mp3", &metadata, &limits, false).is_none(),
             "a corrupt .mp3 must fall back to the binary preview"
+        );
+        // The bus error must end the probe at once. Without a working
+        // bus watch every corrupt file waited out the 5 s budget.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "corrupt file took {:?}",
+            started.elapsed()
         );
         let _ = std::fs::remove_file(&path);
     }
