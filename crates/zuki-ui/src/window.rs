@@ -3521,7 +3521,11 @@ impl Controller {
     /// background menu. `point` = pointer position in list-view
     /// coordinates; `None` anchors the menu at the cursor row.
     fn open_context_menu(&mut self, pos: Option<usize>, point: Option<(f64, f64)>) {
-        if let Some(old) = self.context_menu.take() {
+        // A previous menu not shown yet (deferred popup) is left to its
+        // idle, which sees that it was replaced and unparents it.
+        if let Some(old) = self.context_menu.take()
+            && old.popover.is_visible()
+        {
             old.popover.popdown();
         }
         let marks_before = (self.state.selected.len(), self.state.visual_anchor);
@@ -3600,7 +3604,28 @@ impl Controller {
             target,
             sections,
         });
-        popover.popup();
+        // Pop up one main-loop turn later. GtkMenuSectionBox shows the
+        // separators between sections from an idle callback (priority
+        // DEFAULT) after the model is bound; popping up right away
+        // measured the menu WITHOUT them, and GTK never grows an open
+        // popup — the menu came out ~13 px per separator too short and
+        // had to be scrolled. A default-idle source runs after that sync.
+        // If another menu replaced this one meanwhile, it is dropped.
+        let myself = self.myself_weak();
+        glib::idle_add_local_once(move || {
+            let current = myself.upgrade().is_some_and(|lock| {
+                lock.try_borrow().is_ok_and(|this| {
+                    this.context_menu
+                        .as_ref()
+                        .is_some_and(|handle| handle.popover == popover)
+                })
+            });
+            if current {
+                popover.popup();
+            } else {
+                popover.unparent();
+            }
+        });
     }
 
     /// Asks GIO for the free space of the cwd's file system — async, so a

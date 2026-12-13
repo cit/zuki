@@ -9,6 +9,10 @@ All notable changes to zuki are documented in this file.
   a folder opens it in a new tab.
 - The context menu shows the key for each item, taken from your keymap
   (user remaps included).
+
+### Fixed
+- The context menu opens at its full height; before, it came out a bit
+  too short (more so with more sections) and had to be scrolled.
 - The status bar shows the size of the marked files and the free space
   of the current file system.
 

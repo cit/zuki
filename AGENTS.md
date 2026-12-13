@@ -628,12 +628,17 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   n-th item on a digit 1–9 through the real `win.ctx-run` (smoke-only).
   **Must run with `GDK_BACKEND=x11`:** on Wayland the compositor
   dismisses a popup that was not triggered by a real input event, so a
-  smoke-injected `<S-F10>` closes again within ~0.7 s. Under
-  Xvfb/X11 without a window manager GTK caps the popover at 302 px and
-  makes the rest scrollable (also observed with a taller screen and a
-  different parent widget) — an artifact of that environment: on the
-  real desktop (SwayFX/Wayland, user-verified 2026-12-12) the menu is
-  shown at full height.
+  smoke-injected `<S-F10>` closes again within ~0.7 s. **Deferred
+  popup (since feat/ui-polish):** `popover.popup()` runs from a
+  default-idle source, not right away. GtkMenuSectionBox shows the
+  separators between sections from its own idle (priority DEFAULT,
+  `gtkmenusectionbox.c`) after the model is bound; popping up at once
+  measured the menu without them, and GTK never grows an open popup
+  (`gtkpopover.c` presents at the natural size and only expects the
+  compositor to shrink it) — every menu came out ~13 px per separator
+  too short and scrolled (the "302 px cap" once blamed on Xvfb was
+  exactly this, and the user saw it on SwayFX too). The idle checks
+  that the popover is still `context_menu`'s (else it unparents it).
 - **Mouse multi-selection (since feat/mouse-multiselect):** Ctrl+click
   toggles a row's mark, Shift+click marks cursor..=row; both move the
   cursor there. Pure part: `zuki_core::mouse::apply_click` (commits an
