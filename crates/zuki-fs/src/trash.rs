@@ -169,16 +169,25 @@ fn is_inside(root: &Path, path: &Path) -> bool {
 /// Restore target for the trashed entry `name`: the original parent
 /// directory (from `info/<name>.trashinfo` in `root`) when it still
 /// exists and is not the trash itself or one of its subdirectories,
-/// otherwise `fallback`. Same-kind name collisions take a `-1`, `-2`, …
-/// suffix (extension kept, like extraction).
+/// otherwise `fallback`. The restored NAME is the original one from the
+/// `.trashinfo` too — the trash renames on collision (`a.txt.2`), and
+/// that internal name used to come back with the file. Same-kind name
+/// collisions take a `-1`, `-2`, … suffix (extension kept, like
+/// extraction).
 pub fn resolve_target_in(root: &Path, name: &str, is_dir: bool, fallback: &Path) -> PathBuf {
-    let base = original_in(root, name)
+    let original = original_in(root, name);
+    let restored_name = original
+        .as_ref()
+        .and_then(|original| original.file_name())
+        .map(|file| file.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_string());
+    let base = original
         .and_then(|original| original.parent().map(Path::to_path_buf))
         .filter(|parent| {
             parent.is_dir() && !is_inside(root, parent) && !is_files_dir_in(parent, root)
         })
         .unwrap_or_else(|| fallback.to_path_buf());
-    unique_path_with_kind(&base.join(name), is_dir)
+    unique_path_with_kind(&base.join(restored_name), is_dir)
 }
 
 /// Restore target for the trashed entry `name` (active trash; fallback
@@ -414,6 +423,29 @@ mod tests {
         assert_eq!(
             resolve_target_in(&root, "a.txt", true, &root),
             target_dir.join("a.txt")
+        );
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn restore_uses_the_original_name_not_the_trash_name() {
+        // GIO stores a second trashed `a.txt` as `a.txt.2`; the restore
+        // must bring back `a.txt`, not `a.txt.2`.
+        let (root, target_dir) = workspace("origname");
+        fs::write(
+            root.join("info").join("a.txt.2.trashinfo"),
+            format!("Path={}\n", target_dir.join("a.txt").display()),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_target_in(&root, "a.txt.2", false, &root),
+            target_dir.join("a.txt")
+        );
+        // Without a readable .trashinfo the trash name is all we have.
+        let fallback = root.parent().unwrap();
+        assert_eq!(
+            resolve_target_in(&root, "b.txt.3", false, fallback),
+            fallback.join("b.txt.3")
         );
         let _ = fs::remove_dir_all(root.parent().unwrap());
     }

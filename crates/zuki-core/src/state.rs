@@ -334,11 +334,26 @@ impl AppState {
     pub fn set_filter(&mut self, query: Option<String>) {
         // Next selection candidate: what is currently under the cursor.
         let current_path = self.current().map(|entry| entry.path.clone());
+        let current_entry_index = self.entry_index(self.cursor);
+        // The visual anchor is a visible POSITION: follow its entry, or
+        // leave visual mode if that entry is filtered out (a clamped
+        // position would silently cover other files).
+        let anchor_path = self
+            .visual_anchor
+            .and_then(|anchor| self.visible_entry(anchor))
+            .map(|entry| entry.path.clone());
         self.filter_query = match query {
             Some(q) if q.is_empty() => None,
             other => other,
         };
         self.recompute_visible();
+        if self.visual_anchor.is_some() {
+            self.visual_anchor = anchor_path.and_then(|path| {
+                self.visible_indices
+                    .iter()
+                    .position(|&i| self.entries[i].path == path)
+            });
+        }
         if let Some(path) = current_path {
             // Reset the cursor to the same entry, if visible.
             if let Some(name) = path
@@ -353,8 +368,13 @@ impl AppState {
                 return;
             }
         }
-        // Fallback: clamp to the visible length.
-        self.cursor = self.cursor.min(self.visible_len().saturating_sub(1));
+        // The cursor entry is filtered out: stay where it was in the
+        // list — the nearest visible entry BEFORE it (else the first).
+        // A plain clamp of the position landed on an unrelated file.
+        self.cursor = current_entry_index
+            .and_then(|old| self.visible_indices.iter().rposition(|&i| i < old))
+            .unwrap_or(0)
+            .min(self.visible_len().saturating_sub(1));
     }
 
     /// Rebuilds `visible_indices` from `entries` + `filter_query`.
@@ -1013,13 +1033,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.status = Status::Info(t0("y-selection-cleared"));
                 return vec![Effect::RefreshList];
             }
-            if state.filter_query.take().is_some() {
-                state.recompute_visible();
-                // Keep the cursor on the current entry if still visible;
-                // otherwise clamp to the visible length.
-                if state.cursor >= state.visible_len() {
-                    state.cursor = state.visible_len().saturating_sub(1);
-                }
+            if state.filter_query.is_some() {
+                // `set_filter` keeps the cursor on the same ENTRY (by
+                // name). Only clamping the position moved it onto
+                // another file: filtered position 0 = "banana", unfiltered
+                // position 0 = "apple" — the next action hit the wrong one.
+                state.set_filter(None);
                 state.status = Status::Info(t(
                     "y-entries",
                     &[("n", Value::num(state.entries.len() as i64))],
@@ -2658,6 +2677,80 @@ mod tests {
         loaded(&mut state, "/work/docs", vec![entry("a.md", false)]);
         assert!(!state.loading);
         assert_eq!(state.entries.len(), 1);
+    }
+
+    #[test]
+    fn esc_clearing_a_filter_keeps_the_cursor_entry() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("apple", false),
+                entry("banana", false),
+                entry("cherry", false),
+            ],
+        );
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("an".into()),
+            },
+        );
+        assert_eq!(state.current().unwrap().name, "banana");
+        reduce(&mut state, Action::ExitVisual);
+        assert!(state.filter_query.is_none());
+        assert_eq!(state.current().unwrap().name, "banana");
+    }
+
+    #[test]
+    fn filter_change_follows_or_drops_the_visual_anchor() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![
+                entry("xa", false),
+                entry("b", false),
+                entry("c", false),
+                entry("ya", false),
+            ],
+        );
+        // Anchor on xa, cursor on b; filter "a" hides b: the range must
+        // not silently become xa..ya.
+        reduce(&mut state, Action::VisualToggle);
+        state.select(1);
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("a".into()),
+            },
+        );
+        let range: Vec<_> = state.selection().collect();
+        let names: Vec<_> = range
+            .iter()
+            .filter_map(|&p| state.visible_entry(p))
+            .map(|e| e.name.clone())
+            .collect();
+        assert!(
+            !names.contains(&"ya".to_string()),
+            "range grew to {names:?}"
+        );
+        // Anchor entry filtered out entirely: visual mode ends.
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("b", false), entry("xa", false)],
+        );
+        reduce(&mut state, Action::VisualToggle);
+        reduce(
+            &mut state,
+            Action::Filter {
+                query: Some("a".into()),
+            },
+        );
+        assert!(!state.visual_active());
     }
 
     #[test]

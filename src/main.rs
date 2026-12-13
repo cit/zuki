@@ -32,22 +32,37 @@ fn main() -> glib::ExitCode {
         }
     };
 
-    let keymap = load_keymap();
-    let config = load_config();
+    let mut startup_problems = Vec::new();
+    let keymap = load_keymap(&mut startup_problems);
+    let (config, config_problem) = load_config();
     init_locale(&config);
+    // Translated only now (the locale comes from the config itself).
+    match config_problem {
+        ConfigProblem::None => {}
+        ConfigProblem::Unreadable(error) => startup_problems.push(zuki_core::i18n::t(
+            "y-config-unreadable",
+            &[("error", zuki_core::i18n::Value::str(error))],
+        )),
+        ConfigProblem::UnknownKeys(keys) => {
+            for key in keys {
+                startup_problems.push(zuki_core::i18n::t(
+                    "y-config-unknown-key",
+                    &[("key", zuki_core::i18n::Value::str(key))],
+                ));
+            }
+        }
+    }
     let office_preview = config.preview.office;
 
+    // Every `zuki` call is its own instance. As a unique GApplication a
+    // second call only forwarded "activate" to the running process,
+    // which opened a window at ITS OWN start path — `zuki /other/dir`
+    // showed the wrong folder. (Smoke runs needed this anyway, so they
+    // never cling to a running user instance.) The id is the project's
+    // (the former `io.github.yazi_gtk.Yzg` predated the rename).
     let app = adw::Application::builder()
-        .application_id("io.github.yazi_gtk.Yzg")
-        .flags(if options.smoke_ms.is_some() {
-            // Smoke tests run in Xvfb and should not cling to a possibly
-            // running user instance (single instance would
-            // otherwise only route the window there and our run would
-            // end immediately without output).
-            gio::ApplicationFlags::NON_UNIQUE
-        } else {
-            gio::ApplicationFlags::empty()
-        })
+        .application_id("io.github.cit.Zuki")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
 
     let keymap = Rc::new(keymap);
@@ -74,6 +89,7 @@ fn main() -> glib::ExitCode {
                 smoke_keys: options.smoke_keys.clone(),
                 smoke_ms: options.smoke_ms,
                 office_preview,
+                startup_problems: startup_problems.clone(),
             },
         );
         window.present();
@@ -83,17 +99,22 @@ fn main() -> glib::ExitCode {
     app.run_with_args(&gtk_args(&argv))
 }
 
-fn load_keymap() -> KeymapConfig {
+/// Loads the keymap. Diagnostics go to stderr AND into `problems`, which
+/// the window shows as a message at startup — a desktop launch never
+/// shows stderr.
+fn load_keymap(problems: &mut Vec<String>) -> KeymapConfig {
     let paths = ConfigPaths::discover();
     match KeymapConfig::load(&paths, TargetOs::current()) {
         Ok(config) => {
             for diagnostic in &config.diagnostics {
                 eprintln!("zuki: {diagnostic}");
+                problems.push(diagnostic.to_string());
             }
             config
         }
         Err(error) => {
             eprintln!("zuki: cannot load keymap: {error}; using built-in default");
+            problems.push(format!("keymap: {error}"));
             let keymap =
                 Keymap::load_default(TargetOs::current()).expect("built-in keymap must parse");
             KeymapConfig {
@@ -105,12 +126,31 @@ fn load_keymap() -> KeymapConfig {
     }
 }
 
+/// What went wrong with `config.toml` (reported after the locale is set).
+enum ConfigProblem {
+    None,
+    Unreadable(String),
+    UnknownKeys(Vec<String>),
+}
+
 /// Loads `config.toml` once; a broken file falls back to the defaults.
-fn load_config() -> AppConfig {
-    AppConfig::load(&ConfigPaths::discover()).unwrap_or_else(|error| {
-        eprintln!("zuki: cannot load config.toml: {error}; using defaults");
-        AppConfig::default()
-    })
+fn load_config() -> (AppConfig, ConfigProblem) {
+    match AppConfig::load_checked(&ConfigPaths::discover()) {
+        Ok((config, unknown)) if unknown.is_empty() => (config, ConfigProblem::None),
+        Ok((config, unknown)) => {
+            for key in &unknown {
+                eprintln!("zuki: config.toml: unknown key `{key}` (ignored)");
+            }
+            (config, ConfigProblem::UnknownKeys(unknown))
+        }
+        Err(error) => {
+            eprintln!("zuki: cannot load config.toml: {error}; using defaults");
+            (
+                AppConfig::default(),
+                ConfigProblem::Unreadable(error.to_string()),
+            )
+        }
+    }
 }
 
 /// Selects the UI language before any translated string is produced

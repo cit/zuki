@@ -217,6 +217,8 @@ struct Controller {
     /// In-place preview refreshes so far (smoke report
     /// `preview_refreshes=`).
     preview_refreshes: u64,
+    /// Number of startup config/keymap problems (smoke `config_problems=`).
+    config_problems: usize,
     /// Preview caps and switches (`config.toml` `[preview]`), handed to
     /// every preview job.
     preview_limits: PreviewLimits,
@@ -1084,6 +1086,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         preview_waiting: false,
         preview_keep_line: None,
         preview_refreshes: 0,
+        config_problems: 0,
         toast_overlay,
         pending_keys: Vec::new(),
         pending_at: None,
@@ -1670,6 +1673,19 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         controller.refresh_list();
         controller.sync_ui();
         controller.start_initial_load();
+        // Config/keymap problems: a desktop launch never shows stderr,
+        // so a typo would silently leave a setting at its default.
+        controller.config_problems = options.startup_problems.len();
+        if let Some(first) = options.startup_problems.first() {
+            let text = t(
+                "y-config-problems",
+                &[
+                    ("n", Value::num(options.startup_problems.len() as i64)),
+                    ("first", Value::str(first.clone())),
+                ],
+            );
+            controller.show_toast(&text, true);
+        }
     }
 
     if let Some(millis) = options.smoke_ms {
@@ -2417,7 +2433,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} preview_refreshes={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} status_info={:?} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} preview_refreshes={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} config_problems={} status_info={:?} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2495,6 +2511,7 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            self.config_problems,
             self.info_label.text().to_string(),
             // Context menu: target + offered commands (sections `|`,
             // items `,`) — `<none>` while closed.
@@ -3941,6 +3958,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let mut errors = Vec::new();
                 let mut copied = 0usize;
                 let mut targets = Vec::new();
@@ -3985,7 +4010,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4032,6 +4056,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let (message, error) = match rename_entry(&from, &to, false) {
                     Ok(()) => (
                         t(
@@ -4058,7 +4090,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4094,6 +4125,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let (message, error) = match create_entry(&path, is_dir) {
                     Ok(()) => (
                         t(
@@ -4123,7 +4162,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4177,6 +4215,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let (message, error) = match compress(&sources, &dst, &archive_path) {
                     Ok(target) => {
                         let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
@@ -4206,7 +4252,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4407,6 +4452,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let (message, error) = match extract(&src, &dst) {
                     Ok(target) => (
                         t(
@@ -4433,7 +4486,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4467,6 +4519,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let mut errors = Vec::new();
                 let mut removed = 0usize;
                 for (index, path) in paths.iter().enumerate() {
@@ -4500,7 +4560,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4532,6 +4591,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let mut errors = Vec::new();
                 let mut restored = 0usize;
                 let mut first_target: Option<PathBuf> = None;
@@ -4580,7 +4647,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -4607,6 +4673,14 @@ impl Controller {
         let handle = self
             .scheduler
             .submit(Lane::FileOps, Priority::User, move |token| {
+                // Sends TaskFinished when the job ends — also when it
+                // panics (the scheduler catches the unwind, but a send at
+                // the end of the body never ran and the task hung as
+                // "running" forever).
+                let _finished = TaskFinishGuard {
+                    tx: tx.clone(),
+                    task_id,
+                };
                 let names = trash::list_names().unwrap_or_default();
                 let total = names.len();
                 let mut errors = Vec::new();
@@ -4637,7 +4711,6 @@ impl Controller {
                 if let Effect::LoadDirectory { path } = after {
                     let _ = tx.send(WorkerMsg::ReloadDirectory { path });
                 }
-                let _ = tx.send(WorkerMsg::TaskFinished { task_id });
                 !token.is_cancelled()
             });
         self.tasks.push(TaskRecord {
@@ -7783,6 +7856,21 @@ fn stem_char_len(name: &str) -> i32 {
     stem.chars().count() as i32
 }
 
+/// Sends `WorkerMsg::TaskFinished` for `task_id` when dropped — at the
+/// normal end of a file task and during the unwind of a panicking one.
+struct TaskFinishGuard {
+    tx: Sender<WorkerMsg>,
+    task_id: u64,
+}
+
+impl Drop for TaskFinishGuard {
+    fn drop(&mut self) {
+        let _ = self.tx.send(WorkerMsg::TaskFinished {
+            task_id: self.task_id,
+        });
+    }
+}
+
 /// Short name for error lists in toasts: the file name (the full path
 /// pushed the actual error text out of the one-line toast).
 fn display_name(path: &Path) -> String {
@@ -7940,6 +8028,25 @@ mod highlight_tests {
     fn scheme_none_available() {
         assert_eq!(preferred_scheme_id(true, &["tango"]), None);
         assert_eq!(preferred_scheme_id(false, &["tango"]), None);
+    }
+}
+
+#[cfg(test)]
+mod task_guard_tests {
+    use super::{TaskFinishGuard, WorkerMsg};
+
+    #[test]
+    fn a_panicking_task_still_reports_finished() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _finished = TaskFinishGuard { tx, task_id: 7 };
+            panic!("job body panics");
+        }));
+        assert!(result.is_err());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(WorkerMsg::TaskFinished { task_id: 7 })
+        ));
     }
 }
 
