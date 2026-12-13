@@ -3869,16 +3869,24 @@ impl Controller {
         let Some(adj) = self.preview_view.vadjustment() else {
             return;
         };
-        // One on-screen line's height (layout-derived, valid even
-        // mid-scroll): the y-range of line 0.
-        let iter = self
-            .preview_buffer
-            .iter_at_line(0)
-            .expect("line 0 always exists");
-        let (y0, y1) = self.preview_view.line_yrange(&iter);
-        let line = ((y1 - y0) as f64).max(1.0);
+        let line = self.preview_line_height();
         let max = (adj.upper() - adj.page_size()).max(0.0);
         adj.set_value((adj.value() + amount as f64 * line).clamp(0.0, max));
+    }
+
+    /// Height of one text line of the preview, from the font metrics of
+    /// the view (monospace via CSS) plus the view's line spacing. Not
+    /// from the layout: right after new text is set GtkTextView has not
+    /// validated it yet and `line_yrange` returned garbage (~640 px —
+    /// a `J` arriving then jumped to the end of the file).
+    fn preview_line_height(&self) -> f64 {
+        let metrics = self.preview_view.pango_context().metrics(None, None);
+        // Rounded like the layout's lines (18.4 px metric → 18 px rows).
+        let font = (f64::from(metrics.height()) / f64::from(gtk::pango::SCALE)).round();
+        let spacing = self.preview_view.pixels_above_lines()
+            + self.preview_view.pixels_below_lines()
+            + self.preview_view.pixels_inside_wrap();
+        (font + f64::from(spacing)).max(1.0)
     }
 
     /// `c …`: writes the reducer-built text to the system clipboard
@@ -6916,11 +6924,20 @@ impl Controller {
             // scroll_to_mark is deferred by GtkTextView until the new
             // text is laid out (a plain adjustment value would be
             // clamped against the old/half-built layout).
+            // `set_text` leaves the insert cursor at the END of the new
+            // text, and GtkTextView may scroll a moved cursor into view
+            // on its own — racing the scroll below and sometimes winning
+            // (the refreshed preview jumped to the end, ~1 run in 5).
+            // Park the cursor where the view should be: the kept line,
+            // or the top for a fresh preview.
+            let start = self.preview_buffer.start_iter();
+            self.preview_buffer.place_cursor(&start);
             if let Some(line) = self.preview_keep_line.take() {
                 let iter = self
                     .preview_buffer
                     .iter_at_line(line)
                     .unwrap_or_else(|| self.preview_buffer.end_iter());
+                self.preview_buffer.place_cursor(&iter);
                 let mark = match self.preview_buffer.mark("zuki-keep-line") {
                     Some(mark) => {
                         self.preview_buffer.move_mark(&mark, &iter);

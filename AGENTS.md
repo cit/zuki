@@ -585,8 +585,13 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   "Not implemented" — now `J`/`K` (`seek ±5`) scroll the TEXT preview
   by N lines. `Action::Seek` → `Effect::Seek` (the preview widget is
   UI-owned, so the core only forwards the amount — no state change).
-  The scroll step is N × one on-screen line, measured via
-  `line_yrange` (line 0's y-range; layout-derived, valid mid-scroll).
+  The scroll step is N × one text line from the view's font metrics
+  (`preview_line_height`: Pango metrics height rounded to whole pixels
+  like the layout's rows, plus the view's line spacing). Not from
+  `line_yrange` (the former way): right after new text is set the
+  layout is not validated yet and line 0 measured ~640 px — a `J` then
+  jumped to the end of the file (found through the auto-refresh smoke,
+  ~1 run in 5 on main).
   Other IMAGE previews are a silent no-op (nothing to seek, like yazi).
   **PDF pages (since feat/pdf-seek):** on a PDF preview `J`/`K` turn
   ONE page per key press (yazi parity: its pdf previewer clamps the

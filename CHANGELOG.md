@@ -15,6 +15,8 @@ All notable changes to zuki are documented in this file.
   (they were typed into the hidden location bar).
 - Renaming selects the name without its extension, so typing keeps
   `.txt` (works for non-ASCII names too).
+- `J`/`K` right after a text preview appeared could jump to the end of
+  the file instead of scrolling 5 lines.
 - Closing the search dialog right after typing no longer starts a
   search in the background.
 - The PDF preview no longer leaves empty temp folders in /tmp when
