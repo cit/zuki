@@ -4,6 +4,23 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Mouse side buttons go back/forward in the history; a middle click on
+  a folder opens it in a new tab.
+- The context menu shows the key for each item, taken from your keymap
+  (user remaps included).
+
+### Fixed
+- The context menu opens at its full height; before, it came out a bit
+  too short (more so with more sections) and had to be scrolled.
+- The status bar shows the size of the marked files and the free space
+  of the current file system.
+
+### Changed
+- An error in the status bar is no longer overwritten by the reload
+  that follows a failed operation; error messages name the file instead
+  of its full path.
+
 ## [0.3.1] – 2026-12-13
 
 Data-safety release: fixes from a code review, several of which could

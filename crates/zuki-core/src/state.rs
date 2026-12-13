@@ -1172,6 +1172,11 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
                 },
             ]
         }
+        Action::TabOpen(path) => {
+            let idx = state.tab_new(path.clone());
+            state.tab_switch(idx);
+            vec![Effect::RefreshList, Effect::LoadDirectory { path }]
+        }
         Action::TabClose => {
             // If only one tab is left: quit. Otherwise: remove.
             if state.tabs.len() <= 1 {
@@ -1454,10 +1459,15 @@ pub fn apply_event(state: &mut AppState, event: CoreEvent) -> Vec<Effect> {
                 .unwrap_or(old_cursor);
             state.cursor = state.cursor.min(state.visible_len().saturating_sub(1));
             state.loading = false;
-            state.status = Status::Info(t(
-                "y-entries",
-                &[("n", Value::num(state.entries.len() as i64))],
-            ));
+            // A reload must not wipe an error the user has not seen yet
+            // (e.g. "cannot move to trash" — the failing task reloads the
+            // folder right after its toast). A navigation replaces it.
+            if !(reload && state.status.is_error()) {
+                state.status = Status::Info(t(
+                    "y-entries",
+                    &[("n", Value::num(state.entries.len() as i64))],
+                ));
+            }
             // zoxide learns the active directory. The caller (UI) feeds
             // `ZoxideTrack` into a background task — non-blocking.
             let track_effect = Effect::ZoxideTrack {
@@ -2614,6 +2624,40 @@ mod tests {
         assert_eq!(state.cwd, PathBuf::from("/slow"));
         assert!(!state.loading);
         assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn an_error_status_survives_a_reload_but_not_a_navigation() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("a", false)]);
+        state.status = Status::Error("cannot move to trash".into());
+        loaded(
+            &mut state,
+            "/work",
+            vec![entry("a", false), entry("b", false)],
+        );
+        assert_eq!(state.status.text(), "cannot move to trash");
+        reduce(&mut state, Action::Jump(PathBuf::from("/other")));
+        loaded(&mut state, "/other", vec![entry("x", false)]);
+        assert!(!state.status.is_error());
+    }
+
+    #[test]
+    fn tab_open_adds_and_activates_a_tab_at_the_folder() {
+        let mut state = AppState::new(PathBuf::from("/work"));
+        loaded(&mut state, "/work", vec![entry("docs", true)]);
+        let effects = reduce(&mut state, Action::TabOpen(PathBuf::from("/work/docs")));
+        assert_eq!(state.tabs.len(), 2);
+        assert_eq!(state.active_tab, 1);
+        assert_eq!(state.cwd, PathBuf::from("/work/docs"));
+        assert!(effects.contains(&Effect::LoadDirectory {
+            path: PathBuf::from("/work/docs")
+        }));
+        // The original tab is untouched.
+        assert_eq!(state.tabs[0].cwd, PathBuf::from("/work"));
+        loaded(&mut state, "/work/docs", vec![entry("a.md", false)]);
+        assert!(!state.loading);
+        assert_eq!(state.entries.len(), 1);
     }
 
     #[test]

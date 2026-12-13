@@ -23,7 +23,7 @@ use zuki_config::{
     to_keyval,
 };
 use zuki_core::context_menu::{
-    MenuCommand, MenuTarget, command_action, context_menu, prepare_item_target,
+    MenuCommand, MenuTarget, binding_runs, command_action, context_menu, prepare_item_target,
 };
 use zuki_core::ensure_archive_ext;
 use zuki_core::i18n::{Value, t, t0};
@@ -182,6 +182,11 @@ struct Controller {
     /// makes it smoke-injectable without a real Gdk focus system).
     path_entry: gtk::Entry,
     status_label: gtk::Label,
+    /// Right part of the status bar: marked size · free space.
+    info_label: gtk::Label,
+    /// Free bytes of the file system holding `.0` (queried async on every
+    /// directory load; `None` until known or when unsupported).
+    free_space: Option<(PathBuf, u64)>,
     preview_title: gtk::Label,
     preview_subtitle: gtk::Label,
     preview_buffer: sourceview::Buffer,
@@ -1006,7 +1011,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
     status_bar.set_margin_bottom(4);
     status_bar.set_margin_start(12);
     status_bar.set_margin_end(12);
+    // Dimmed facts next to the version: size of the marked files and
+    // the free space of the current file system (see `status_info_text`).
+    let info_label = gtk::Label::builder().xalign(1.0).build();
+    info_label.add_css_class("dim-label");
     status_bar.append(&status_label);
+    status_bar.append(&info_label);
     status_bar.append(&version_label);
 
     let overlay = gtk::Overlay::new();
@@ -1057,6 +1067,8 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         forward_button: forward_button.clone(),
         path_entry,
         status_label,
+        info_label,
+        free_space: None,
         preview_title,
         preview_subtitle,
         preview_buffer,
@@ -1152,6 +1164,35 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             }
         });
         window.add_action(&action);
+    }
+
+    // Mouse side buttons (8 = back, 9 = forward): history like `H`/`L`
+    // and the touchpad swipes. Capture phase on the window so they work
+    // over every pane; any other button is explicitly denied so this
+    // gesture never competes with the regular click handling.
+    {
+        let controller_weak = Rc::downgrade(&controller);
+        let nav = gtk::GestureClick::new();
+        nav.set_button(0);
+        nav.set_propagation_phase(gtk::PropagationPhase::Capture);
+        nav.connect_pressed(move |gesture, _n_press, _x, _y| {
+            let action = match gesture.current_button() {
+                8 => Action::Back,
+                9 => Action::Forward,
+                _ => {
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                    return;
+                }
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(lock) = controller_weak.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+                && this.open_dialogs == 0
+            {
+                this.run_action(action);
+            }
+        });
+        window.add_controller(nav);
     }
 
     // The GtkSourceView buffer paints its background and token colors
@@ -1310,6 +1351,33 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             ctl.open_context_menu(pos, Some((x, y)));
         });
         page.view.add_controller(ctx_click);
+
+        // ---- Middle click on a folder: open it in a new tab ----
+        let mid_click = gtk::GestureClick::new();
+        mid_click.set_button(gdk::BUTTON_MIDDLE);
+        let controller_weak = Rc::downgrade(&controller);
+        mid_click.connect_pressed(move |gesture, _n_press, x, y| {
+            let Some(ctl_lock) = controller_weak.upgrade() else {
+                return;
+            };
+            let Ok(mut ctl) = ctl_lock.try_borrow_mut() else {
+                return;
+            };
+            if ctl.active_page != page_idx {
+                return;
+            }
+            let folder = gesture
+                .widget()
+                .and_then(|view| row_position_at(&view, x, y))
+                .and_then(|pos| ctl.state.visible_entry(pos))
+                .filter(|entry| entry.is_dir())
+                .map(|entry| entry.path.clone());
+            if let Some(folder) = folder {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                ctl.run_action(Action::TabOpen(folder));
+            }
+        });
+        page.view.add_controller(mid_click);
     }
 
     // Wire the find prompt signals once. Background: `open()` resets
@@ -2315,7 +2383,7 @@ impl Controller {
             self.preview_stack.width()
         );
         eprintln!(
-            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} preview_refreshes={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
+            "zuki-smoke: cwd={} parent_entries={} parent_cursor={} columns={} entries={} visible={} scroll={} filter={:?} cursor={} cursor_target={} selected={} sel_count={} sel={:?} hidden={} sort={:?}-{:?} status={:?} which_key={} which_key_entries={} prompt={} prompt_text={:?} preview={:?} ({}) highlight={} highlight_scheme={} page={:?} preview_scroll={} pdf_page={} preview_refreshes={} office_preview={} chars={} tabs={} active_tab={} tab_title={:?} tasks_open={} tasks={} tasks_running={} fileinfo={} fileinfo_rows={} dialogs_open={} status_info={:?} context_menu={} context_items={} help_bindings={} help_custom={} help_scroll={} noop_reloads={} icon={} location={:?} location_focus={} backend={} version={} clipboard={:?}",
             self.state.cwd.display(),
             self.parent_store.n_items(),
             parent_cursor,
@@ -2393,6 +2461,7 @@ impl Controller {
             fileinfo,
             fileinfo_rows,
             self.open_dialogs,
+            self.info_label.text().to_string(),
             // Context menu: target + offered commands (sections `|`,
             // items `,`) — `<none>` while closed.
             match &self.context_menu {
@@ -3452,7 +3521,11 @@ impl Controller {
     /// background menu. `point` = pointer position in list-view
     /// coordinates; `None` anchors the menu at the cursor row.
     fn open_context_menu(&mut self, pos: Option<usize>, point: Option<(f64, f64)>) {
-        if let Some(old) = self.context_menu.take() {
+        // A previous menu not shown yet (deferred popup) is left to its
+        // idle, which sees that it was replaced and unparents it.
+        if let Some(old) = self.context_menu.take()
+            && old.popover.is_visible()
+        {
             old.popover.popdown();
         }
         let marks_before = (self.state.selected.len(), self.state.visual_anchor);
@@ -3483,6 +3556,11 @@ impl Controller {
                     Some("win.ctx-run"),
                     Some(&command.id().to_variant()),
                 );
+                // The key that does the same, from the LOADED keymap (so
+                // user remaps show up) — the menu teaches the keys.
+                if let Some(accel) = self.menu_accel(*command) {
+                    item.set_attribute_value("accel", Some(&accel.to_variant()));
+                }
                 part.append_item(&item);
             }
             menu.append_section(None, &part);
@@ -3526,7 +3604,121 @@ impl Controller {
             target,
             sections,
         });
-        popover.popup();
+        // Pop up one main-loop turn later. GtkMenuSectionBox shows the
+        // separators between sections from an idle callback (priority
+        // DEFAULT) after the model is bound; popping up right away
+        // measured the menu WITHOUT them, and GTK never grows an open
+        // popup — the menu came out ~13 px per separator too short and
+        // had to be scrolled. A default-idle source runs after that sync.
+        // If another menu replaced this one meanwhile, it is dropped.
+        let myself = self.myself_weak();
+        glib::idle_add_local_once(move || {
+            let current = myself.upgrade().is_some_and(|lock| {
+                lock.try_borrow().is_ok_and(|this| {
+                    this.context_menu
+                        .as_ref()
+                        .is_some_and(|handle| handle.popover == popover)
+                })
+            });
+            if current {
+                popover.popup();
+            } else {
+                popover.unparent();
+            }
+        });
+    }
+
+    /// Asks GIO for the free space of the cwd's file system — async, so a
+    /// slow network mount never blocks the main loop. The answer is
+    /// dropped if the user has moved on to another directory.
+    fn query_free_space(&mut self) {
+        let path = self.state.cwd.clone();
+        let myself = self.myself_weak();
+        gio::File::for_path(&path).query_filesystem_info_async(
+            gio::FILE_ATTRIBUTE_FILESYSTEM_FREE,
+            glib::Priority::LOW,
+            None::<&gio::Cancellable>,
+            move |result| {
+                let Ok(info) = result else {
+                    return;
+                };
+                if !info.has_attribute(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE) {
+                    return;
+                }
+                let free = info.attribute_uint64(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE);
+                if let Some(lock) = myself.upgrade()
+                    && let Ok(mut this) = lock.try_borrow_mut()
+                    && this.state.cwd == path
+                {
+                    this.free_space = Some((path, free));
+                    this.sync_status_info();
+                }
+            },
+        );
+    }
+
+    /// Updates the right part of the status bar from the marks and the
+    /// last free-space answer for the cwd.
+    fn sync_status_info(&self) {
+        self.info_label.set_text(&self.status_info());
+    }
+
+    fn status_info(&self) -> String {
+        let marked = (!self.state.selected.is_empty()).then(|| {
+            let mut bytes = 0u64;
+            let mut folders = 0usize;
+            for entry in self
+                .state
+                .selected
+                .iter()
+                .filter_map(|&i| self.state.entries.get(i))
+            {
+                if entry.is_dir() {
+                    folders += 1;
+                } else {
+                    bytes += entry.size;
+                }
+            }
+            (bytes, folders)
+        });
+        let free = self
+            .free_space
+            .as_ref()
+            .filter(|(path, _)| *path == self.state.cwd)
+            .map(|(_, free)| *free);
+        status_info_text(marked, free)
+    }
+
+    /// GTK accelerator string of the single-key `[mgr]` binding that runs
+    /// `command`, if any. Key sequences (`c c`, `c a`) cannot be shown as
+    /// an accelerator and are skipped; a binding shadowed by an earlier
+    /// one with the same key (it would never fire) does not count.
+    fn menu_accel(&self, command: MenuCommand) -> Option<String> {
+        let bindings = self.keymap.keymap.bindings.get(&Context::Mgr)?;
+        let binding = bindings.iter().enumerate().find_map(|(index, binding)| {
+            let shadowed = bindings[..index]
+                .iter()
+                .any(|earlier| earlier.chord == binding.chord);
+            (binding.chord.len() == 1
+                && !binding.is_noop()
+                && !shadowed
+                && binding_runs(&self.state, command, binding))
+            .then_some(binding)
+        })?;
+        let mut event = binding.chord[0];
+        let mut mods = mods_to_gdk(event.mods);
+        // GTK renders every letter key in upper case ("O"), which would
+        // make `o` and `O` look identical. Present an upper-case letter
+        // the GTK way, as Shift + the letter ("Shift+O").
+        if let Key::Char(c) = event.key
+            && c.is_ascii_uppercase()
+        {
+            event.key = Key::Char(c.to_ascii_lowercase());
+            mods |= gdk::ModifierType::SHIFT_MASK;
+        }
+        // SAFETY: `to_keyval` returns a valid GDK keyval.
+        let keyval = unsafe { gdk::Key::from_glib(to_keyval(event)) };
+        Some(gtk::accelerator_name(keyval, mods).to_string())
     }
 
     /// Point in list-view coordinates next to the cursor row (keyboard
@@ -3725,7 +3917,7 @@ impl Controller {
                             targets.push(target);
                         }
                         Err(error) => {
-                            errors.push(format!("{}: {}", src.display(), error));
+                            errors.push(format!("{}: {}", display_name(src), error));
                         }
                     }
                     let _ = tx.send(WorkerMsg::TaskProgress {
@@ -4247,7 +4439,7 @@ impl Controller {
                     match result {
                         Ok(()) => removed += 1,
                         Err(message) => {
-                            errors.push(format!("{}: {message}", path.display()));
+                            errors.push(format!("{}: {message}", display_name(path)));
                         }
                     }
                     let _ = tx.send(WorkerMsg::TaskProgress {
@@ -4311,7 +4503,7 @@ impl Controller {
                             }
                         }
                         Err(error) => {
-                            errors.push(format!("{}: {error}", path.display()));
+                            errors.push(format!("{}: {error}", display_name(path)));
                         }
                     }
                     let _ = tx.send(WorkerMsg::TaskProgress {
@@ -6300,6 +6492,9 @@ impl Controller {
             return;
         }
         let cursor_before = self.state.current().cloned();
+        // Reload = the current directory again, no navigation pending
+        // (watch, task end, tab switch) — the core's definition.
+        let is_reload = self.state.pending.is_none() && path == self.state.cwd;
         let event = CoreEvent::DirectoryLoaded {
             path: path.clone(),
             entries: converted,
@@ -6340,10 +6535,15 @@ impl Controller {
         for effect in effects {
             self.handle_effect(effect);
         }
-        self.set_status(t(
-            "y-entries",
-            &[("n", Value::num(self.state.entries.len() as i64))],
-        ));
+        self.query_free_space();
+        // Same rule as the core: a reload keeps an unseen error (e.g. the
+        // failed task reloads the folder right after its error toast).
+        if !(is_reload && self.state.status.is_error()) {
+            self.set_status(t(
+                "y-entries",
+                &[("n", Value::num(self.state.entries.len() as i64))],
+            ));
+        }
     }
 
     /// Batches that are still left over during the poll are
@@ -6356,7 +6556,7 @@ impl Controller {
         // batch. Here only a status preview so the user sees
         // that it is loading.
         let collect = self.pending_batches.len();
-        if collect > 0 {
+        if collect > 0 && !self.state.status.is_error() {
             self.set_status(t("y-entries-loaded", &[("n", Value::num(collect as i64))]));
         }
     }
@@ -6893,6 +7093,7 @@ impl Controller {
         } else {
             self.status_label.remove_css_class("accent");
         }
+        self.sync_status_info();
         self.back_button.set_sensitive(self.state.can_go_back());
         self.forward_button
             .set_sensitive(self.state.can_go_forward());
@@ -7472,6 +7673,38 @@ fn op_result_message(verb: &str, done: usize, total: usize, errors: &[String]) -
     (message, true)
 }
 
+/// Status bar facts: `12.4 KiB selected (+ 2 folders) · 120.3 GiB free`.
+/// `marked` = (bytes of the marked files, marked folders) — folder
+/// contents are not summed (that would need a recursive walk), they are
+/// counted instead. Empty when nothing is known.
+fn status_info_text(marked: Option<(u64, usize)>, free: Option<u64>) -> String {
+    let mut parts = Vec::new();
+    if let Some((bytes, folders)) = marked {
+        parts.push(t(
+            "y-status-marked-size",
+            &[
+                ("size", Value::str(format_size(bytes))),
+                ("folders", Value::num(folders as i64)),
+            ],
+        ));
+    }
+    if let Some(free) = free {
+        parts.push(t(
+            "y-status-free",
+            &[("size", Value::str(format_size(free)))],
+        ));
+    }
+    parts.join(" · ")
+}
+
+/// Short name for error lists in toasts: the file name (the full path
+/// pushed the actual error text out of the one-line toast).
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 fn mods_to_gdk(mods: Modifiers) -> gdk::ModifierType {
     let mut state = gdk::ModifierType::empty();
     if mods.contains(Modifiers::CONTROL) {
@@ -7621,6 +7854,29 @@ mod highlight_tests {
     fn scheme_none_available() {
         assert_eq!(preferred_scheme_id(true, &["tango"]), None);
         assert_eq!(preferred_scheme_id(false, &["tango"]), None);
+    }
+}
+
+#[cfg(test)]
+mod status_info_tests {
+    use super::status_info_text;
+
+    #[test]
+    fn status_info_combines_marked_size_and_free_space() {
+        assert_eq!(status_info_text(None, None), "");
+        assert_eq!(status_info_text(None, Some(2048)), "2.0 KiB free");
+        assert_eq!(
+            status_info_text(Some((1536, 0)), Some(2048)),
+            "1.5 KiB selected · 2.0 KiB free"
+        );
+        assert_eq!(
+            status_info_text(Some((0, 2)), None),
+            "0 B selected (+ 2 folders)"
+        );
+        assert_eq!(
+            status_info_text(Some((10, 1)), None),
+            "10 B selected (+ 1 folder)"
+        );
     }
 }
 
