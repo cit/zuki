@@ -4,6 +4,11 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] – 2026-12-13
+
+Data-safety release: fixes from a code review, several of which could
+lose files. Upgrading is recommended.
+
 ### Fixed
 - `d` (move to trash) no longer deletes permanently when the trash is
   unavailable (removable drive, permissions) — the entry stays and an
