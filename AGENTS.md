@@ -705,6 +705,25 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   reproduced as a user-visible bug (a non-ASCII zip name does not warn
   on libarchive 3.7). Not done yet: a time/decompressed-bytes budget
   for listing big compressed tars, a decompression-bomb guard for PNG.
+- **UI robustness (since fix/ui-robustness):** an `EventControllerFocus`
+  on the location entry clears `location_active` on `leave` (focus moves
+  anywhere else) and reverts the text — before, a mouse click after
+  Ctrl+L left the flag set and every key was typed into the hidden
+  entry (xdotool: `jj` landed in the bar, cursor stuck). "In place" is
+  tied to one listing run: `load_directory` moves
+  `pending_reload_in_place` into `in_place_generation` (and resets
+  `drag_press_pos`); `apply_directory_batch` treats the batch as in
+  place only if its generation matches — a failed or superseded reload
+  no longer leaks into the next navigation. The 8 ms worker poll uses
+  `try_borrow_mut` (busy → next tick). Closing the search dialog removes
+  a still-pending debounce source and the zoxide close bumps the query
+  counter, so no fd/rg/zoxide is spawned after the close (fake `fd`
+  logging its start: 1 call before, 0 after). Not changed on purpose:
+  the strong `Rc` clones in widget signal closures (reviewed as a
+  "cycle"): they are the controller's only owners besides `build()`'s
+  local, and GObject destroys signal handlers on dispose, so the cycle
+  breaks when the window goes away — making them weak would drop the
+  controller right after `build()`.
 - **Preview loading spinner (since feat/preview-spinner):** the preview
   stack has a third page `loading` (centered `adw::Spinner`, 32 px,
   `dim-label`; honors reduced motion). A FRESH preview request sets
@@ -937,9 +956,12 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   the prompt's confirm closure** — Enter calls that closure directly
   (with the entry text) after `dialog.close()`, because
   `entry.activate()` is unreliable in smoke (focus/context dependency,
-  same workaround as the inline prompt's Enter path). Note: GTK
-  selects the whole prefilled text when the entry grabs focus, so the
-  first smoke character replaces the prefill (like real typing).
+  same workaround as the inline prompt's Enter path). Note: after
+  `grab_focus` the prompt selects the prefill's STEM (name without the
+  last extension, `stem_char_len`, character offsets — since
+  fix/ui-robustness; GNOME convention), so the first typed character
+  replaces the name and keeps `.ext` (`Ärger.txt` + `x` → `x.txt`;
+  before, the whole name incl. extension was replaced).
 
 ## Borrow Discipline (important!)
 

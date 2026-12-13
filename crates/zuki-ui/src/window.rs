@@ -355,6 +355,9 @@ struct Controller {
     /// the cursor stay stable. Set on the watch event and consumed in
     /// apply_directory_batch.
     pending_reload_in_place: bool,
+    /// Listing generation of the run that was started as an in-place
+    /// reload (taken from `pending_reload_in_place` in `load_directory`).
+    in_place_generation: Option<u64>,
     /// A finished paste's actual target paths (`PasteFocus`), paired
     /// with the destination directory. Consumed in
     /// `apply_directory_batch` when the reload batch for that
@@ -1127,6 +1130,7 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
         watch: None,
         watch_generation: 0,
         pending_reload_in_place: false,
+        in_place_generation: None,
         pending_paste_focus: None,
         noop_reloads: 0,
         clipboard_text: String::new(),
@@ -1193,6 +1197,31 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             }
         });
         window.add_controller(nav);
+    }
+
+    // Location bar focus-out (a click into the list, a tab, the parent
+    // column after Ctrl+L): leave location mode. Before, the flag stayed
+    // set and every key went to the hidden entry. Revert the text to
+    // the cwd. During a commit/Escape the controller is borrowed and
+    // the flag is already cleared, so `try_borrow_mut` failing is fine.
+    {
+        let controller_weak = Rc::downgrade(&controller);
+        let entry = controller.borrow().path_entry.clone();
+        // A focus controller, not a focus property: the entry's internal
+        // GtkText holds the focus, `leave` fires when it leaves the
+        // entry's whole subtree.
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_leave(move |_| {
+            if let Some(lock) = controller_weak.upgrade()
+                && let Ok(mut this) = lock.try_borrow_mut()
+                && this.location_active
+            {
+                this.location_active = false;
+                this.revert_location();
+                this.sync_ui();
+            }
+        });
+        entry.add_controller(focus);
     }
 
     // The GtkSourceView buffer paints its background and token colors
@@ -1519,7 +1548,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
             let Some(controller) = controller.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let mut controller = controller.borrow_mut();
+            // try_borrow_mut (project rule for callbacks): if the
+            // controller is busy (a nested main-loop iteration), the
+            // messages simply wait for the next tick.
+            let Ok(mut controller) = controller.try_borrow_mut() else {
+                return glib::ControlFlow::Continue;
+            };
             while let Ok(message) = rx.try_recv() {
                 controller.on_worker_message(message);
             }
@@ -2967,20 +3001,22 @@ impl Controller {
         toolbar.set_content(Some(&entry));
         dialog.set_child(Some(&toolbar));
 
-        // Set the cursor before the extension (Yazi parity); without a dot, to the end.
-        let cursor = match initial.rfind('.') {
-            Some(dot) if dot > 0 => dot,
-            _ => initial.chars().count(),
-        } as i32;
-        entry.set_position(cursor);
-
+        // Select the name WITHOUT its extension once focused (GNOME
+        // convention; yazi's `--cursor=before_ext` intent): typing replaces
+        // the name and keeps `.txt`. Done after `grab_focus`, which
+        // otherwise selects everything. Character offsets — the former
+        // byte offset put the cursor wrong for non-ASCII names.
+        let stem = stem_char_len(initial);
         // Focus into the text field as soon as the dialog is mapped. The idle
         // callback only runs after the complete present, when the dialog is
         // able to take over the focus.
-        entry.connect_map(|entry| {
+        entry.connect_map(move |entry| {
             let target = entry.clone();
             glib::idle_add_local_once(move || {
                 target.grab_focus();
+                if stem > 0 {
+                    target.select_region(0, stem);
+                }
             });
         });
 
@@ -5286,7 +5322,18 @@ impl Controller {
         });
         let myself_close = self.myself_weak();
         let active_flag_close = active_flag.clone();
+        let debounce_close = debounce_source.clone();
+        let debounce_fired_close = debounce_fired.clone();
         dialog.connect_closed(move |_| {
+            // A debounced search still pending must not start fd/rg
+            // AFTER the close (its fresh cancel flag would never be set,
+            // so the search ran to completion unobserved). Remove the
+            // source if it has not fired yet (removing a fired one panics).
+            if let Some(src) = debounce_close.borrow_mut().take()
+                && !debounce_fired_close.get()
+            {
+                src.remove();
+            }
             // Kill the fd/rg worker that is still running (Esc, Enter
             // on a hit, or any other close path all go through here).
             if let Some(flag) = active_flag_close.borrow_mut().take() {
@@ -5936,9 +5983,13 @@ impl Controller {
         let myself_guard = self.myself_weak();
         let results_for_close = results.clone();
         let zoxide_active_close = zoxide_active.clone();
+        let counter_for_close = query_counter.clone();
         // `adw::Dialog` has `closed` (no signal return like close_request) —
         // from there we clean up as soon as the dialog is done.
         dialog.connect_closed(move |_| {
+            // Supersede a debounced query still pending: its shot sees a
+            // newer counter and does not spawn zoxide after the close.
+            counter_for_close.set(counter_for_close.get() + 1);
             // Kill the zoxide worker that is still running (Esc, Enter
             // on a hit, or any other close path all go through here).
             if let Some(flag) = zoxide_active_close.borrow_mut().take() {
@@ -6195,6 +6246,15 @@ impl Controller {
         // reload of the same path would otherwise keep stale growth).
         self.listing_generation += 1;
         let generation = self.listing_generation;
+        // "In place" belongs to THIS run only. As a loose flag it leaked
+        // into the next navigation when the reload failed or was
+        // superseded (no crossfade, the old scroll offset restored onto
+        // the new listing).
+        self.in_place_generation =
+            std::mem::take(&mut self.pending_reload_in_place).then_some(generation);
+        // A press position from the previous listing must not drive a
+        // drag in the new one.
+        self.drag_press_pos = None;
         self.batch_path = Some(path.clone());
         self.pending_batches.clear();
         self.batch_dirty = false;
@@ -6476,8 +6536,7 @@ impl Controller {
     fn apply_directory_batch(&mut self, path: PathBuf, entries: Vec<FsEntry>, done: bool) {
         debug_assert!(done, "intermediate batch reached apply_directory_batch");
         let converted = entries.into_iter().map(file_entry).collect::<Vec<_>>();
-        let in_place = self.pending_reload_in_place;
-        self.pending_reload_in_place = false;
+        let in_place = self.in_place_generation.take() == Some(self.listing_generation);
         // No-op guard for watch-triggered in-place reloads: transient
         // files (tool sockets, lock files, temp files) are created and
         // deleted within the 150 ms debounce window, so the re-read
@@ -7697,6 +7756,16 @@ fn status_info_text(marked: Option<(u64, usize)>, free: Option<u64>) -> String {
     parts.join(" · ")
 }
 
+/// Length in CHARACTERS of `name` without its last extension (the whole
+/// name when it has none, or for dotfiles like `.bashrc`).
+fn stem_char_len(name: &str) -> i32 {
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    stem.chars().count() as i32
+}
+
 /// Short name for error lists in toasts: the file name (the full path
 /// pushed the actual error text out of the one-line toast).
 fn display_name(path: &Path) -> String {
@@ -7854,6 +7923,22 @@ mod highlight_tests {
     fn scheme_none_available() {
         assert_eq!(preferred_scheme_id(true, &["tango"]), None);
         assert_eq!(preferred_scheme_id(false, &["tango"]), None);
+    }
+}
+
+#[cfg(test)]
+mod stem_tests {
+    use super::stem_char_len;
+
+    #[test]
+    fn stem_length_counts_characters() {
+        assert_eq!(stem_char_len("notes.md"), 5);
+        // "Ärger" is 5 characters but 6 bytes.
+        assert_eq!(stem_char_len("Ärger.txt"), 5);
+        assert_eq!(stem_char_len("Makefile"), 8);
+        assert_eq!(stem_char_len(".bashrc"), 7);
+        assert_eq!(stem_char_len("a.tar.gz"), 5);
+        assert_eq!(stem_char_len(""), 0);
     }
 }
 
