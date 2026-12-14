@@ -46,6 +46,12 @@ GDK_BACKEND=x11 LC_ALL=C.UTF-8 xvfb-run ./target/debug/zuki --path /tmp/foo --sm
 - **`src/main.rs`** — CLI parsing, `UiOptions`, keymap loading, app run.
 - **`crates/zuki-core/`** — pure state + actions + reducer, plus `i18n` (Fluent translator). NO GTK. Unit tests can be written for it.
 - **`crates/zuki-ui/`** — widgets, dialogs, controller, smoke report. GTK-dependent.
+  `window.rs` holds the controller; it is being split into child modules
+  under `src/window/` (they see the controller's private fields via
+  `use super::*`): `smoke.rs` = key injector + `zuki-smoke:` report
+  (since refactor/window-smoke). Refactor steps are verified by a smoke
+  matrix whose reports must stay byte-identical (normalize volatile
+  fields: `parent_entries`, `noop_reloads`, `columns`, `status_info`).
 - **`crates/zuki-fs/`** — filesystem IO, ops (copy/move/trash/...), watcher hook. Async via scheduler.
 - **`crates/zuki-preview/`** — text, JSON, image (pixbuf), **PDF** (pdftoppm subprocess), **archive entry listing** + **compressed text** (system libarchive via own FFI, `src/archive.rs`), **video first frame** (GStreamer playbin + appsink, `src/video.rs`), **audio waveform** (GStreamer playbin + appsink + cairo, `src/audio.rs`), **font specimen** (`ttf-parser` + cairo, `src/font.rs`), directory listing.
 - **`crates/zuki-search/`** — fd/rg wrappers, callable synchronously;
@@ -969,7 +975,7 @@ catalogs are `data/i18n/{en,de}/zuki.ftl`, embedded via `include_str!`.
   change UI behavior should show up in the report — otherwise they cannot be
   smoke tested. It shows, among others, `status=`, `tasks=`/`tasks_running=`, and for inline
   prompts `prompt=` (kind) + `prompt_text=` (content).
-- **Smoke injector layout**: if a dialog needs modal input, the injector
+- **Smoke injector layout** (`src/window/smoke.rs`): if a dialog needs modal input, the injector
   must route the key directly to the dialog handles (`active_search`, `active_remove` …). The
   combined `dialog_open && keyval==Enter` pattern only works cleanly for the remove-confirmation
   dialog; for the others, `is_active_remove` etc. must be ruled out first. The remove and

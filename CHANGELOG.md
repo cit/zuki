@@ -16,6 +16,9 @@ All notable changes to zuki are documented in this file.
   also runs for real keys, had the same behaviour.
 
 ### Internal
+- `window.rs` split, step 1: the smoke injector and report moved to
+  `src/window/smoke.rs` (unchanged; 15 smoke scenarios byte-identical
+  before/after).
 - CI: `--locked`, a job on the declared minimum Rust version (1.92),
   `cargo audit`, zstd/zoxide for their tests, paste and rename smoke
   scenarios.
