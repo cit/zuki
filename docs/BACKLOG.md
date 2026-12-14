@@ -86,8 +86,9 @@ Two ways, recommended order A then (optionally) B:
 - **One subprocess helper** shared by preview, archive, search and
   zoxide (stdin closed, timeout, cancel, byte-safe output, process
   group).
-- **CI:** MSRV job (1.92 is never tested), `--locked`, `cargo audit`,
-  zstd/zoxide installed, more smoke scenarios (paste, rename, extract).
+- **CI:** `cargo deny` (licenses, duplicate versions — toml 0.9 next
+  to 1.x pulls two `toml_datetime`/`winnow`), more smoke scenarios
+  (extract, trash).
 - **C14 — more `config.toml` options:** preview limits, default sort,
   hidden files.
 - **Packaging:** AUR PKGBUILD; C15 CI on Fedora/Ubuntu.

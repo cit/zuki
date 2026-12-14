@@ -11,7 +11,9 @@ making changes.
 cargo build              # dev binary
 cargo test --workspace   # ~362 tests are the gate
 cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests
+cargo fmt --all -- --check   # must be clean; CI enforces fmt, clippy and tests (--locked),
+                             # plus a job on the MSRV (rust-version from Cargo.toml, via rustup)
+                             # and `cargo audit` (fails on known vulnerabilities)
 ./target/debug/zuki --path /some/directory
 
 # UI smoke test (xvfb-run; LC_ALL pins the English strings; GDK_BACKEND=x11
@@ -1098,4 +1100,4 @@ affected), or a broken widget state (`help_scroll=<none>` while `dialogs_open=1`
 flaky scenario once or twice before suspecting the code; an x11grab screenshot settles
 disputes about the actual rendered state.
 
-Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 433).
+Test suite gate: `cargo test --workspace` must be passing at ~140+ **before merge** (currently 434).

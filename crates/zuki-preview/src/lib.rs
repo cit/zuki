@@ -1224,6 +1224,33 @@ fn language_for(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
+mod json_depth_tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_json_does_not_crash_the_preview() {
+        // A hostile .json of nested arrays: the preview parses JSON for
+        // pretty-printing and must degrade to plain text, never overflow
+        // the worker's stack. serde_json's recursion limit catches this
+        // shape (also before the 1.0.157 update for RUSTSEC-2026-0650,
+        // which concerns other paths) — kept as a regression guard.
+        let dir = std::env::temp_dir().join(format!("zuki-json-depth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("deep.json");
+        let depth = 200_000;
+        let mut text = "[".repeat(depth);
+        text.push_str(&"]".repeat(depth));
+        std::fs::write(&path, text).unwrap();
+        let preview = preview_path(&path, false, &PreviewLimits::default(), false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(
+            preview.mode,
+            PreviewMode::Text | PreviewMode::Json
+        ));
+    }
+}
+
+#[cfg(test)]
 mod sniff_tests {
     use super::*;
 
