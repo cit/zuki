@@ -4,6 +4,22 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+### Security
+- `serde_json` updated to 1.0.157 (RUSTSEC-2026-0649/-0650/-0659); the
+  JSON preview parses untrusted files with it. Yanked `serde` and
+  `pin-project-lite` versions updated too.
+
+### Fixed
+- Smoke key injection kept the cursor at the end of the text field
+  after each character (a multi-character rename typed after a
+  preselected extension). The location bar's typing emulation, which
+  also runs for real keys, had the same behaviour.
+
+### Internal
+- CI: `--locked`, a job on the declared minimum Rust version (1.92),
+  `cargo audit`, zstd/zoxide for their tests, paste and rename smoke
+  scenarios.
+
 ## [0.3.2] – 2026-12-13
 
 Robustness release (second part of the code review of 2026-12-13)

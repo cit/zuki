@@ -1995,9 +1995,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             if entry.selection_bounds().is_some() {
                                 entry.delete_selection();
                             }
-                            let pos = entry.position();
-                            entry.insert_text(&c.to_string(), &mut pos.clone());
-                            entry.set_position(-1);
+                            // Keep the cursor right after the inserted character (like
+                            // real typing); jumping to the end appended later keys after
+                            // a preselected extension (`r` + `new` gave `n.txtew`).
+                            let mut pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos);
+                            entry.set_position(pos);
                         }
                         return;
                     }
@@ -2078,9 +2081,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             if entry.selection_bounds().is_some() {
                                 entry.delete_selection();
                             }
-                            let pos = entry.position();
-                            entry.insert_text(&c.to_string(), &mut pos.clone());
-                            entry.set_position(-1);
+                            // Keep the cursor right after the inserted character (like
+                            // real typing); jumping to the end appended later keys after
+                            // a preselected extension (`r` + `new` gave `n.txtew`).
+                            let mut pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos);
+                            entry.set_position(pos);
                         }
                         return;
                     }
@@ -2148,9 +2154,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             if entry.selection_bounds().is_some() {
                                 entry.delete_selection();
                             }
-                            let pos = entry.position();
-                            entry.insert_text(&c.to_string(), &mut pos.clone());
-                            entry.set_position(-1);
+                            // Keep the cursor right after the inserted character (like
+                            // real typing); jumping to the end appended later keys after
+                            // a preselected extension (`r` + `new` gave `n.txtew`).
+                            let mut pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos);
+                            entry.set_position(pos);
                         }
                         return;
                     }
@@ -2225,9 +2234,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                             if entry.selection_bounds().is_some() {
                                 entry.delete_selection();
                             }
-                            let pos = entry.position();
-                            entry.insert_text(&c.to_string(), &mut pos.clone());
-                            entry.set_position(-1);
+                            // Keep the cursor right after the inserted character (like
+                            // real typing); jumping to the end appended later keys after
+                            // a preselected extension (`r` + `new` gave `n.txtew`).
+                            let mut pos = entry.position();
+                            entry.insert_text(&c.to_string(), &mut pos);
+                            entry.set_position(pos);
                         }
                         return;
                     }
@@ -2314,9 +2326,12 @@ pub fn build(app: &adw::Application, options: UiOptions) -> adw::ApplicationWind
                     if entry.selection_bounds().is_some() {
                         entry.delete_selection();
                     }
-                    let pos = entry.position();
-                    entry.insert_text(&c.to_string(), &mut pos.clone());
-                    entry.set_position(-1);
+                    // Keep the cursor right after the inserted character (like
+                    // real typing); jumping to the end appended later keys after
+                    // a preselected extension (`r` + `new` gave `n.txtew`).
+                    let mut pos = entry.position();
+                    entry.insert_text(&c.to_string(), &mut pos);
+                    entry.set_position(pos);
                 }
                 return;
             }
@@ -2825,9 +2840,12 @@ impl Controller {
                     if entry.selection_bounds().is_some() {
                         entry.delete_selection();
                     }
+                    // Keep the cursor right after the inserted character (like
+                    // real typing); jumping to the end appended later keys after
+                    // a preselected extension (`r` + `new` gave `n.txtew`).
                     let mut pos = entry.position();
                     entry.insert_text(&c.to_string(), &mut pos);
-                    entry.set_position(-1);
+                    entry.set_position(pos);
                     true
                 } else {
                     false

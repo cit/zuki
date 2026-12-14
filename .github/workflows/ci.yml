@@ -20,12 +20,13 @@ jobs:
             git rust pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
             gtksourceview5 \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
-            zip unzip 7zip fd ripgrep
+            zip unzip 7zip fd ripgrep zstd zoxide
           # zip/unzip: the archive compress/extract end-to-end test shells
           # out to them; fd/ripgrep: the zuki-search tests spawn them;
           # 7zip: the 7z extraction end-to-end test (7z/RAR extraction was
           # broken and went unnoticed because CI had no 7z — the test
-          # soft-skips without it). The Arch base image includes none of
+          # soft-skips without it); zstd/zoxide: their tests soft-skip
+          # without the tools too. The Arch base image includes none of
           # these.
       - uses: actions/checkout@v4
       - name: Cache cargo
@@ -39,10 +40,48 @@ jobs:
           restore-keys: arch-cargo-
       - name: Format
         run: cargo fmt --all -- --check
+      # --locked: build exactly the committed Cargo.lock (a stale or
+      # hand-edited lock fails here instead of silently resolving anew).
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+
+  msrv:
+    name: Minimum supported Rust version
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install rustup and build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git rustup pkgconf gtk4 libadwaita gdk-pixbuf2 libarchive \
+            gtksourceview5 \
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
+      - uses: actions/checkout@v4
+      # The MSRV is read from Cargo.toml (`rust-version`), so the check
+      # and the declared value cannot drift apart. It was declared but
+      # never tested before.
+      - name: Check with the declared rust-version
+        run: |
+          msrv=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+          echo "MSRV: $msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-targets --locked
+
+  audit:
+    name: Security advisories (cargo audit)
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install cargo-audit
+        run: pacman -Syu --noconfirm --needed git rust cargo-audit
+      - uses: actions/checkout@v4
+      # Fails on known vulnerabilities in Cargo.lock; "unmaintained" and
+      # "yanked" stay warnings (ttf-parser is unmaintained with no
+      # replacement — accepted, docs/SECURITY-REVIEW.md SR-7).
+      - name: cargo audit
+        run: cargo audit
 
   smoke:
     name: Xvfb smoke test
@@ -115,3 +154,25 @@ jobs:
           grep -q 'preview="highlight.py"' highlight.log
           grep -q 'highlight=python' highlight.log
           grep -qE 'highlight_scheme=[A-Za-z-]+' highlight.log
+      - name: Run paste smoke test
+        run: |
+          # Own folder: the steps above rely on smoke-data's layout.
+          mkdir -p paste-data
+          printf 'data\n' > paste-data/a.txt
+          xvfb-run -a env GDK_BACKEND=x11 \
+            cargo run -- --path "$PWD/paste-data" --smoke-keys 'y,p' --smoke-ms 4000 \
+            2>&1 | tee paste.log
+          # Pasting into the source's own folder makes a numbered copy
+          # and leaves the original intact.
+          test -f paste-data/a_1.txt
+          grep -q '^data$' paste-data/a.txt
+          grep -q 'tasks_running=0' paste.log
+      - name: Run rename smoke test
+        run: |
+          mkdir -p rename-data
+          printf 'x\n' > rename-data/notes.txt
+          xvfb-run -a env GDK_BACKEND=x11 \
+            cargo run -- --path "$PWD/rename-data" --smoke-keys 'r,n,e,w,<Enter>' --smoke-ms 5000 \
+            2>&1 | tee rename.log
+          # The rename prompt selects the name without the extension.
+          test -f rename-data/new.txt
