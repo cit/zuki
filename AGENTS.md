@@ -1068,6 +1068,12 @@ otherwise the `connect_closed` callback would fail `try_borrow_mut()` and leave 
   Esc/Enter/chars like the zoxide prompt (Enter via `row.activate()`,
   i.e. the prompt's real row-activated path).
 
+## Backlog
+
+Open ideas and planned work live in `docs/BACKLOG.md` (each with what
+is already known). When an item is done, move it to the CHANGELOG and
+remove it from the backlog.
+
 ## Git Conventions
 
 - One branch per feature (`feat/<slug>`); merge into `main` **with `--no-ff`** and only after

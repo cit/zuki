@@ -129,6 +129,7 @@ for the corresponding key.
 | [`docs/adr/0004-scheduler-cancellation.md`](docs/adr/0004-scheduler-cancellation.md) | Reserved lanes, priorities, and cooperative cancellation |
 | [`docs/adr/0005-i18n-fluent.md`](docs/adr/0005-i18n-fluent.md) | Fluent catalogs, embedded translations, locale selection |
 | [`docs/adr/0006-naming-zuki.md`](docs/adr/0006-naming-zuki.md) | Project name, crate names, configuration directory |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open ideas and planned work, with what is already known about them |
 | [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md) | Threat model, verified protections (shell, archive extraction, previews, file operations), findings |
 | [`docs/SPIKE-REPORT-listview.md`](docs/SPIKE-REPORT-listview.md) | M0 benchmark: `GtkListView` with 10k/100k/500k entries |
 | [`docs/SPIKE-REPORT-keymap.md`](docs/SPIKE-REPORT-keymap.md) | M0 report: Yazi keymap parser, merge rules, Which-Key, GDK keyvals |
