@@ -76,10 +76,12 @@ Two ways, recommended order A then (optionally) B:
 
 ## Structure and quality
 
-- **Split `window.rs`** (≈ 8 000 lines) step by step — plan from the code
-  review: `smoke.rs` (injector + report), shared `spawn_file_task`,
-  `dialogs/` with one dialog guard for the close bookkeeping,
-  `list_view.rs`, `preview_pane.rs`, `header.rs`, `worker.rs`.
+- **Split `window.rs`** (≈ 7 300 lines) step by step into `src/window/`
+  — done: `smoke.rs` (injector + report). Next, from the code review's
+  plan: shared `spawn_file_task` for the 8 file tasks, `dialogs/` with
+  one dialog guard for the close bookkeeping, `list_view.rs`,
+  `preview_pane.rs`, `header.rs`, `worker.rs`. Verify each step with
+  the smoke matrix (reports byte-identical before/after).
 - **Core:** newtypes for visible position vs entry index
   (`ViewIdx`/`EntryIdx`) and a `Listing` type that owns entries,
   visibility, marks and cursor.
