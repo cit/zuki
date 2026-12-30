@@ -4,6 +4,11 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.3] – 2026-12-30
+
+First release with packages for Arch Linux and Nix, plus a security
+update of the JSON library.
+
 ### Added
 - Packaging: a Nix flake (`nix run github:cit/zuki`) and a `PKGBUILD`
   for Arch Linux. A desktop entry, app icon and AppStream metadata put
