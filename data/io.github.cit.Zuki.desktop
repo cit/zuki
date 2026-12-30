@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Zuki
+GenericName=File Manager
+GenericName[de]=Dateimanager
+Comment=Keyboard-driven file manager with live previews
+Comment[de]=Tastaturgesteuerter Dateimanager mit Live-Vorschau
+Exec=zuki %f
+Icon=io.github.cit.Zuki
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.cit.Zuki
+Categories=GNOME;GTK;System;FileTools;FileManager;
+Keywords=file;folder;manager;explore;yazi;vim;
+Keywords[de]=Datei;Ordner;Verzeichnis;yazi;vim;
+MimeType=inode/directory;

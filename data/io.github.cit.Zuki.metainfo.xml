@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cit.Zuki</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Zuki</name>
+  <summary>Keyboard-driven file manager with live previews</summary>
+  <summary xml:lang="de">Tastaturgesteuerter Dateimanager mit Live-Vorschau</summary>
+  <developer id="io.github.cit">
+    <name>Zuki contributors</name>
+  </developer>
+  <description>
+    <p>
+      Zuki is a native GTK4/libadwaita file manager that brings the keyboard
+      workflow of the terminal file manager Yazi to the desktop.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Three columns: parent folder, current folder and preview</li>
+      <li>Previews for text, images, PDF, video, audio, fonts, archives and office documents</li>
+      <li>Tabs, multi-selection, trash, compress and extract</li>
+      <li>Search by name and content, jump to frequently used folders</li>
+      <li>Customizable key bindings, compatible with Yazi keymaps</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.cit.Zuki.desktop</launchable>
+  <provides>
+    <binary>zuki</binary>
+  </provides>
+  <url type="homepage">https://github.com/cit/zuki</url>
+  <url type="bugtracker">https://github.com/cit/zuki/issues</url>
+  <url type="vcs-browser">https://github.com/cit/zuki</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Folder listing with preview</caption>
+      <image>https://raw.githubusercontent.com/cit/zuki/main/docs/screenshot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>PDF preview</caption>
+      <image>https://raw.githubusercontent.com/cit/zuki/main/docs/screenshot-pdf.png</image>
+    </screenshot>
+  </screenshots>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.3.2" date="2026-12-13"/>
+    <release version="0.3.1" date="2026-12-13"/>
+    <release version="0.3.0" date="2026-12-12"/>
+  </releases>
+</component>

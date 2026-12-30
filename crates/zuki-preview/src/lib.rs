@@ -1671,15 +1671,6 @@ mod tests {
         !crc
     }
 
-    fn adler32(data: &[u8]) -> u32 {
-        let (mut a, mut b) = (1u32, 0u32);
-        for &byte in data {
-            a = (a + byte as u32) % 65521;
-            b = (b + a) % 65521;
-        }
-        (b << 16) | a
-    }
-
     /// A gzip member holding `data` as a single (chunked) stored deflate
     /// block — hand-rolled so the tests need no external tools.
     fn gzip_compress(data: &[u8]) -> Vec<u8> {
@@ -1691,7 +1682,8 @@ mod tests {
             out.extend_from_slice(&(len ^ 0xffff).to_le_bytes());
             out.extend_from_slice(chunk);
         }
-        out.extend_from_slice(&adler32(data).to_le_bytes());
+        // Trailer (RFC 1952): CRC32, then the size. libarchive builds that
+        // verify it reject the member otherwise.
         out.extend_from_slice(&crc32(data).to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out
