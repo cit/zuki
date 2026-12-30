@@ -25,7 +25,30 @@ closing on the About dialog (`F1`):
 
 ## Install
 
-Zuki is installed from source with cargo (it is not published on crates.io):
+### Nix
+
+```sh
+nix run github:cit/zuki               # try it
+nix profile install github:cit/zuki   # install it
+```
+
+(Without flakes enabled, add
+`--extra-experimental-features "nix-command flakes"`.) The tools listed
+below are included, except LibreOffice.
+
+### Arch Linux
+
+A `PKGBUILD` is in [`packaging/aur`](packaging/aur/PKGBUILD); it builds
+the release it names in `pkgver`:
+
+```sh
+curl -O https://raw.githubusercontent.com/cit/zuki/main/packaging/aur/PKGBUILD
+makepkg -si
+```
+
+### From source
+
+With cargo (zuki is not published on crates.io):
 
 ```sh
 cargo install --git https://github.com/cit/zuki zuki
@@ -38,6 +61,7 @@ inside it. The binary lands in `~/.cargo/bin`.
 
 | Package | Provides |
 |---|---|
+| `shared-mime-info`, `adwaita-icon-theme` | file types and their icons (part of every GNOME desktop) |
 | `zoxide` | directory jump (`z` / `Z`) |
 | `fd` | name search (`s`) |
 | `ripgrep` | content search (`S`) |

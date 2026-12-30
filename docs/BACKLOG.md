@@ -74,6 +74,32 @@ Two ways, recommended order A then (optionally) B:
 - **C12 — thumbnails in the list** (with a cache), **B10 — icon view**.
 - **B11 — browse into archives** like folders.
 
+### Git information (FR-SYS-004)
+
+Discussed 2026-12-29. Via the `git` CLI, three steps:
+
+1. **Status:** a marker per file at the right edge of the list (`M`,
+   `A`, `?`, `!` conflict; ignored files dimmed), a dot on folders with
+   changes inside, branch and ahead/behind in the status bar.
+2. **Diff in the preview**, toggled by a key.
+3. **Stage/unstage** by key and context menu. No commit/branch/push
+   (lazygit does that).
+
+Known: `git status --porcelain=v2 --branch -z` took 4–20 ms in most of
+12 local repos, 270 ms in the slowest, so it runs in the background and
+the markers arrive after the list. Two catches: a foreign `.git/config`
+can start programs on `git status` (`core.fsmonitor` can be overridden;
+filters need a solution), so add a `config.toml` switch; and `git add`
+or a commit in a terminal changes nothing in the shown folder, so
+`.git` has to be watched too.
+
+## Packaging
+
+- **nixpkgs** pull request (`nix/package.nix` as the base), so
+  `nixpkgs#zuki` works.
+- **`zuki-git`** AUR package that builds `main`.
+- **CI:** validate the desktop/metainfo files and build the flake.
+
 ## Structure and quality
 
 - **Split `window.rs`** (≈ 7 300 lines) step by step into `src/window/`

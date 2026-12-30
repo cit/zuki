@@ -4,6 +4,12 @@ All notable changes to zuki are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Packaging: a Nix flake (`nix run github:cit/zuki`) and a `PKGBUILD`
+  for Arch Linux. A desktop entry, app icon and AppStream metadata put
+  zuki into the app menu and let it be chosen as the default file
+  manager.
+
 ### Security
 - `serde_json` updated to 1.0.157 (RUSTSEC-2026-0649/-0650/-0659); the
   JSON preview parses untrusted files with it. Yanked `serde` and
@@ -16,6 +22,9 @@ All notable changes to zuki are documented in this file.
   also runs for real keys, had the same behaviour.
 
 ### Internal
+- Tests: the hand-built gzip fixture had an invalid checksum (rejected
+  by the libarchive in a clean Arch container); two video tests skip
+  without an H.264 decoder like the others.
 - `window.rs` split, step 1: the smoke injector and report moved to
   `src/window/smoke.rs` (unchanged; 15 smoke scenarios byte-identical
   before/after).

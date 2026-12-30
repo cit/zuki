@@ -84,6 +84,15 @@ resets the automatic title. The smoke report's `tab_title=` prints this computed
 
 **Doc-update obligation:** anyone who moves fields between tabs/global must document it here.
 
+## Packaging (`since feat/packaging`)
+
+See `packaging/README.md` (files and release steps). A release also needs
+a `<release>` entry in `data/io.github.cit.Zuki.metainfo.xml` and the new
+`pkgver` in `packaging/aur/PKGBUILD`. A new runtime tool or system library
+must be added in four places: README table, PKGBUILD, `nix/package.nix`,
+CI. The flake's `fileset` lists the source folders: a new top-level folder
+needed for the build or tests must be added there.
+
 ## Internationalization (`since feat/i18n`)
 
 All user-visible strings go through `zuki_core::i18n` (Fluent): `t0("y-key")`
